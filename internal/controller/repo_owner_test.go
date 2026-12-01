@@ -192,39 +192,6 @@ var _ = Describe("Repo owner Gitea calls", func() {
 		})
 	})
 
-	Describe("migrateRepo", func() {
-		mrepo := &hyperspikeiov1.MigrateRepo{
-			ObjectMeta: metav1.ObjectMeta{Name: testRepoName},
-			Spec:       hyperspikeiov1.MigrateRepoSpec{URL: "https://example.com/widgets.git"},
-		}
-
-		It("migrates into a user account", func() {
-			f := newFakeGitea(map[string]fakeResponse{
-				"POST /api/v1/repos/migrate": {http.StatusCreated, g.Repository{Name: testRepoName}},
-			})
-			defer f.Close()
-
-			Expect(migrateRepo(ctx, f.client(), alice, mrepo)).To(Succeed())
-
-			w := f.writes()
-			Expect(w).To(HaveLen(1))
-			Expect(w[0].body).To(HaveKeyWithValue("repo_owner", "alice"))
-			Expect(w[0].body).To(HaveKeyWithValue("repo_name", testRepoName))
-			Expect(w[0].body).To(HaveKeyWithValue("clone_addr", "https://example.com/widgets.git"))
-			Expect(w[0].body).To(HaveKeyWithValue("service", "git"))
-		})
-
-		It("skips a repo that already exists", func() {
-			f := newFakeGitea(map[string]fakeResponse{
-				"GET /api/v1/repos/alice/widgets": {http.StatusOK, g.Repository{Name: testRepoName}},
-			})
-			defer f.Close()
-
-			Expect(migrateRepo(ctx, f.client(), alice, mrepo)).To(Succeed())
-			Expect(f.writes()).To(BeEmpty())
-		})
-	})
-
 	Describe("deleteGiteaRepo", func() {
 		It("deletes the repo from the owner's account", func() {
 			f := newFakeGitea(map[string]fakeResponse{

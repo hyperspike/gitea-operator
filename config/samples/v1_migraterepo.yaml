@@ -7,7 +7,14 @@ metadata:
   name: gitea-operator
 spec:
   url: https://github.com/hyperspike/gitea-operator.git
-  service: github
+  # plain git needs no credentials for a public repo. The github, gitlab,
+  # gitea and gogs services also migrate issues, PRs and releases, and
+  # require an access token:
+  # service: github
+  # authToken:
+  #   name: github-token
+  #   key: token
+  service: git
   description: mirror of the operator's own source
   mirror: true
   org:

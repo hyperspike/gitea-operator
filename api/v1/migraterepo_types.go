@@ -17,6 +17,7 @@ limitations under the License.
 package v1
 
 import (
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -24,6 +25,7 @@ import (
 // NOTE: json tags are required.  Any new fields you add must have json tags for the fields to be serialized.
 
 // MigrateRepoSpec defines the desired state of MigrateRepo
+// +kubebuilder:validation:XValidation:rule="!has(self.service) || self.service == 'git' || has(self.authToken)",message="authToken is required for the github, gitlab, gitea and gogs services"
 type MigrateRepoSpec struct {
 	User *UserRef `json:"user,omitempty"`
 	Org  *OrgRef  `json:"org,omitempty"`
@@ -38,6 +40,11 @@ type MigrateRepoSpec struct {
 	Service string `json:"service,omitempty"`
 	// Mirror indicates whether to mirror the repository.
 	Mirror bool `json:"mirror,omitempty"`
+	// AuthToken references a Secret key holding an access token for the
+	// source. Required for every service except git, since those migrate
+	// through the service's API.
+	// +optional
+	AuthToken *corev1.SecretKeySelector `json:"authToken,omitempty"`
 }
 
 // MigrateRepoStatus defines the observed state of MigrateRepo.

@@ -21,6 +21,7 @@ limitations under the License.
 package v1
 
 import (
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 )
@@ -346,6 +347,11 @@ func (in *MigrateRepoSpec) DeepCopyInto(out *MigrateRepoSpec) {
 	if in.Org != nil {
 		in, out := &in.Org, &out.Org
 		*out = new(OrgRef)
+		(*in).DeepCopyInto(*out)
+	}
+	if in.AuthToken != nil {
+		in, out := &in.AuthToken, &out.AuthToken
+		*out = new(corev1.SecretKeySelector)
 		(*in).DeepCopyInto(*out)
 	}
 }

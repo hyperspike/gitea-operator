@@ -40,6 +40,9 @@ type OrgReconciler struct {
 
 const orgFinalizer = "org.hyperspike.io/finalizer"
 
+// giteaOwnersTeam is the team Gitea creates in every org for its owners.
+const giteaOwnersTeam = "Owners"
+
 // +kubebuilder:rbac:groups=hyperspike.io,resources=orgs,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=hyperspike.io,resources=orgs/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=hyperspike.io,resources=orgs/finalizers,verbs=update
@@ -185,6 +188,11 @@ func (r *OrgReconciler) reconcileTeams(ctx context.Context, org *hyperv1.Org) er
 	}
 	del := []int64{}
 	for _, team := range teams {
+		if team.Name == giteaOwnersTeam {
+			// Gitea creates and depends on this team (e.g. repo migrations
+			// fail without it), and it can't be recreated through the API.
+			continue
+		}
 		rem := true
 		for _, t := range org.Spec.Teams {
 			if t.Name == team.Name {
