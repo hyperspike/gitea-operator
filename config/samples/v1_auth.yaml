@@ -6,4 +6,19 @@ metadata:
     app.kubernetes.io/managed-by: kustomize
   name: auth-sample
 spec:
-  # TODO(user): Add fields here
+  provider: openidConnect
+  # a Secret holding the OIDC client credentials
+  clientID:
+    name: oidc-client
+    key: client-id
+  clientSecret:
+    name: oidc-client
+    key: client-secret
+  autoDiscoveryURL: https://oidc.example.com/.well-known/openid-configuration
+  scopes:
+  - openid
+  - email
+  - profile
+  groupClaimName: groups
+  instance:
+    name: gitea

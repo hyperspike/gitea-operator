@@ -1,10 +1,10 @@
 ## Append samples of your project ##
 resources:
-- gitea.yaml
+- v1_gitea.yaml
 - org.yaml
 - repo.yaml
 - user.yaml
-- v1_runner.yaml
+- runner.yaml
 - v1_auth.yaml
 - v1_migraterepo.yaml
 # +kubebuilder:scaffold:manifestskustomizesamples

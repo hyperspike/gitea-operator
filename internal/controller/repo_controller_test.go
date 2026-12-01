@@ -21,64 +21,99 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/types"
-	"sigs.k8s.io/controller-runtime/pkg/reconcile"
-
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	hyperspikeiov1 "hyperspike.io/gitea-operator/api/v1"
 )
 
 var _ = Describe("Repo Controller", func() {
-	Context("When reconciling a resource", func() {
-		const resourceName = "test-resource"
+	ctx := context.Background()
+	key := types.NamespacedName{Name: "repo-test", Namespace: DEFAULT}
+	const (
+		giteaName = "repo-test-gitea"
+		orgName   = "repo-test-org"
+		userName  = "repo-test-user"
+	)
 
-		ctx := context.Background()
-
-		typeNamespacedName := types.NamespacedName{
-			Name:      resourceName,
-			Namespace: DEFAULT, // TODO(user):Modify as needed
+	newRepo := func(user *hyperspikeiov1.UserRef, org *hyperspikeiov1.OrgRef) {
+		repo := &hyperspikeiov1.Repo{
+			ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace},
+			Spec:       hyperspikeiov1.RepoSpec{User: user, Org: org},
 		}
+		Expect(k8sClient.Create(ctx, repo)).To(Succeed())
+	}
+	reconcileRepo := func() (reconcile.Result, error) {
+		r := &RepoReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
+		return r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+	}
+
+	AfterEach(func() {
+		cleanup(ctx, &hyperspikeiov1.Repo{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: DEFAULT}})
+		cleanup(ctx, &hyperspikeiov1.User{ObjectMeta: metav1.ObjectMeta{Name: userName, Namespace: DEFAULT}})
+		cleanup(ctx, &hyperspikeiov1.Org{ObjectMeta: metav1.ObjectMeta{Name: orgName, Namespace: DEFAULT}})
+		cleanup(ctx, &hyperspikeiov1.Gitea{ObjectMeta: metav1.ObjectMeta{Name: giteaName, Namespace: DEFAULT}})
+	})
+
+	It("rejects a repo with no owner", func() {
+		newRepo(nil, nil)
+		_, err := reconcileRepo()
+		Expect(err).To(MatchError(errNoRepoOwner))
+	})
+
+	It("rejects a repo with both a user and an org owner", func() {
+		newRepo(&hyperspikeiov1.UserRef{Name: userName}, &hyperspikeiov1.OrgRef{Name: orgName})
+		_, err := reconcileRepo()
+		Expect(err).To(MatchError(errTwoRepoOwners))
+	})
+
+	It("returns NotFound when the owning user does not exist", func() {
+		newRepo(&hyperspikeiov1.UserRef{Name: userName}, nil)
+		_, err := reconcileRepo()
+		Expect(apierrors.IsNotFound(err)).To(BeTrue())
+	})
+
+	It("requeues while the owning user is not provisioned", func() {
+		newGitea(ctx, giteaName)
+		newUser(ctx, userName, giteaName)
+		newRepo(&hyperspikeiov1.UserRef{Name: userName}, nil)
+		res, err := reconcileRepo()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.RequeueAfter).To(BeNumerically(">", 0))
+	})
+
+	It("requeues while the owning org is not provisioned", func() {
+		newGitea(ctx, giteaName)
+		newOrg(ctx, orgName, giteaName)
+		newRepo(nil, &hyperspikeiov1.OrgRef{Name: orgName})
+		res, err := reconcileRepo()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.RequeueAfter).To(BeNumerically(">", 0))
+	})
+
+	It("requeues while the owner's Gitea instance is not ready", func() {
+		newGitea(ctx, giteaName)
+		newUser(ctx, userName, giteaName)
+		markProvisioned(ctx, &hyperspikeiov1.User{ObjectMeta: metav1.ObjectMeta{Name: userName, Namespace: DEFAULT}})
+		newRepo(&hyperspikeiov1.UserRef{Name: userName}, nil)
+		res, err := reconcileRepo()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.RequeueAfter).To(BeNumerically(">", 0))
+	})
+
+	It("releases its finalizer on deletion once the owner is gone", func() {
+		newRepo(&hyperspikeiov1.UserRef{Name: userName}, nil)
 		repo := &hyperspikeiov1.Repo{}
+		Expect(k8sClient.Get(ctx, key, repo)).To(Succeed())
+		controllerutil.AddFinalizer(repo, repoFinalizer)
+		Expect(k8sClient.Update(ctx, repo)).To(Succeed())
+		Expect(k8sClient.Delete(ctx, repo)).To(Succeed())
 
-		BeforeEach(func() {
-			By("creating the custom resource for the Kind Repo")
-			err := k8sClient.Get(ctx, typeNamespacedName, repo)
-			if err != nil && errors.IsNotFound(err) {
-				resource := &hyperspikeiov1.Repo{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      resourceName,
-						Namespace: DEFAULT,
-					},
-					// TODO(user): Specify other spec details if needed.
-				}
-				Expect(k8sClient.Create(ctx, resource)).To(Succeed())
-			}
-		})
-
-		AfterEach(func() {
-			// TODO(user): Cleanup logic after each test, like removing the resource instance.
-			resource := &hyperspikeiov1.Repo{}
-			err := k8sClient.Get(ctx, typeNamespacedName, resource)
-			Expect(err).NotTo(HaveOccurred())
-
-			By("Cleanup the specific resource instance Repo")
-			Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
-		})
-		It("should successfully reconcile the resource", func() {
-			By("Reconciling the created resource")
-			controllerReconciler := &RepoReconciler{
-				Client: k8sClient,
-				Scheme: k8sClient.Scheme(),
-			}
-
-			_, err := controllerReconciler.Reconcile(ctx, reconcile.Request{
-				NamespacedName: typeNamespacedName,
-			})
-			Expect(err).NotTo(HaveOccurred())
-			// TODO(user): Add more specific assertions depending on your controller's reconciliation logic.
-			// Example: If you expect a certain status condition after reconciliation, verify it here.
-		})
+		_, err := reconcileRepo()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, repo))).To(BeTrue())
 	})
 })

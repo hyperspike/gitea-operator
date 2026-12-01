@@ -9,4 +9,3 @@ spec:
   postgres:
     provider: cnpg # or zalando (default)
   valkey: true
-  # TODO(user): Add fields here

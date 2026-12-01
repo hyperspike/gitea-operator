@@ -21,64 +21,51 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/types"
-	"sigs.k8s.io/controller-runtime/pkg/reconcile"
-
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	hyperspikeiov1 "hyperspike.io/gitea-operator/api/v1"
 )
 
 var _ = Describe("Runner Controller", func() {
-	Context("When reconciling a resource", func() {
-		const resourceName = "test-resource"
+	ctx := context.Background()
+	key := types.NamespacedName{Name: "runner-test", Namespace: DEFAULT}
+	const (
+		giteaName = "runner-test-gitea"
+		orgName   = "runner-test-org"
+	)
 
-		ctx := context.Background()
-
-		typeNamespacedName := types.NamespacedName{
-			Name:      resourceName,
-			Namespace: DEFAULT, // TODO(user):Modify as needed
+	newRunner := func(org *hyperspikeiov1.OrgRef) {
+		runner := &hyperspikeiov1.Runner{
+			ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace},
+			Spec:       hyperspikeiov1.RunnerSpec{Org: org},
 		}
-		runner := &hyperspikeiov1.Runner{}
+		Expect(k8sClient.Create(ctx, runner)).To(Succeed())
+	}
+	reconciler := func() *RunnerReconciler {
+		return &RunnerReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(100)}
+	}
 
-		BeforeEach(func() {
-			By("creating the custom resource for the Kind Runner")
-			err := k8sClient.Get(ctx, typeNamespacedName, runner)
-			if err != nil && errors.IsNotFound(err) {
-				resource := &hyperspikeiov1.Runner{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      resourceName,
-						Namespace: DEFAULT,
-					},
-					// TODO(user): Specify other spec details if needed.
-				}
-				Expect(k8sClient.Create(ctx, resource)).To(Succeed())
-			}
-		})
+	AfterEach(func() {
+		cleanup(ctx, &hyperspikeiov1.Runner{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: DEFAULT}})
+		cleanup(ctx, &hyperspikeiov1.Org{ObjectMeta: metav1.ObjectMeta{Name: orgName, Namespace: DEFAULT}})
+		cleanup(ctx, &hyperspikeiov1.Gitea{ObjectMeta: metav1.ObjectMeta{Name: giteaName, Namespace: DEFAULT}})
+	})
 
-		AfterEach(func() {
-			// TODO(user): Cleanup logic after each test, like removing the resource instance.
-			resource := &hyperspikeiov1.Runner{}
-			err := k8sClient.Get(ctx, typeNamespacedName, resource)
-			Expect(err).NotTo(HaveOccurred())
+	It("returns an error instead of panicking when no org is set", func() {
+		newRunner(nil)
+		_, err := reconciler().Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		Expect(err).To(MatchError(ContainSubstring("org reference is required")))
+	})
 
-			By("Cleanup the specific resource instance Runner")
-			Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
-		})
-		It("should successfully reconcile the resource", func() {
-			By("Reconciling the created resource")
-			controllerReconciler := &RunnerReconciler{
-				Client: k8sClient,
-				Scheme: k8sClient.Scheme(),
-			}
-
-			_, err := controllerReconciler.Reconcile(ctx, reconcile.Request{
-				NamespacedName: typeNamespacedName,
-			})
-			Expect(err).NotTo(HaveOccurred())
-			// TODO(user): Add more specific assertions depending on your controller's reconciliation logic.
-			// Example: If you expect a certain status condition after reconciliation, verify it here.
-		})
+	It("requeues while the Gitea instance is not ready", func() {
+		newGitea(ctx, giteaName)
+		newOrg(ctx, orgName, giteaName)
+		newRunner(&hyperspikeiov1.OrgRef{Name: orgName})
+		res, err := reconciler().Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.RequeueAfter).To(BeNumerically(">", 0))
 	})
 })

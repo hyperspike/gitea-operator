@@ -21,11 +21,10 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"k8s.io/apimachinery/pkg/api/errors"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
-
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	hyperspikeiov1 "hyperspike.io/gitea-operator/api/v1"
 )
@@ -35,54 +34,50 @@ const (
 )
 
 var _ = Describe("Auth Controller", func() {
-	Context("When reconciling a resource", func() {
-		const resourceName = "test-resource"
+	ctx := context.Background()
+	key := types.NamespacedName{Name: "auth-test", Namespace: DEFAULT}
 
-		ctx := context.Background()
-
-		typeNamespacedName := types.NamespacedName{
-			Name:      resourceName,
-			Namespace: DEFAULT, // TODO(user):Modify as needed
+	secretRef := func(key string) corev1.SecretKeySelector {
+		return corev1.SecretKeySelector{
+			LocalObjectReference: corev1.LocalObjectReference{Name: "oidc"},
+			Key:                  key,
 		}
-		auth := &hyperspikeiov1.Auth{}
+	}
 
-		BeforeEach(func() {
-			By("creating the custom resource for the Kind Auth")
-			err := k8sClient.Get(ctx, typeNamespacedName, auth)
-			if err != nil && errors.IsNotFound(err) {
-				resource := &hyperspikeiov1.Auth{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      resourceName,
-						Namespace: DEFAULT,
-					},
-					// TODO(user): Specify other spec details if needed.
-				}
-				Expect(k8sClient.Create(ctx, resource)).To(Succeed())
-			}
-		})
+	AfterEach(func() {
+		cleanup(ctx, &hyperspikeiov1.Auth{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace}})
+	})
 
-		AfterEach(func() {
-			// TODO(user): Cleanup logic after each test, like removing the resource instance.
-			resource := &hyperspikeiov1.Auth{}
-			err := k8sClient.Get(ctx, typeNamespacedName, resource)
-			Expect(err).NotTo(HaveOccurred())
+	It("rejects an Auth without scopes", func() {
+		auth := &hyperspikeiov1.Auth{
+			ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace},
+			Spec: hyperspikeiov1.AuthSpec{
+				Provider:     "openidConnect",
+				ClientID:     secretRef("id"),
+				ClientSecret: secretRef("secret"),
+				Instance:     hyperspikeiov1.InstanceType{Name: "git"},
+			},
+		}
+		Expect(k8sClient.Create(ctx, auth)).NotTo(Succeed())
+	})
 
-			By("Cleanup the specific resource instance Auth")
-			Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
-		})
-		It("should successfully reconcile the resource", func() {
-			By("Reconciling the created resource")
-			controllerReconciler := &AuthReconciler{
-				Client: k8sClient,
-				Scheme: k8sClient.Scheme(),
-			}
+	It("reconciles a valid Auth", func() {
+		auth := &hyperspikeiov1.Auth{
+			ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace},
+			Spec: hyperspikeiov1.AuthSpec{
+				Provider:         "openidConnect",
+				ClientID:         secretRef("id"),
+				ClientSecret:     secretRef("secret"),
+				AutoDiscoveryURL: "https://oidc.example.com/.well-known/openid-configuration",
+				Scopes:           []string{"openid", "email"},
+				GroupClaimName:   "groups",
+				Instance:         hyperspikeiov1.InstanceType{Name: "git"},
+			},
+		}
+		Expect(k8sClient.Create(ctx, auth)).To(Succeed())
 
-			_, err := controllerReconciler.Reconcile(ctx, reconcile.Request{
-				NamespacedName: typeNamespacedName,
-			})
-			Expect(err).NotTo(HaveOccurred())
-			// TODO(user): Add more specific assertions depending on your controller's reconciliation logic.
-			// Example: If you expect a certain status condition after reconciliation, verify it here.
-		})
+		r := &AuthReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
+		_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		Expect(err).NotTo(HaveOccurred())
 	})
 })
