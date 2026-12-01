@@ -9,4 +9,17 @@ spec:
   private: true
   org:
     name: test
-  # TODO(user): Add fields here
+---
+apiVersion: hyperspike.io/v1
+kind: Repo
+metadata:
+  labels:
+    app.kubernetes.io/name: gitea-operator
+    app.kubernetes.io/managed-by: kustomize
+  name: demo-dotfiles
+spec:
+  description: personal repo owned by the demo user
+  private: true
+  auto_init: true
+  user:
+    name: demo

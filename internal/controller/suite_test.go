@@ -154,6 +154,38 @@ func newOrg(ctx context.Context, name, gitea string) {
 	Expect(k8sClient.Create(ctx, o)).To(Succeed())
 }
 
+// newUser creates a User that points at the named Gitea instance.
+func newUser(ctx context.Context, name, gitea string) {
+	u := &hyperspikeiov1.User{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT},
+		Spec: hyperspikeiov1.UserSpec{
+			Email:    name + "@example.com",
+			Instance: hyperspikeiov1.InstanceType{Name: gitea},
+		},
+	}
+	Expect(k8sClient.Create(ctx, u)).To(Succeed())
+}
+
+// provisionable is a User or Org, whose status records that its Gitea
+// account exists.
+type provisionable interface {
+	client.Object
+	*hyperspikeiov1.User | *hyperspikeiov1.Org
+}
+
+// markProvisioned sets Status.Provisioned, as the User or Org controller
+// does once the account exists in Gitea.
+func markProvisioned[T provisionable](ctx context.Context, obj T) {
+	Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(obj), obj)).To(Succeed())
+	switch o := any(obj).(type) {
+	case *hyperspikeiov1.User:
+		o.Status.Provisioned = true
+	case *hyperspikeiov1.Org:
+		o.Status.Provisioned = true
+	}
+	Expect(k8sClient.Status().Update(ctx, obj)).To(Succeed())
+}
+
 // cleanup strips finalizers and deletes obj. No controllers run in envtest to
 // clear finalizers, so a plain Delete would leave objects behind.
 func cleanup(ctx context.Context, obj client.Object) {

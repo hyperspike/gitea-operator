@@ -18,11 +18,11 @@ package controller
 
 import (
 	"context"
-	"fmt"
+	"net/http"
 	"time"
 
 	g "code.gitea.io/sdk/gitea"
-	hclient "hyperspike.io/gitea-operator/internal/client"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -36,7 +36,6 @@ import (
 type RepoReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
-	h      *hclient.Client
 }
 
 const repoFinalizer = "repo.hyperspike.io/finalizer"
@@ -45,138 +44,122 @@ const repoFinalizer = "repo.hyperspike.io/finalizer"
 // +kubebuilder:rbac:groups=hyperspike.io,resources=repoes/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=hyperspike.io,resources=repoes/finalizers,verbs=update
 
-// Reconcile is part of the main kubernetes reconciliation loop which aims to
-// move the current state of the cluster closer to the desired state.
-// TODO(user): Modify the Reconcile function to compare the state specified by
-// the Repo object against the actual cluster state, and then
-// perform operations to make the cluster state reflect the state specified by
-// the user.
-//
-// For more details, check Reconcile and its Result here:
-// - https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.18.2/pkg/reconcile
-//
-//nolint:gocyclo
+// Reconcile creates the Gitea repository described by a Repo under the
+// referenced User or Org, keeps its description and visibility in sync, and
+// deletes it when the Repo is deleted.
 func (r *RepoReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
 
 	repo := &hyperv1.Repo{}
-	repo.Spec.Org = &hyperv1.OrgRef{}
-	repo.Spec.User = &hyperv1.UserRef{}
-	logger.Info("repo: fetching self")
 	if err := r.Get(ctx, req.NamespacedName, repo); err != nil {
-		logger.Error(err, "failed to get repo")
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+	deleting := repo.GetDeletionTimestamp() != nil
 
-	h, gitea, err := hclient.BuildFromOrg(ctx, r.Client, repo.Spec.Org, repo.Namespace)
+	owner, h, err := resolveRepoOwner(ctx, r.Client, repo.Spec.User, repo.Spec.Org, repo.Namespace)
 	if err != nil {
+		if deleting && apierrors.IsNotFound(err) {
+			// The owner is gone, so there is no Gitea account left to delete
+			// the repo from.
+			logger.Info("repo owner no longer exists, releasing finalizer")
+			return ctrl.Result{}, r.removeFinalizer(ctx, repo)
+		}
 		return ctrl.Result{}, err
 	}
-	if h == nil || gitea == nil {
-		logger.Info("gitea instance not ready, requeueing")
+	if h == nil {
+		logger.Info("repo owner or gitea instance not ready, requeueing", owner.kind(), owner.name)
 		return ctrl.Result{RequeueAfter: time.Second * 5}, nil
 	}
-	r.h = h
 
-	isRepoMarkedToBeDeleted := repo.GetDeletionTimestamp() != nil
-	if isRepoMarkedToBeDeleted {
+	if deleting {
 		if controllerutil.ContainsFinalizer(repo, repoFinalizer) {
-			if err := r.deleteRepo(repo); err != nil {
-				return ctrl.Result{RequeueAfter: time.Second * 5}, err
+			if err := deleteGiteaRepo(h.Client, owner, repo.Name); err != nil {
+				return ctrl.Result{}, err
 			}
-			controllerutil.RemoveFinalizer(repo, repoFinalizer)
-			if err := r.Update(ctx, repo); err != nil {
-				return ctrl.Result{RequeueAfter: time.Second * 5}, err
-			}
+			return ctrl.Result{}, r.removeFinalizer(ctx, repo)
 		}
 		return ctrl.Result{}, nil
 	}
 
-	if repo.Spec.User == nil && repo.Spec.Org == nil {
-		return ctrl.Result{}, fmt.Errorf("repo must be created for either user or org")
-	}
-	if repo.Spec.User != nil && repo.Spec.Org != nil {
-		return ctrl.Result{}, fmt.Errorf("repo cannot be created for both user and org")
-	}
-	want := &g.Repository{
-		Description: repo.Spec.Description,
-		Private:     repo.Spec.Private,
-	}
-	if repo.Spec.Org != nil {
-		gRepo, resp, err := r.h.GetRepo(repo.Spec.Org.Name, repo.Name)
-		if err != nil && resp.StatusCode != 404 {
-			return ctrl.Result{RequeueAfter: time.Second * 5}, err
-		}
-		if resp.StatusCode == 200 {
-			if !compareRepo(want, gRepo) {
-				logger.Info("updating repo")
-				if _, _, err := r.h.EditRepo(repo.Spec.Org.Name, repo.Name, g.EditRepoOption{}); err != nil {
-					return ctrl.Result{RequeueAfter: time.Second * 5}, err
-				}
-			}
-		}
-		logger.Info("creating repo")
-		_, _, err = r.h.CreateOrgRepo(repo.Spec.Org.Name, g.CreateRepoOption{
-			Name:          repo.Name,
-			Description:   repo.Spec.Description,
-			Private:       repo.Spec.Private,
-			Readme:        repo.Spec.Readme,
-			License:       repo.Spec.License,
-			DefaultBranch: repo.Spec.DefaultBranch,
-			Gitignores:    repo.Spec.Gitignores,
-			Template:      repo.Spec.Template,
-			AutoInit:      repo.Spec.AutoInit,
-			IssueLabels:   repo.Spec.IssueLabels,
-		})
-		if err != nil {
-			return ctrl.Result{RequeueAfter: time.Second * 5}, err
-		}
-		if repo.Spec.Mirror != nil && repo.Spec.Mirror.RemoteURL != "" {
-			_, _, err = r.h.PushMirrors(repo.Spec.Org.Name, repo.Name, g.CreatePushMirrorOption{
-				Interval:       repo.Spec.Mirror.Interval,
-				RemoteAddress:  repo.Spec.Mirror.RemoteURL,
-				SyncONCommit:   repo.Spec.Mirror.SyncOnCommit,
-				RemoteUsername: repo.Spec.Mirror.UserName,
-				RemotePassword: repo.Spec.Mirror.Password,
-			})
-			if err != nil {
-				logger.Error(err, "failed to create push mirror")
-			}
-		}
-		if !repo.Status.Provisioned {
-			repo.Status.Provisioned = true
-			if err := r.Client.Status().Update(ctx, repo); err != nil {
-				logger.Error(err, "Failed to update Repo status")
-				return ctrl.Result{RequeueAfter: time.Second * 5}, err
-			}
-		}
-		if !controllerutil.ContainsFinalizer(repo, repoFinalizer) {
-			controllerutil.AddFinalizer(repo, repoFinalizer)
-			if err := r.Update(ctx, repo); err != nil {
-				return ctrl.Result{}, err
-			}
-		}
-	}
-	if repo.Spec.User != nil {
-		_, _, err := r.h.CreateRepo(g.CreateRepoOption{})
-		if err != nil {
+	// Add the finalizer before creating anything so a repo is never created
+	// that the operator would not clean up.
+	if !controllerutil.ContainsFinalizer(repo, repoFinalizer) {
+		controllerutil.AddFinalizer(repo, repoFinalizer)
+		if err := r.Update(ctx, repo); err != nil {
 			return ctrl.Result{}, err
 		}
 	}
+
+	if err := ensureRepo(ctx, h.Client, owner, repo); err != nil {
+		return ctrl.Result{}, err
+	}
+
 	if !repo.Status.Provisioned {
 		repo.Status.Provisioned = true
-		if err := r.Client.Status().Update(ctx, repo); err != nil {
+		if err := r.Status().Update(ctx, repo); err != nil {
 			logger.Error(err, "Failed to update Repo status")
 			return ctrl.Result{}, err
 		}
 	}
-
 	return ctrl.Result{}, nil
 }
 
-func (r *RepoReconciler) deleteRepo(repo *hyperv1.Repo) error {
-	_, err := r.h.DeleteRepo(repo.Spec.Org.Name, repo.Name)
-	return err
+func (r *RepoReconciler) removeFinalizer(ctx context.Context, repo *hyperv1.Repo) error {
+	if !controllerutil.RemoveFinalizer(repo, repoFinalizer) {
+		return nil
+	}
+	return r.Update(ctx, repo)
+}
+
+// ensureRepo creates owner/repo in Gitea if it does not exist, and otherwise
+// brings its description and visibility in line with the spec.
+func ensureRepo(ctx context.Context, h *g.Client, owner repoOwner, repo *hyperv1.Repo) error {
+	logger := log.FromContext(ctx)
+
+	existing, resp, err := h.GetRepo(owner.name, repo.Name)
+	if err == nil {
+		want := &g.Repository{Description: repo.Spec.Description, Private: repo.Spec.Private}
+		if compareRepo(want, existing) {
+			return nil
+		}
+		logger.Info("updating repo", owner.kind(), owner.name, "repo", repo.Name)
+		_, _, err = h.EditRepo(owner.name, repo.Name, g.EditRepoOption{
+			Description: &repo.Spec.Description,
+			Private:     &repo.Spec.Private,
+		})
+		return err
+	}
+	if resp == nil || resp.StatusCode != http.StatusNotFound {
+		return err
+	}
+
+	logger.Info("creating repo", owner.kind(), owner.name, "repo", repo.Name)
+	if err := createRepo(h, owner, g.CreateRepoOption{
+		Name:          repo.Name,
+		Description:   repo.Spec.Description,
+		Private:       repo.Spec.Private,
+		Readme:        repo.Spec.Readme,
+		License:       repo.Spec.License,
+		DefaultBranch: repo.Spec.DefaultBranch,
+		Gitignores:    repo.Spec.Gitignores,
+		Template:      repo.Spec.Template,
+		AutoInit:      repo.Spec.AutoInit,
+		IssueLabels:   repo.Spec.IssueLabels,
+	}); err != nil {
+		return err
+	}
+	if repo.Spec.Mirror != nil && repo.Spec.Mirror.RemoteURL != "" {
+		if _, _, err := h.PushMirrors(owner.name, repo.Name, g.CreatePushMirrorOption{
+			Interval:       repo.Spec.Mirror.Interval,
+			RemoteAddress:  repo.Spec.Mirror.RemoteURL,
+			SyncONCommit:   repo.Spec.Mirror.SyncOnCommit,
+			RemoteUsername: repo.Spec.Mirror.UserName,
+			RemotePassword: repo.Spec.Mirror.Password,
+		}); err != nil {
+			logger.Error(err, "failed to create push mirror")
+		}
+	}
+	return nil
 }
 
 func compareRepo(fetch, req *g.Repository) bool {
