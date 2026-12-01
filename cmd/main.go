@@ -199,8 +199,9 @@ func main() {
 		os.Exit(1)
 	}
 	if err := (&controller.MigrateRepoReconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
+		Client:   mgr.GetClient(),
+		Scheme:   mgr.GetScheme(),
+		Recorder: mgr.GetEventRecorder("gitea-migraterepo-controller"),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "MigrateRepo")
 		os.Exit(1)
