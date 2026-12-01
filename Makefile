@@ -23,10 +23,11 @@ CONTAINER_TOOL ?= docker
 SHELL = /usr/bin/env bash -o pipefail
 .SHELLFLAGS = -ec
 
-K8S_VERSION ?= 1.35.0
-CILIUM_VERSION ?= 1.18.5
+K8S_VERSION ?= 1.37.3
+CILIUM_VERSION ?= 1.20.5
 # ENVTEST_K8S_VERSION refers to the version of kubebuilder assets to be downloaded by envtest binary.
-ENVTEST_K8S_VERSION ?= $(K8S_VERSION)
+# envtest assets lag Kubernetes patch releases, so use the minor version and let setup-envtest pick the newest patch.
+ENVTEST_K8S_VERSION ?= $(basename $(K8S_VERSION))
 
 V ?= 0
 ifeq ($(V), 1)
@@ -243,11 +244,11 @@ GOLANGCI_LINT = $(LOCALBIN)/golangci-lint-$(GOLANGCI_LINT_VERSION)
 GOSEC ?= $(LOCALBIN)/gosec-$(GOSEC_VERSION)
 
 ## Tool Versions
-KUSTOMIZE_VERSION ?= v5.8.0
-CONTROLLER_TOOLS_VERSION ?= v0.20.0
-ENVTEST_VERSION ?= release-0.19
-GOLANGCI_LINT_VERSION ?= v2.12.2
-GOSEC_VERSION ?= v2.24.7
+KUSTOMIZE_VERSION ?= v5.8.3
+CONTROLLER_TOOLS_VERSION ?= v0.23.0
+ENVTEST_VERSION ?= release-0.25
+GOLANGCI_LINT_VERSION ?= v2.15.0
+GOSEC_VERSION ?= v2.30.0
 
 .PHONY: kustomize
 kustomize: $(KUSTOMIZE) ## Download kustomize locally if necessary.
