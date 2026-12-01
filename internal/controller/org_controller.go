@@ -18,11 +18,20 @@ package controller
 
 import (
 	"context"
+	"fmt"
+	"net/http"
+	"strings"
 	"time"
 
 	g "code.gitea.io/sdk/gitea"
 	hclient "hyperspike.io/gitea-operator/internal/client"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -34,8 +43,9 @@ import (
 // OrgReconciler reconciles a Org object
 type OrgReconciler struct {
 	client.Client
-	Scheme *runtime.Scheme
-	h      *hclient.Client
+	Scheme   *runtime.Scheme
+	Recorder events.EventRecorder
+	h        *hclient.Client
 }
 
 const orgFinalizer = "org.hyperspike.io/finalizer"
@@ -43,69 +53,161 @@ const orgFinalizer = "org.hyperspike.io/finalizer"
 // giteaOwnersTeam is the team Gitea creates in every org for its owners.
 const giteaOwnersTeam = "Owners"
 
+// conditionTeamsSynced is True once every team in spec.teams, and its
+// members, has been applied in Gitea.
+const conditionTeamsSynced = "TeamsSynced"
+
+// giteaPageSize is the page size used when listing from Gitea. Gitea caps
+// responses at 50 items by default.
+const giteaPageSize = 50
+
 // +kubebuilder:rbac:groups=hyperspike.io,resources=orgs,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=hyperspike.io,resources=orgs/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=hyperspike.io,resources=orgs/finalizers,verbs=update
 // +kubebuilder:rbac:groups=hyperspike.io,resources=gitea,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch
 
-// Reconcile is part of the main kubernetes reconciliation loop which aims to
-// move the current state of the cluster closer to the desired state.
-// TODO(user): Modify the Reconcile function to compare the state specified by
-// the Org object against the actual cluster state, and then
-// perform operations to make the cluster state reflect the state specified by
-// the user.
+// Reconcile creates the org in Gitea and keeps it and its teams in line with
+// the spec. Progress and problems, such as a team member that doesn't exist,
+// are reported as conditions and events.
 //
-// For more details, check Reconcile and its Result here:
-// - https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.18.2/pkg/reconcile
+//nolint:gocyclo
 func (r *OrgReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
 
 	org := &hyperv1.Org{}
 	if err := r.Get(ctx, req.NamespacedName, org); err != nil {
-		logger.Error(err, "failed to get org")
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
-	if !controllerutil.ContainsFinalizer(org, orgFinalizer) {
+	deleting := org.GetDeletionTimestamp() != nil
+
+	if !deleting && !controllerutil.ContainsFinalizer(org, orgFinalizer) {
 		controllerutil.AddFinalizer(org, orgFinalizer)
 		if err := r.Update(ctx, org); err != nil {
-			logger.Error(err, "failed to add finalizers")
 			return ctrl.Result{}, err
 		}
 	}
+
 	h, gitea, err := hclient.Build(ctx, r.Client, &org.Spec.Instance, org.Namespace)
 	if err != nil {
+		if apierrors.IsNotFound(err) {
+			if deleting && r.giteaGone(ctx, org) {
+				logger.Info("gitea instance no longer exists, releasing finalizer")
+				return ctrl.Result{}, r.removeFinalizer(ctx, org)
+			}
+			// Gitea instances aren't watched, so poll for this one.
+			return ctrl.Result{RequeueAfter: 30 * time.Second},
+				r.setCondition(ctx, org, conditionReady, metav1.ConditionFalse, "GiteaNotFound", err.Error())
+		}
 		return ctrl.Result{}, err
 	}
-	if h == nil && gitea == nil {
-		return ctrl.Result{RequeueAfter: time.Second * 5}, nil
+	if h == nil {
+		msg := fmt.Sprintf("waiting for gitea instance %q to be ready", org.Spec.Instance.Name)
+		return ctrl.Result{RequeueAfter: 5 * time.Second},
+			r.setCondition(ctx, org, conditionReady, metav1.ConditionFalse, "GiteaNotReady", msg)
 	}
 	r.h = h
-	isRepoMarkedToBeDeleted := org.GetDeletionTimestamp() != nil
-	if isRepoMarkedToBeDeleted {
+
+	if deleting {
 		if controllerutil.ContainsFinalizer(org, orgFinalizer) {
 			if err := r.deleteOrg(org); err != nil {
+				r.warn(org, "DeleteFailed", "Delete", err.Error())
 				return ctrl.Result{}, err
 			}
-			controllerutil.RemoveFinalizer(org, orgFinalizer)
-			err := r.Update(ctx, org)
-			if err != nil {
-				return ctrl.Result{}, err
-			}
+			return ctrl.Result{}, r.removeFinalizer(ctx, org)
 		}
 		return ctrl.Result{}, nil
 	}
-	var vis g.VisibleType
-	switch org.Spec.Visibility {
-	case "public":
-		vis = g.VisibleTypePublic
-	case "limited":
-		vis = g.VisibleTypeLimited
-	case "private":
-		vis = g.VisibleTypePrivate
-	default:
-		vis = g.VisibleTypePrivate
+
+	created, updated, err := r.upsertOrg(org, gitea)
+	if err != nil {
+		r.warn(org, "SyncFailed", "Sync", err.Error())
+		if serr := r.setCondition(ctx, org, conditionReady, metav1.ConditionFalse, "SyncFailed", err.Error()); serr != nil {
+			logger.Error(serr, "failed to update Org status")
+		}
+		return ctrl.Result{}, err
 	}
+	if created {
+		r.Recorder.Eventf(org, nil, corev1.EventTypeNormal, "Created", "Create", "created org %s in Gitea", org.Name)
+	}
+	if updated {
+		r.Recorder.Eventf(org, nil, corev1.EventTypeNormal, "Updated", "Update", "updated org %s in Gitea", org.Name)
+	}
+	// Mark the org provisioned before touching teams, so repos owned by it
+	// can proceed even if a team is waiting on a missing user.
+	if !org.Status.Provisioned {
+		org.Status.Provisioned = true
+		if err := r.Status().Update(ctx, org); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+	if err := r.setCondition(ctx, org, conditionReady, metav1.ConditionTrue, "Synced", "org exists in Gitea and matches the spec"); err != nil {
+		return ctrl.Result{}, err
+	}
+
+	problems, err := r.reconcileTeams(ctx, org)
+	if err != nil {
+		r.warn(org, "TeamSyncFailed", "Sync", err.Error())
+		if serr := r.setCondition(ctx, org, conditionTeamsSynced, metav1.ConditionFalse, "SyncFailed", err.Error()); serr != nil {
+			logger.Error(serr, "failed to update Org status")
+		}
+		return ctrl.Result{}, err
+	}
+	if len(problems) > 0 {
+		msg := strings.Join(problems, "; ")
+		if !meta.IsStatusConditionPresentAndEqual(org.Status.Conditions, conditionTeamsSynced, metav1.ConditionFalse) {
+			r.warn(org, "MemberNotFound", "Sync", msg)
+		}
+		// Users aren't watched, so poll until the missing ones exist.
+		return ctrl.Result{RequeueAfter: 30 * time.Second},
+			r.setCondition(ctx, org, conditionTeamsSynced, metav1.ConditionFalse, "MemberNotFound", msg)
+	}
+	return ctrl.Result{}, r.setCondition(ctx, org, conditionTeamsSynced, metav1.ConditionTrue, "Synced",
+		fmt.Sprintf("%d team(s) in sync", len(org.Spec.Teams)))
+}
+
+// giteaGone reports whether the Org's Gitea instance has been deleted, as
+// opposed to some other object hclient.Build needs being missing.
+func (r *OrgReconciler) giteaGone(ctx context.Context, org *hyperv1.Org) bool {
+	ns := org.Spec.Instance.Namespace
+	if ns == "" {
+		ns = org.Namespace
+	}
+	err := r.Get(ctx, types.NamespacedName{Name: org.Spec.Instance.Name, Namespace: ns}, &hyperv1.Gitea{})
+	return apierrors.IsNotFound(err)
+}
+
+func (r *OrgReconciler) removeFinalizer(ctx context.Context, org *hyperv1.Org) error {
+	if !controllerutil.RemoveFinalizer(org, orgFinalizer) {
+		return nil
+	}
+	return r.Update(ctx, org)
+}
+
+func (r *OrgReconciler) warn(org *hyperv1.Org, reason, action, note string) {
+	r.Recorder.Eventf(org, nil, corev1.EventTypeWarning, reason, action, "%s", note)
+}
+
+func (r *OrgReconciler) setCondition(ctx context.Context, org *hyperv1.Org,
+	conditionType string, status metav1.ConditionStatus, reason, message string) error {
+	return setCondition(ctx, r.Client, org, &org.Status.Conditions, conditionType, status, reason, message)
+}
+
+func orgVisibility(v string) g.VisibleType {
+	switch v {
+	case "public":
+		return g.VisibleTypePublic
+	case "limited":
+		return g.VisibleTypeLimited
+	default:
+		return g.VisibleTypePrivate
+	}
+}
+
+// upsertOrg creates the org in Gitea or brings its settings in line with the
+// spec, reporting which it did.
+func (r *OrgReconciler) upsertOrg(org *hyperv1.Org, gitea *hyperv1.Gitea) (created, updated bool, err error) {
+	vis := orgVisibility(org.Spec.Visibility)
 	website := org.Spec.Website
 	if website == "" && gitea.Spec.Ingress.Host != "" {
 		website = "https://" + gitea.Spec.Ingress.Host + "/" + org.Name
@@ -116,29 +218,25 @@ func (r *OrgReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 		Description: org.Spec.Description,
 		Website:     website,
 		Location:    org.Spec.Location,
-		Visibility:  org.Spec.Visibility,
+		Visibility:  string(vis),
 	}
-	o, resp, err := h.GetOrg(org.Name)
-	if err != nil && resp.StatusCode != 404 {
-		return ctrl.Result{}, err
+
+	existing, resp, err := r.h.GetOrg(org.Name)
+	if err == nil {
+		if compare(want, existing) {
+			return false, false, nil
+		}
+		_, err = r.h.EditOrg(org.Name, g.EditOrgOption{
+			FullName:    org.Spec.FullName,
+			Description: org.Spec.Description,
+			Website:     website,
+			Location:    org.Spec.Location,
+			Visibility:  vis,
+		})
+		return false, err == nil, err
 	}
-	if resp.StatusCode == 200 {
-		if !compare(want, o) {
-			logger.Info("updating org")
-			if _, err := r.h.EditOrg(org.Name, g.EditOrgOption{
-				FullName:    org.Spec.FullName,
-				Description: org.Spec.Description,
-				Website:     website,
-				Location:    org.Spec.Location,
-				Visibility:  vis,
-			}); err != nil {
-				return ctrl.Result{}, err
-			}
-		}
-		if err := r.reconcileTeams(ctx, org); err != nil {
-			return ctrl.Result{}, err
-		}
-		return ctrl.Result{}, nil
+	if resp == nil || resp.StatusCode != http.StatusNotFound {
+		return false, false, err
 	}
 	_, _, err = r.h.CreateOrg(g.CreateOrgOption{
 		Name:        org.Name,
@@ -148,222 +246,226 @@ func (r *OrgReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 		Location:    org.Spec.Location,
 		Visibility:  vis,
 	})
-	if err != nil {
-		return ctrl.Result{}, err
-	}
-	if err := r.reconcileTeams(ctx, org); err != nil {
-		return ctrl.Result{}, err
-	}
-	if !org.Status.Provisioned {
-		org.Status.Provisioned = true
-		if err := r.Client.Status().Update(ctx, org); err != nil {
-			logger.Error(err, "Failed to update Org status")
-			return ctrl.Result{}, nil
+	return err == nil, false, err
+}
+
+// teamMatches reports whether a Gitea team already has the settings the spec
+// asks for.
+func teamMatches(existing *g.Team, team *hyperv1.Team, perm g.AccessMode) bool {
+	return existing.Description == team.Description &&
+		existing.CanCreateOrgRepo == team.CreateOrgRepo &&
+		existing.IncludesAllRepositories == team.IncludeAllRepos &&
+		existing.Permission == perm
+}
+
+// listTeams returns every team in the org, following pagination.
+func (r *OrgReconciler) listTeams(orgName string) ([]*g.Team, error) {
+	var all []*g.Team
+	for page := 1; ; page++ {
+		teams, _, err := r.h.SearchOrgTeams(orgName, &g.SearchTeamsOptions{
+			ListOptions: g.ListOptions{Page: page, PageSize: giteaPageSize},
+		})
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, teams...)
+		if len(teams) < giteaPageSize {
+			return all, nil
 		}
 	}
-
-	return ctrl.Result{}, nil
 }
 
-func compareTeams(team1, team2 *g.Team) bool {
-	if team1.Name != team2.Name {
-		return false
-	}
-	if team1.Description != team2.Description {
-		return false
-	}
-	if team1.CanCreateOrgRepo != team2.CanCreateOrgRepo {
-		return false
-	}
-	if team1.IncludesAllRepositories != team2.IncludesAllRepositories {
-		return false
-	}
-	return true
-}
-
-func (r *OrgReconciler) reconcileTeams(ctx context.Context, org *hyperv1.Org) error {
-	teams, _, err := r.h.SearchOrgTeams(org.Name, &g.SearchTeamsOptions{})
+// reconcileTeams applies spec.teams and deletes teams that aren't declared.
+// It returns a description of each problem that needs a change outside the
+// org to resolve (such as a member that doesn't exist yet); err is reserved
+// for failures worth retrying.
+func (r *OrgReconciler) reconcileTeams(ctx context.Context, org *hyperv1.Org) ([]string, error) {
+	teams, err := r.listTeams(org.Name)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	del := []int64{}
-	for _, team := range teams {
-		if team.Name == giteaOwnersTeam {
-			// Gitea creates and depends on this team (e.g. repo migrations
-			// fail without it), and it can't be recreated through the API.
+	existing := make(map[string]*g.Team, len(teams))
+	for _, t := range teams {
+		existing[t.Name] = t
+	}
+
+	var problems []string
+	for i := range org.Spec.Teams {
+		team := &org.Spec.Teams[i]
+		p, err := r.upsertTeam(ctx, org, team, existing[team.Name])
+		if err != nil {
+			return problems, fmt.Errorf("team %q: %w", team.Name, err)
+		}
+		problems = append(problems, p...)
+	}
+
+	declared := make(map[string]bool, len(org.Spec.Teams))
+	for _, t := range org.Spec.Teams {
+		declared[t.Name] = true
+	}
+	for _, t := range teams {
+		// Gitea creates and depends on the Owners team (e.g. repo migrations
+		// fail without it), and it can't be recreated through the API.
+		if declared[t.Name] || t.Name == giteaOwnersTeam {
 			continue
 		}
-		rem := true
-		for _, t := range org.Spec.Teams {
-			if t.Name == team.Name {
-				rem = false
-				break
-			}
+		if _, err := r.h.DeleteTeam(t.ID); err != nil {
+			return problems, fmt.Errorf("deleting team %q: %w", t.Name, err)
 		}
-		if rem {
-			del = append(del, team.ID)
-		}
+		r.Recorder.Eventf(org, nil, corev1.EventTypeNormal, "TeamDeleted", "Delete", "deleted team %s, which is not in spec.teams", t.Name)
 	}
-	for _, t := range org.Spec.Teams {
-		if err := r.upsertTeam(ctx, &t, org.Name); err != nil {
-			return err
-		}
-	}
-	for _, d := range del {
-		if _, err := r.h.DeleteTeam(d); err != nil {
-			return err
-		}
-	}
-	return nil
+	return problems, nil
 }
 
-func (r *OrgReconciler) upsertTeam(ctx context.Context, team *hyperv1.Team, orgName string) error {
-	logger := log.FromContext(ctx)
-	teams, _, err := r.h.SearchOrgTeams(orgName, &g.SearchTeamsOptions{})
-	if err != nil {
-		return err
-	}
-	var id int64
-	var matched bool
-	for _, t := range teams {
-		if t.Name == team.Name {
-			id = t.ID
-			matched = true
-		}
-	}
-	var perm g.AccessMode
-	switch team.Permission {
+func teamPermission(p string) g.AccessMode {
+	switch p {
 	case "owner":
-		perm = g.AccessModeOwner
+		return g.AccessModeOwner
 	case "admin":
-		perm = g.AccessModeAdmin
+		return g.AccessModeAdmin
 	case "write":
-		perm = g.AccessModeWrite
+		return g.AccessModeWrite
 	case "read":
-		perm = g.AccessModeRead
+		return g.AccessModeRead
 	default:
-		perm = g.AccessModeNone
+		return g.AccessModeNone
 	}
-	units := []g.RepoUnitType{
-		g.RepoUnitCode,
-		g.RepoUnitIssues,
-		g.RepoUnitPulls,
-		g.RepoUnitExtIssues,
-		g.RepoUnitWiki,
-		g.RepoUnitExtWiki,
-		g.RepoUnitReleases,
-		g.RepoUnitProjects,
-		g.RepoUnitPackages,
-		g.RepoUnitActions,
-	}
-	if matched {
-		fetched, res, err := r.h.GetTeam(id)
-		if err != nil && res.StatusCode != 404 {
-			return err
-		}
-		want := &g.Team{}
-		if res.StatusCode == 200 {
-			if err := r.reconcileMembers(ctx, team, id); err != nil {
-				return err
-			}
-			if !compareTeams(want, fetched) {
-				if _, err := r.h.EditTeam(fetched.ID, g.EditTeamOption{
-					Description:             &team.Description,
-					CanCreateOrgRepo:        &team.CreateOrgRepo,
-					IncludesAllRepositories: &team.IncludeAllRepos,
-					Permission:              perm,
-					Name:                    team.Name,
-					Units:                   units,
-				}); err != nil {
-					logger.Error(err, "failed to update team", "team", team.Name)
-					return err
-				}
-			}
-			return nil
-		}
-	}
-	t, _, err := r.h.CreateTeam(orgName, g.CreateTeamOption{
-		Name:                    team.Name,
-		Description:             team.Description,
-		CanCreateOrgRepo:        team.CreateOrgRepo,
-		IncludesAllRepositories: team.IncludeAllRepos,
-		Permission:              perm,
-		Units:                   units,
-	})
-	if err != nil {
-		logger.Error(err, "failed to create team", "team", team.Name)
-		return err
-	}
-	return r.reconcileMembers(ctx, team, t.ID)
 }
 
-func (r *OrgReconciler) reconcileMembers(ctx context.Context, team *hyperv1.Team, id int64) error {
+var teamUnits = []g.RepoUnitType{
+	g.RepoUnitCode,
+	g.RepoUnitIssues,
+	g.RepoUnitPulls,
+	g.RepoUnitExtIssues,
+	g.RepoUnitWiki,
+	g.RepoUnitExtWiki,
+	g.RepoUnitReleases,
+	g.RepoUnitProjects,
+	g.RepoUnitPackages,
+	g.RepoUnitActions,
+}
+
+// upsertTeam creates or updates one team (existing is nil when it doesn't
+// exist yet) and reconciles its members.
+func (r *OrgReconciler) upsertTeam(ctx context.Context, org *hyperv1.Org, team *hyperv1.Team, existing *g.Team) ([]string, error) {
+	perm := teamPermission(team.Permission)
+	var id int64
+	switch {
+	case existing == nil:
+		t, _, err := r.h.CreateTeam(org.Name, g.CreateTeamOption{
+			Name:                    team.Name,
+			Description:             team.Description,
+			CanCreateOrgRepo:        team.CreateOrgRepo,
+			IncludesAllRepositories: team.IncludeAllRepos,
+			Permission:              perm,
+			Units:                   teamUnits,
+		})
+		if err != nil {
+			return nil, err
+		}
+		id = t.ID
+		r.Recorder.Eventf(org, nil, corev1.EventTypeNormal, "TeamCreated", "Create", "created team %s", team.Name)
+	case !teamMatches(existing, team, perm):
+		id = existing.ID
+		if _, err := r.h.EditTeam(id, g.EditTeamOption{
+			Name:                    team.Name,
+			Description:             &team.Description,
+			CanCreateOrgRepo:        &team.CreateOrgRepo,
+			IncludesAllRepositories: &team.IncludeAllRepos,
+			Permission:              perm,
+			Units:                   teamUnits,
+		}); err != nil {
+			return nil, err
+		}
+		r.Recorder.Eventf(org, nil, corev1.EventTypeNormal, "TeamUpdated", "Update", "updated team %s", team.Name)
+	default:
+		id = existing.ID
+	}
+	return r.reconcileMembers(ctx, org, team, id)
+}
+
+// listMembers returns every member of a team, following pagination.
+func (r *OrgReconciler) listMembers(id int64) ([]*g.User, error) {
+	var all []*g.User
+	for page := 1; ; page++ {
+		users, _, err := r.h.ListTeamMembers(id, g.ListTeamMembersOptions{
+			ListOptions: g.ListOptions{Page: page, PageSize: giteaPageSize},
+		})
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, users...)
+		if len(users) < giteaPageSize {
+			return all, nil
+		}
+	}
+}
+
+// reconcileMembers makes the team's members match the spec. Members that
+// don't exist in Gitea are returned as problems rather than errors.
+func (r *OrgReconciler) reconcileMembers(ctx context.Context, org *hyperv1.Org, team *hyperv1.Team, id int64) ([]string, error) {
 	logger := log.FromContext(ctx)
-	users, _, err := r.h.ListTeamMembers(id, g.ListTeamMembersOptions{})
+	users, err := r.listMembers(id)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	add := []string{}
-	del := []string{}
-	for _, user := range team.Members {
-		found := false
-		for _, gUser := range users {
-			if gUser.UserName == user {
-				found = true
-				break
+	current := make(map[string]bool, len(users))
+	for _, u := range users {
+		current[u.UserName] = true
+	}
+	want := make(map[string]bool, len(team.Members))
+	for _, u := range team.Members {
+		want[u] = true
+	}
+
+	var problems, added, removed []string
+	for _, u := range team.Members {
+		if current[u] {
+			continue
+		}
+		resp, err := r.h.AddTeamMember(id, u)
+		if err != nil {
+			if resp != nil && resp.StatusCode == http.StatusNotFound {
+				problems = append(problems, fmt.Sprintf("team %q: user %q does not exist in Gitea", team.Name, u))
+				continue
 			}
+			return problems, fmt.Errorf("adding %q: %w", u, err)
 		}
-		if !found {
-			add = append(add, user)
-		}
+		added = append(added, u)
 	}
-	for _, gUser := range users {
-		rem := true
-		for _, user := range team.Members {
-			if user == gUser.UserName {
-				rem = false
-			}
+	for _, u := range users {
+		if want[u.UserName] {
+			continue
 		}
-		if rem {
-			del = append(del, gUser.UserName)
+		if _, err := r.h.RemoveTeamMember(id, u.UserName); err != nil {
+			return problems, fmt.Errorf("removing %q: %w", u.UserName, err)
 		}
+		removed = append(removed, u.UserName)
 	}
-	for _, u := range add {
-		if _, err := r.h.AddTeamMember(id, u); err != nil {
-			logger.Error(err, "failed to add team member", "user", u, "team", team.Name)
-		}
+	if len(added) > 0 || len(removed) > 0 {
+		logger.Info("updated team members", "team", team.Name, "added", added, "removed", removed)
+		r.Recorder.Eventf(org, nil, corev1.EventTypeNormal, "MembersUpdated", "Update",
+			"team %s: added [%s], removed [%s]", team.Name, strings.Join(added, ", "), strings.Join(removed, ", "))
 	}
-	for _, d := range del {
-		if _, err := r.h.RemoveTeamMember(id, d); err != nil {
-			logger.Error(err, "failed to delete team member", "user", d, "team", team.Name)
-		}
-	}
-	return nil
+	return problems, nil
 }
 
+// deleteOrg deletes the org from Gitea, treating an already-missing org as
+// success.
 func (r *OrgReconciler) deleteOrg(org *hyperv1.Org) error {
-	_, err := r.h.DeleteOrg(org.Name)
+	resp, err := r.h.DeleteOrg(org.Name)
+	if err != nil && resp != nil && resp.StatusCode == http.StatusNotFound {
+		return nil
+	}
 	return err
 }
 
 func compare(fetch, req *g.Organization) bool {
-	if fetch.FullName != req.FullName {
-		return false
-	}
-	if fetch.Description != req.Description {
-		return false
-	}
-	if fetch.Website != req.Website {
-		return false
-	}
-	if fetch.Location != req.Location {
-		return false
-	}
-	if fetch.Visibility != req.Visibility {
-		return false
-	}
-
-	return true
+	return fetch.FullName == req.FullName &&
+		fetch.Description == req.Description &&
+		fetch.Website == req.Website &&
+		fetch.Location == req.Location &&
+		fetch.Visibility == req.Visibility
 }
 
 // SetupWithManager sets up the controller with the Manager.

@@ -32,7 +32,10 @@ import (
 	hyperspikeiov1 "hyperspike.io/gitea-operator/api/v1"
 )
 
-const testRepoName = "widgets"
+const (
+	testRepoName = "widgets"
+	testOrgName  = "acme"
+)
 
 type fakeResponse struct {
 	status int
@@ -98,7 +101,7 @@ func (f *fakeGitea) writes() []fakeRequest {
 var _ = Describe("Repo owner Gitea calls", func() {
 	ctx := context.Background()
 	alice := repoOwner{name: "alice", isUser: true}
-	acme := repoOwner{name: "acme"}
+	acme := repoOwner{name: testOrgName}
 
 	repo := func(desc string, private bool) *hyperspikeiov1.Repo {
 		return &hyperspikeiov1.Repo{

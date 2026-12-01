@@ -21,8 +21,11 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
@@ -34,28 +37,68 @@ var _ = Describe("Org Controller", func() {
 	key := types.NamespacedName{Name: "org-test", Namespace: DEFAULT}
 	const giteaName = "org-test-gitea"
 
+	reconcileOrg := func() (reconcile.Result, error) {
+		r := &OrgReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(10)}
+		return r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+	}
+	getOrg := func() *hyperspikeiov1.Org {
+		org := &hyperspikeiov1.Org{}
+		Expect(k8sClient.Get(ctx, key, org)).To(Succeed())
+		return org
+	}
+
 	AfterEach(func() {
 		cleanup(ctx, &hyperspikeiov1.Org{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: DEFAULT}})
 		cleanup(ctx, &hyperspikeiov1.Gitea{ObjectMeta: metav1.ObjectMeta{Name: giteaName, Namespace: DEFAULT}})
 	})
 
-	It("returns an error when the Gitea instance does not exist", func() {
+	It("polls for a Gitea instance that does not exist, and says so in status", func() {
 		newOrg(ctx, key.Name, "missing")
-		r := &OrgReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
-		_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
-		Expect(err).To(HaveOccurred())
-	})
-
-	It("adds its finalizer and requeues while the Gitea instance is not ready", func() {
-		newGitea(ctx, giteaName)
-		newOrg(ctx, key.Name, giteaName)
-		r := &OrgReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
-		res, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		res, err := reconcileOrg()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(res.RequeueAfter).To(BeNumerically(">", 0))
 
-		org := &hyperspikeiov1.Org{}
-		Expect(k8sClient.Get(ctx, key, org)).To(Succeed())
+		cond := meta.FindStatusCondition(getOrg().Status.Conditions, conditionReady)
+		Expect(cond).NotTo(BeNil())
+		Expect(cond.Status).To(Equal(metav1.ConditionFalse))
+		Expect(cond.Reason).To(Equal("GiteaNotFound"))
+	})
+
+	It("adds its finalizer and waits while the Gitea instance is not ready", func() {
+		newGitea(ctx, giteaName)
+		newOrg(ctx, key.Name, giteaName)
+		res, err := reconcileOrg()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.RequeueAfter).To(BeNumerically(">", 0))
+
+		org := getOrg()
 		Expect(controllerutil.ContainsFinalizer(org, orgFinalizer)).To(BeTrue())
+		cond := meta.FindStatusCondition(org.Status.Conditions, conditionReady)
+		Expect(cond.Reason).To(Equal("GiteaNotReady"))
+		Expect(org.Status.Provisioned).To(BeFalse())
+	})
+
+	It("releases its finalizer on deletion once the Gitea instance is gone", func() {
+		newOrg(ctx, key.Name, "missing")
+		org := getOrg()
+		controllerutil.AddFinalizer(org, orgFinalizer)
+		Expect(k8sClient.Update(ctx, org)).To(Succeed())
+		Expect(k8sClient.Delete(ctx, org)).To(Succeed())
+
+		_, err := reconcileOrg()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, org))).To(BeTrue())
+	})
+
+	It("keeps its finalizer on deletion while the Gitea instance exists", func() {
+		newGitea(ctx, giteaName)
+		newOrg(ctx, key.Name, giteaName)
+		_, err := reconcileOrg()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Delete(ctx, getOrg())).To(Succeed())
+
+		_, err = reconcileOrg()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(controllerutil.ContainsFinalizer(getOrg(), orgFinalizer)).To(BeTrue())
 	})
 })

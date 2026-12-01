@@ -55,6 +55,16 @@ type OrgStatus struct {
 	// Important: Run "make" to regenerate code after modifying this file
 
 	Provisioned bool `json:"provisioned"`
+
+	// Conditions report the state of the org in Gitea. "Ready" is True once
+	// the org exists and matches the spec; "TeamsSynced" is True once every
+	// team and its members are applied. A team member that doesn't exist in
+	// Gitea leaves TeamsSynced False with reason MemberNotFound until the
+	// user is created.
+	// +listType=map
+	// +listMapKey=type
+	// +optional
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
 }
 
 type Team struct {
@@ -71,6 +81,10 @@ type Team struct {
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
+// +kubebuilder:printcolumn:name="Ready",type="string",JSONPath=`.status.conditions[?(@.type=="Ready")].status`
+// +kubebuilder:printcolumn:name="Teams",type="string",JSONPath=`.status.conditions[?(@.type=="TeamsSynced")].status`
+// +kubebuilder:printcolumn:name="Reason",type="string",priority=1,JSONPath=`.status.conditions[?(@.type=="TeamsSynced")].reason`
+// +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp"
 
 // Org is the Schema for the orgs API
 // +kubebuilder:printcolumn:name="Ready",type="boolean",JSONPath=`.status.provisioned`
