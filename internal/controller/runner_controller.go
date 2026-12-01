@@ -114,6 +114,10 @@ func (r *RunnerReconciler) registrationToken(ctx context.Context, instance *hype
 		logger.Error(err, "failed to build client")
 		return "", "", false, "", err
 	}
+	if hclient == nil || git == nil {
+		// the Gitea instance is not ready yet
+		return "", "", false, "", nil
+	}
 	instanceUrl := "http://" + git.Name + "." + git.Namespace + ".svc"
 	if git.Spec.TLS {
 		instanceUrl = "https://" + git.Name + "." + git.Namespace + ".svc"

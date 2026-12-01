@@ -68,7 +68,8 @@ func (r *MigrateRepoReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		return ctrl.Result{}, err
 	}
 	if h == nil || gitea == nil {
-		return ctrl.Result{RequeueAfter: 10 * time.Second}, fmt.Errorf("missing Gitea client")
+		logger.Info("gitea instance not ready, requeueing")
+		return ctrl.Result{RequeueAfter: 10 * time.Second}, nil
 	}
 	r.h = h
 	isRepoMarkedToBeDeleted := repo.GetDeletionTimestamp() != nil

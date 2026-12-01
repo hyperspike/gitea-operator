@@ -148,12 +148,7 @@ func (r *GiteaReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		logger.Error(err, "failed to get Gitea")
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
-	res, err := r.reconcileGitea(ctx, &gitea)
-	if err != nil {
-		return res, err
-	}
-
-	return ctrl.Result{}, nil
+	return r.reconcileGitea(ctx, &gitea)
 }
 
 //nolint:unparam

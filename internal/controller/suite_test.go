@@ -17,14 +17,18 @@ limitations under the License.
 package controller
 
 import (
-	"fmt"
+	"context"
+	"os"
+	"os/exec"
 	"path/filepath"
-	"runtime"
+	"strings"
 	"testing"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -60,16 +64,18 @@ var _ = BeforeSuite(func() {
 
 	By("bootstrapping test environment")
 	testEnv = &envtest.Environment{
-		CRDDirectoryPaths:     []string{filepath.Join("..", "..", "config", "crd", "bases")},
+		CRDDirectoryPaths: []string{
+			filepath.Join("..", "..", "config", "crd", "bases"),
+			// The Gitea controller provisions a zalando Postgresql by default.
+			filepath.Join(moduleDir("github.com/zalando/postgres-operator"), "manifests", "postgresql.crd.yaml"),
+		},
 		ErrorIfCRDPathMissing: true,
-
-		// The BinaryAssetsDirectory is only required if you want to run the tests directly
-		// without call the makefile target test. If not informed it will look for the
-		// default path defined in controller-runtime which is /usr/local/kubebuilder/.
-		// Note that you must have the required binaries setup under the bin directory to perform
-		// the tests directly. When we run make test it will be setup and used automatically.
-		BinaryAssetsDirectory: filepath.Join("..", "..", "bin", "k8s",
-			fmt.Sprintf("1.30.0-%s-%s", runtime.GOOS, runtime.GOARCH)),
+	}
+	// KUBEBUILDER_ASSETS (set by `make test`) takes precedence; this fallback
+	// lets the suite run directly, e.g. from an IDE, once `make envtest` has
+	// downloaded binaries into bin/k8s.
+	if dir := latestEnvTestBinaryDir(); dir != "" {
+		testEnv.BinaryAssetsDirectory = dir
 	}
 
 	var err error
@@ -109,3 +115,55 @@ var _ = AfterSuite(func() {
 	err := testEnv.Stop()
 	Expect(err).NotTo(HaveOccurred())
 })
+
+// moduleDir returns the on-disk location of a dependency in the module cache.
+func moduleDir(module string) string {
+	out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", module).Output()
+	Expect(err).NotTo(HaveOccurred(), "locating module %s", module)
+	return strings.TrimSpace(string(out))
+}
+
+func latestEnvTestBinaryDir() string {
+	base := filepath.Join("..", "..", "bin", "k8s")
+	entries, err := os.ReadDir(base)
+	if err != nil {
+		return ""
+	}
+	dir := ""
+	for _, e := range entries {
+		if e.IsDir() {
+			dir = filepath.Join(base, e.Name())
+		}
+	}
+	return dir
+}
+
+// newGitea creates a Gitea instance. Its Status.Ready stays false, which is
+// what dependent resources see while Gitea is still provisioning.
+func newGitea(ctx context.Context, name string) {
+	g := &hyperspikeiov1.Gitea{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT}}
+	Expect(k8sClient.Create(ctx, g)).To(Succeed())
+}
+
+// newOrg creates an Org that points at the named Gitea instance.
+func newOrg(ctx context.Context, name, gitea string) {
+	o := &hyperspikeiov1.Org{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT},
+		Spec:       hyperspikeiov1.OrgSpec{Instance: hyperspikeiov1.InstanceType{Name: gitea}},
+	}
+	Expect(k8sClient.Create(ctx, o)).To(Succeed())
+}
+
+// cleanup strips finalizers and deletes obj. No controllers run in envtest to
+// clear finalizers, so a plain Delete would leave objects behind.
+func cleanup(ctx context.Context, obj client.Object) {
+	if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(obj), obj); err != nil {
+		Expect(apierrors.IsNotFound(err)).To(BeTrue())
+		return
+	}
+	if len(obj.GetFinalizers()) > 0 {
+		obj.SetFinalizers(nil)
+		Expect(k8sClient.Update(ctx, obj)).To(Succeed())
+	}
+	Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, obj))).To(Succeed())
+}

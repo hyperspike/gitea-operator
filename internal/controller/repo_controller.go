@@ -72,8 +72,9 @@ func (r *RepoReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	if h == nil && gitea == nil {
-		return ctrl.Result{RequeueAfter: time.Second * 5}, fmt.Errorf("failed to get gitea client")
+	if h == nil || gitea == nil {
+		logger.Info("gitea instance not ready, requeueing")
+		return ctrl.Result{RequeueAfter: time.Second * 5}, nil
 	}
 	r.h = h
 

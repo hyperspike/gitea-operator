@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"io"
 	"net/http"
 	"time"
@@ -30,6 +31,9 @@ type Client struct {
 
 func BuildFromOrg(ctx context.Context, r rclient.Client, instance *hyperv1.OrgRef, ns string) (*Client, *hyperv1.Gitea, error) {
 	logger := log.FromContext(ctx)
+	if instance == nil {
+		return nil, nil, errors.New("an org reference is required")
+	}
 	orgName := instance.Name
 	orgNamespace := instance.Namespace
 	if orgNamespace == "" {

@@ -21,64 +21,50 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"k8s.io/apimachinery/pkg/api/errors"
+	zalandov1 "github.com/zalando/postgres-operator/pkg/apis/acid.zalan.do/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-
-	hyperspikeiov1beta1 "hyperspike.io/gitea-operator/api/v1"
+	hyperspikeiov1 "hyperspike.io/gitea-operator/api/v1"
 )
 
 var _ = Describe("Gitea Controller", func() {
-	Context("When reconciling a resource", func() {
-		const resourceName = "test-resource"
+	ctx := context.Background()
+	key := types.NamespacedName{Name: "gitea-test", Namespace: DEFAULT}
 
-		ctx := context.Background()
+	AfterEach(func() {
+		cleanup(ctx, &zalandov1.Postgresql{ObjectMeta: metav1.ObjectMeta{Name: key.Name + "-" + key.Name, Namespace: DEFAULT}})
+		cleanup(ctx, &hyperspikeiov1.Gitea{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: DEFAULT}})
+	})
 
-		typeNamespacedName := types.NamespacedName{
-			Name:      resourceName,
-			Namespace: DEFAULT, // TODO(user):Modify as needed
-		}
-		gitea := &hyperspikeiov1beta1.Gitea{}
+	It("ignores a Gitea that no longer exists", func() {
+		r := &GiteaReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(100)}
+		res, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.RequeueAfter).To(BeZero())
+	})
 
-		BeforeEach(func() {
-			By("creating the custom resource for the Kind Gitea")
-			err := k8sClient.Get(ctx, typeNamespacedName, gitea)
-			if err != nil && errors.IsNotFound(err) {
-				resource := &hyperspikeiov1beta1.Gitea{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      resourceName,
-						Namespace: DEFAULT,
-					},
-					// TODO(user): Specify other spec details if needed.
-				}
-				Expect(k8sClient.Create(ctx, resource)).To(Succeed())
-			}
-		})
+	It("provisions a Postgresql and waits for it to come up", func() {
+		newGitea(ctx, key.Name)
 
-		AfterEach(func() {
-			// TODO(user): Cleanup logic after each test, like removing the resource instance.
-			resource := &hyperspikeiov1beta1.Gitea{}
-			err := k8sClient.Get(ctx, typeNamespacedName, resource)
-			Expect(err).NotTo(HaveOccurred())
+		r := &GiteaReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(100)}
+		res, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.RequeueAfter).To(BeNumerically(">", 0))
 
-			By("Cleanup the specific resource instance Gitea")
-			Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
-		})
-		It("should successfully reconcile the resource", func() {
-			By("Reconciling the created resource")
-			controllerReconciler := &GiteaReconciler{
-				Client: k8sClient,
-				Scheme: k8sClient.Scheme(),
-			}
+		pg := &zalandov1.Postgresql{}
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: key.Name + "-" + key.Name, Namespace: DEFAULT}, pg)).To(Succeed())
+		Expect(metav1.IsControlledBy(pg, mustGetGitea(ctx, key))).To(BeTrue())
 
-			_, err := controllerReconciler.Reconcile(ctx, reconcile.Request{
-				NamespacedName: typeNamespacedName,
-			})
-			Expect(err).NotTo(HaveOccurred())
-			// TODO(user): Add more specific assertions depending on your controller's reconciliation logic.
-			// Example: If you expect a certain status condition after reconciliation, verify it here.
-		})
+		g := mustGetGitea(ctx, key)
+		Expect(g.Status.Ready).To(BeFalse())
 	})
 })
+
+func mustGetGitea(ctx context.Context, key types.NamespacedName) *hyperspikeiov1.Gitea {
+	g := &hyperspikeiov1.Gitea{}
+	Expect(k8sClient.Get(ctx, key, g)).To(Succeed())
+	return g
+}
