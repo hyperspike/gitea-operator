@@ -9,3 +9,16 @@ spec:
   postgres:
     provider: cnpg # or zalando (default)
   valkey: true
+  # Expose git-over-SSH on its own LoadBalancer (SSH is always available
+  # in-cluster on the main Service):
+  # externalSSH: true
+  # sshHostname: ssh.git.example.com
+  # sshService:
+  #   annotations:
+  #     metallb.universe.tf/loadBalancerIPs: 203.0.113.10
+  #   externalTrafficPolicy: Local
+  #   loadBalancerSourceRanges:
+  #   - 0.0.0.0/0
+  # Pin the instance to specific nodes, e.g. ones with public IPs:
+  # nodeSelector:
+  #   node.example.com/public-ip: "true"

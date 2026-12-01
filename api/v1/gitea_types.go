@@ -17,6 +17,7 @@ limitations under the License.
 package v1
 
 import (
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -33,11 +34,30 @@ type GiteaSpec struct {
 	// Object Storage for Gitea
 	ObjectStorage *ObjectSpec `json:"objectStorage,omitempty"`
 
-	// Create a loadbalancer for ssh access
+	// Create a LoadBalancer Service named <name>-ssh exposing git-over-SSH on
+	// port 22. SSH is always available in-cluster on the main Service.
 	ExternalSSH bool `json:"externalSSH,omitempty"`
 
-	// if different from Hostname
+	// Hostname advertised in SSH clone URLs, when different from the ingress
+	// host (e.g. a DNS name pointing at the SSH LoadBalancer).
 	SSHHostname string `json:"sshHostname,omitempty"`
+
+	// Settings for the SSH LoadBalancer Service created by externalSSH.
+	// +optional
+	SSHService *SSHServiceSpec `json:"sshService,omitempty"`
+
+	// NodeSelector constrains the Gitea pod to nodes with these labels, e.g.
+	// to pin an instance to nodes with public IPs.
+	// +optional
+	NodeSelector map[string]string `json:"nodeSelector,omitempty"`
+
+	// Tolerations for the Gitea pod.
+	// +optional
+	Tolerations []corev1.Toleration `json:"tolerations,omitempty"`
+
+	// Affinity for the Gitea pod.
+	// +optional
+	Affinity *corev1.Affinity `json:"affinity,omitempty"`
 
 	// enable rootless mode, disable for minikube
 	// +kubebuilder:default:=false
@@ -94,6 +114,34 @@ type ObjectSpec struct {
 
 	// Object Cloud Provider Region
 	Region string `json:"region,omitempty"`
+}
+
+// SSHServiceSpec configures the LoadBalancer Service that exposes SSH.
+type SSHServiceSpec struct {
+	// Annotations added to the Service, e.g. to request a specific address
+	// from MetalLB or a cloud load balancer.
+	// +optional
+	Annotations map[string]string `json:"annotations,omitempty"`
+
+	// LoadBalancerClass selects the load balancer implementation. It can only
+	// be set when the Service is created.
+	// +optional
+	LoadBalancerClass *string `json:"loadBalancerClass,omitempty"`
+
+	// LoadBalancerIP requests a specific IP from load balancers that support
+	// it, giving the instance a stable public address.
+	// +optional
+	LoadBalancerIP string `json:"loadBalancerIP,omitempty"`
+
+	// LoadBalancerSourceRanges restricts which client CIDRs can reach SSH.
+	// +optional
+	LoadBalancerSourceRanges []string `json:"loadBalancerSourceRanges,omitempty"`
+
+	// ExternalTrafficPolicy of the Service. Local preserves client source IPs
+	// and only routes to nodes running Gitea.
+	// +kubebuilder:validation:Enum=Cluster;Local
+	// +optional
+	ExternalTrafficPolicy corev1.ServiceExternalTrafficPolicy `json:"externalTrafficPolicy,omitempty"`
 }
 
 type IngressSpec struct {

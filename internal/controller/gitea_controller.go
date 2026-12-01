@@ -265,6 +265,9 @@ func (r *GiteaReconciler) reconcileGitea(ctx context.Context, gitea *hyperv1.Git
 	if err := r.upsertGiteaSvc(ctx, gitea); err != nil {
 		return ctrl.Result{}, err
 	}
+	if err := r.upsertSSHService(ctx, gitea); err != nil {
+		return ctrl.Result{}, err
+	}
 	if err := r.upsertGiteaSa(ctx, gitea); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -923,49 +926,6 @@ func (r *GiteaReconciler) getObjectStorage(ctx context.Context, gitea *hyperv1.G
 	return access, secret, nil
 }
 
-func (r *GiteaReconciler) upsertGiteaSvc(ctx context.Context, gitea *hyperv1.Gitea) error {
-	logger := log.FromContext(ctx)
-	port := corev1.ServicePort{
-		Name:       "http",
-		Port:       80,
-		TargetPort: intstr.FromString("http"),
-	}
-	if gitea.Spec.TLS {
-		port.Port = 443
-	}
-	svc := &corev1.Service{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      gitea.Name,
-			Namespace: gitea.Namespace,
-			Labels:    labels(gitea.Name),
-		},
-		Spec: corev1.ServiceSpec{
-			Type:     corev1.ServiceTypeClusterIP,
-			Selector: labels(gitea.Name),
-			Ports: []corev1.ServicePort{
-				port,
-			},
-		},
-	}
-	if err := controllerutil.SetControllerReference(gitea, svc, r.Scheme); err != nil {
-		return err
-	}
-	err := r.Get(ctx, types.NamespacedName{Name: gitea.Name, Namespace: gitea.Namespace}, svc)
-	if err != nil && errors.IsNotFound(err) {
-		r.Recorder.Eventf(gitea, nil, corev1.EventTypeNormal, "Creating",
-			"ServiceCreate", "Service %s is being created", gitea.Name)
-		if err := r.Create(ctx, svc); err != nil {
-			logger.Error(err, "failed to create service")
-			return err
-		} else {
-			logger.Info("created gitea service", "ServiceName", gitea.Name)
-		}
-	} else {
-		return err
-	}
-	return nil
-}
-
 func serverSvc(gitea *hyperv1.Gitea) string {
 	hostname := gitea.Spec.Ingress.Host
 	if hostname == "" {
@@ -977,7 +937,7 @@ ENABLE_PPROF=false
 HTTP_PORT=3000
 PROTOCOL=http
 ROOT_URL=https://` + hostname + `
-SSH_DOMAIN=` + hostname + `
+SSH_DOMAIN=` + sshDomain(gitea, hostname) + `
 SSH_LISTEN_PORT=2222
 SSH_PORT=22
 START_SSH_SERVER=true`
@@ -988,7 +948,7 @@ ENABLE_PPROF=false
 HTTP_PORT=3000
 PROTOCOL=https
 ROOT_URL=https://` + hostname + `
-SSH_DOMAIN=` + hostname + `
+SSH_DOMAIN=` + sshDomain(gitea, hostname) + `
 SSH_LISTEN_PORT=2222
 SSH_PORT=22
 START_SSH_SERVER=true
@@ -2400,21 +2360,25 @@ func (r *GiteaReconciler) upsertGiteaSts(ctx context.Context, gitea *hyperv1.Git
 		},
 	}
 	sts.Spec.Template.Spec.Containers[0].Env = append(sts.Spec.Template.Spec.Containers[0].Env, envs...)
+	applyScheduling(gitea, &sts.Spec.Template.Spec)
 	if err := controllerutil.SetControllerReference(gitea, sts, r.Scheme); err != nil {
 		return err
 	}
-	err := r.Get(ctx, types.NamespacedName{Name: gitea.Name, Namespace: gitea.Namespace}, sts)
-	if err != nil && errors.IsNotFound(err) {
+	existing := &appsv1.StatefulSet{}
+	err := r.Get(ctx, types.NamespacedName{Name: gitea.Name, Namespace: gitea.Namespace}, existing)
+	if errors.IsNotFound(err) {
 		r.Recorder.Eventf(gitea, nil, corev1.EventTypeNormal, "Creating",
 			"StatefulSetCreate", "StatefulSet %s is being created", gitea.Name)
 		if err := r.Create(ctx, sts); err != nil {
 			logger.Error(err, "failed to create statefulset")
 			return err
 		}
-	} else {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
-	return nil
+	return r.syncScheduling(ctx, gitea, existing)
 }
 
 func (r *GiteaReconciler) upsertGiteaIngress(ctx context.Context, gitea *hyperv1.Gitea) error {
