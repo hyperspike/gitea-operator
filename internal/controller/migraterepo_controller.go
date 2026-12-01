@@ -48,14 +48,6 @@ type MigrateRepoReconciler struct {
 	Recorder events.EventRecorder
 }
 
-// MigrateRepo condition types.
-const (
-	// conditionReady is True once the repository exists in Gitea.
-	conditionReady = "Ready"
-	// conditionSynced is True when the Gitea repository matches the spec.
-	conditionSynced = "Synced"
-)
-
 // +kubebuilder:rbac:groups=hyperspike.io,resources=migraterepoes,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=hyperspike.io,resources=migraterepoes/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=hyperspike.io,resources=migraterepoes/finalizers,verbs=update
@@ -181,21 +173,9 @@ func (r *MigrateRepoReconciler) warn(repo *hyperv1.MigrateRepo, reason, action, 
 	r.Recorder.Eventf(repo, nil, corev1.EventTypeWarning, reason, action, "%s", note)
 }
 
-// setCondition records a condition, writing status only when it changed so
-// that steady-state reconciles don't generate updates.
 func (r *MigrateRepoReconciler) setCondition(ctx context.Context, repo *hyperv1.MigrateRepo,
 	conditionType string, status metav1.ConditionStatus, reason, message string) error {
-	changed := meta.SetStatusCondition(&repo.Status.Conditions, metav1.Condition{
-		Type:               conditionType,
-		Status:             status,
-		Reason:             reason,
-		Message:            message,
-		ObservedGeneration: repo.Generation,
-	})
-	if !changed {
-		return nil
-	}
-	return r.Status().Update(ctx, repo)
+	return setCondition(ctx, r.Client, repo, &repo.Status.Conditions, conditionType, status, reason, message)
 }
 
 // migrateResult reports what migrateRepo did.
