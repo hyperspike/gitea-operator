@@ -4,6 +4,11 @@ metadata:
   labels:
     app.kubernetes.io/name: gitea-operator
     app.kubernetes.io/managed-by: kustomize
-  name: migraterepo-sample
+  name: gitea-operator
 spec:
-  # TODO(user): Add fields here
+  url: https://github.com/hyperspike/gitea-operator.git
+  service: github
+  description: mirror of the operator's own source
+  mirror: true
+  org:
+    name: test
