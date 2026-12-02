@@ -1676,10 +1676,6 @@ func rootlessImage(img string) string {
 	return name + ":" + tag + "-rootless"
 }
 
-func imageSpoon() string {
-	return "ghcr.io/hyperspike/gitea-spoon:v0.0.5"
-}
-
 var vol = map[string]string{
 	"temp":     "/tmp",
 	dataVolume: "/data",
@@ -2042,8 +2038,8 @@ func (r *GiteaReconciler) upsertGiteaSts(ctx context.Context, gitea *hyperv1.Git
 							},
 						},
 						{
-							Name:         "gitea-spoon",
-							Image:        imageSpoon(),
+							Name:         anvilContainer,
+							Image:        anvilImage(gitea),
 							Env:          env(map[string]string{"HOME": "/data/gitea/git", "TMPDIR": "/tmp/gitea"}),
 							VolumeMounts: volumes(nil),
 							Command: []string{
