@@ -18,6 +18,7 @@ package fakes
 
 import (
 	"bytes"
+	"encoding/json"
 	"encoding/xml"
 	"fmt"
 	"io"
@@ -45,6 +46,12 @@ const (
 	iamMaxAccessKeys       = 2
 	iamMaxPolicyVersions   = 5
 	s3UnversionedVersionID = "null"
+
+	s3MalformedXML      = "MalformedXML"
+	s3VersioningEnabled = "Enabled"
+	kmsEnabled          = "Enabled"
+	kmsErrorType        = "__type"
+	kmsErrorMessage     = "message"
 )
 
 // AWS is an in-memory S3 and IAM, reached through AWS_ENDPOINT_URL like
@@ -54,19 +61,32 @@ const (
 //
 //   - IAM lists return at most 100 items a page by default, and S3 object
 //     version listings 1000, with a marker for the rest.
+//
 //   - ListPolicies without a scope lists AWS managed policies as well as the
 //     account's own; the fake holds 150 of them.
+//
 //   - A user can hold at most two access keys, and a policy five versions.
+//
 //   - A user with keys or attached policies, an attached policy, a policy
 //     with non-default versions, or a bucket holding any object version or
 //     delete marker can't be deleted.
+//
 //   - Bucket names are 3 to 63 lowercase letters, digits, dots and hyphens,
 //     and IAM user names at most 64 characters.
+//
 //   - In a versioned bucket, deleting an object without a version ID adds a
 //     delete marker and keeps the object's versions.
+//
 //   - us-east-1 is not a valid CreateBucket LocationConstraint; buckets there
 //     are created without one. Elsewhere, the constraint must match the
 //     region the request is signed for.
+//
+//   - KMS keys are found by ID, ARN or alias, and S3 refuses default
+//     encryption with a key that doesn't exist or isn't enabled.
+//
+//   - A bucket's settings (public access block, versioning, encryption,
+//     policy, lifecycle and tags) are kept as the XML or JSON sent, and
+//     enabling versioning makes deletes leave delete markers.
 //
 // FailNext makes the next call of an action fail with a given error, for
 // testing how the client handles it. Requests it doesn't implement get a 501
@@ -81,6 +101,13 @@ type AWS struct {
 	keyCount  int
 	failures  map[string]fakeAWSError
 	unhandled []string
+	kmsKeys   map[string]*fakeKMSKey // by key ID
+	aliases   map[string]string      // alias name to key ID
+}
+
+type fakeKMSKey struct {
+	id, arn, state string
+	rotation       bool
 }
 
 type fakeIAMUser struct {
@@ -127,7 +154,8 @@ type fakeS3Bucket struct {
 	versioned  bool
 	entries    []fakeS3Entry
 	versionSeq int
-	failKeys   map[string]bool // keys DeleteObjects reports as failed
+	failKeys   map[string]bool   // keys DeleteObjects reports as failed
+	config     map[string]string // subresource ("versioning", ...) to the body set
 }
 
 type fakeS3Entry struct {
@@ -142,7 +170,10 @@ type fakeAWSError struct {
 }
 
 func NewAWS() *AWS {
-	f := &AWS{buckets: map[string]*fakeS3Bucket{}, failures: map[string]fakeAWSError{}}
+	f := &AWS{
+		buckets: map[string]*fakeS3Bucket{}, failures: map[string]fakeAWSError{},
+		kmsKeys: map[string]*fakeKMSKey{}, aliases: map[string]string{},
+	}
 	for i := range 150 {
 		name := fmt.Sprintf("AWSManagedPolicy%03d", i)
 		p := &fakeIAMPolicy{name: name, arn: "arn:aws:iam::aws:policy/" + name, awsManaged: true}
@@ -285,6 +316,10 @@ func (f *AWS) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
+	if target, ok := strings.CutPrefix(r.Header.Get("X-Amz-Target"), "TrentService."); ok {
+		f.serveKMS(w, r, target, body)
+		return
+	}
 	if r.Method == http.MethodPost && r.URL.Path == "/" {
 		form, err := url.ParseQuery(string(body))
 		if err == nil && form.Get("Action") != "" {
@@ -326,20 +361,10 @@ func (f *AWS) serveS3(w http.ResponseWriter, r *http.Request, body []byte) bool 
 		}
 	}
 
-	var action string
 	query := r.URL.Query()
-	switch {
-	case bucket == "" && r.Method == http.MethodGet:
-		action = "ListBuckets"
-	case key == "" && r.Method == http.MethodPut:
-		action = "CreateBucket"
-	case key == "" && r.Method == http.MethodDelete:
-		action = "DeleteBucket"
-	case key == "" && r.Method == http.MethodGet && query.Has("versions"):
-		action = "ListObjectVersions"
-	case key == "" && r.Method == http.MethodPost && query.Has("delete"):
-		action = "DeleteObjects"
-	default:
+	sub := bucketSubresource(query)
+	action := s3Action(r.Method, bucket, key, sub, query)
+	if action == "" {
 		return false
 	}
 	if e, ok := f.takeFailure(action); ok {
@@ -368,8 +393,213 @@ func (f *AWS) serveS3(w http.ResponseWriter, r *http.Request, body []byte) bool 
 		b.listVersions(w, bucket, query)
 	case "DeleteObjects":
 		b.deleteObjects(w, body)
+	default:
+		if e, ok := f.putBucketConfig(b, sub, body); ok {
+			writeS3Error(w, e)
+			return true
+		}
+		w.WriteHeader(http.StatusOK)
 	}
 	return true
+}
+
+// s3Action names the S3 operation a request is, or "" for one the fake
+// doesn't implement.
+func s3Action(method, bucket, key, sub string, query url.Values) string {
+	switch {
+	case key == "" && method == http.MethodPut && sub != "":
+		return "PutBucket:" + sub
+	case bucket == "" && method == http.MethodGet:
+		return "ListBuckets"
+	case key == "" && method == http.MethodPut:
+		return "CreateBucket"
+	case key == "" && method == http.MethodDelete:
+		return "DeleteBucket"
+	case key == "" && method == http.MethodGet && query.Has("versions"):
+		return "ListObjectVersions"
+	case key == "" && method == http.MethodPost && query.Has("delete"):
+		return "DeleteObjects"
+	}
+	return ""
+}
+
+// bucketSubresources are the bucket settings the fake keeps.
+var bucketSubresources = []string{"publicAccessBlock", "versioning", "encryption", "policy", "lifecycle", "tagging"}
+
+// bucketSubresource is the bucket setting a request addresses, if any.
+func bucketSubresource(query url.Values) string {
+	for _, sub := range bucketSubresources {
+		if query.Has(sub) {
+			return sub
+		}
+	}
+	return ""
+}
+
+// putBucketConfig keeps a bucket setting, checking the ones whose effect the
+// fake models.
+func (f *AWS) putBucketConfig(b *fakeS3Bucket, sub string, body []byte) (fakeAWSError, bool) {
+	switch sub {
+	case "versioning":
+		var v struct{ Status string }
+		if err := xml.Unmarshal(body, &v); err != nil {
+			return fakeAWSError{http.StatusBadRequest, s3MalformedXML, err.Error()}, true
+		}
+		b.versioned = v.Status == s3VersioningEnabled
+	case "encryption":
+		var c struct {
+			Rule []struct {
+				ApplyServerSideEncryptionByDefault struct{ SSEAlgorithm, KMSMasterKeyID string }
+			}
+		}
+		if err := xml.Unmarshal(body, &c); err != nil {
+			return fakeAWSError{http.StatusBadRequest, s3MalformedXML, err.Error()}, true
+		}
+		for _, rule := range c.Rule {
+			if id := rule.ApplyServerSideEncryptionByDefault.KMSMasterKeyID; id != "" {
+				if k := f.kmsKey(id); k == nil || k.state != kmsEnabled {
+					return fakeAWSError{http.StatusBadRequest, "KMS.NotFoundException", "key " + id + " is not usable"}, true
+				}
+			}
+		}
+	}
+	b.config[sub] = string(body)
+	return fakeAWSError{}, false
+}
+
+// BucketConfig returns the body that last set a bucket's setting ("versioning",
+// "encryption", ...), or "" when it was never set.
+func (f *AWS) BucketConfig(bucket, sub string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if b, ok := f.buckets[bucket]; ok {
+		return b.config[sub]
+	}
+	return ""
+}
+
+// --- KMS ---
+
+// kmsKey finds a key by ID, ARN or alias.
+func (f *AWS) kmsKey(id string) *fakeKMSKey {
+	if k, ok := f.kmsKeys[id]; ok {
+		return k
+	}
+	if target, ok := f.aliases[id]; ok {
+		return f.kmsKeys[target]
+	}
+	for _, k := range f.kmsKeys {
+		if k.arn == id {
+			return k
+		}
+	}
+	return nil
+}
+
+// KMSKeyState returns the state ("Enabled", "PendingDeletion") and rotation
+// of the key an ID, ARN or alias names, or "" when there is none.
+func (f *AWS) KMSKeyState(id string) (state string, rotation bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if k := f.kmsKey(id); k != nil {
+		return k.state, k.rotation
+	}
+	return "", false
+}
+
+// serveKMS answers the JSON 1.1 KMS operations the object client uses.
+func (f *AWS) serveKMS(w http.ResponseWriter, r *http.Request, op string, body []byte) {
+	var in struct {
+		KeyID       string `json:"KeyId"`
+		TargetKeyID string `json:"TargetKeyId"`
+		AliasName   string
+	}
+	_ = json.Unmarshal(body, &in)
+	reply := func(status int, v any) {
+		w.Header().Set("Content-Type", "application/x-amz-json-1.1")
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(v)
+	}
+	notFound := func(id string) {
+		reply(http.StatusBadRequest, map[string]string{
+			kmsErrorType: "NotFoundException", kmsErrorMessage: id + " is not found.",
+		})
+	}
+	metadata := func(k *fakeKMSKey) map[string]any {
+		return map[string]any{"KeyMetadata": map[string]any{
+			"KeyId": k.id, "Arn": k.arn, "KeyState": k.state, "Enabled": k.state == kmsEnabled,
+			"KeyManager": "CUSTOMER", "KeyUsage": "ENCRYPT_DECRYPT", "KeySpec": "SYMMETRIC_DEFAULT",
+		}}
+	}
+	if e, ok := f.takeFailure(op); ok {
+		reply(e.status, map[string]string{kmsErrorType: e.code, kmsErrorMessage: e.message})
+		return
+	}
+	switch op {
+	case "DescribeKey":
+		k := f.kmsKey(in.KeyID)
+		if k == nil {
+			notFound(in.KeyID)
+			return
+		}
+		reply(http.StatusOK, metadata(k))
+	case "CreateKey":
+		id := fmt.Sprintf("00000000-0000-0000-0000-%012d", len(f.kmsKeys)+1)
+		arn := "arn:aws:kms:" + signingRegion(r) + ":" + fakeAWSAccount + ":key/" + id
+		k := &fakeKMSKey{id: id, arn: arn, state: kmsEnabled}
+		f.kmsKeys[id] = k
+		reply(http.StatusOK, metadata(k))
+	case "EnableKeyRotation":
+		k := f.kmsKey(in.KeyID)
+		if k == nil {
+			notFound(in.KeyID)
+			return
+		}
+		k.rotation = true
+		reply(http.StatusOK, map[string]any{})
+	case "CreateAlias":
+		if _, taken := f.aliases[in.AliasName]; taken {
+			reply(http.StatusBadRequest, map[string]string{
+				kmsErrorType: "AlreadyExistsException", kmsErrorMessage: in.AliasName,
+			})
+			return
+		}
+		k := f.kmsKey(in.TargetKeyID)
+		if k == nil {
+			notFound(in.TargetKeyID)
+			return
+		}
+		f.aliases[in.AliasName] = k.id
+		reply(http.StatusOK, map[string]any{})
+	case "ScheduleKeyDeletion":
+		k := f.kmsKey(in.KeyID)
+		if k == nil {
+			notFound(in.KeyID)
+			return
+		}
+		if k.state == "PendingDeletion" {
+			reply(http.StatusBadRequest, map[string]string{
+				kmsErrorType: "KMSInvalidStateException", kmsErrorMessage: "pending deletion",
+			})
+			return
+		}
+		k.state = "PendingDeletion"
+		reply(http.StatusOK, map[string]any{"KeyId": k.id, "KeyState": k.state})
+	case "DeleteAlias":
+		if _, ok := f.aliases[in.AliasName]; !ok {
+			notFound(in.AliasName)
+			return
+		}
+		delete(f.aliases, in.AliasName)
+		reply(http.StatusOK, map[string]any{})
+	default:
+		route := "KMS " + op
+		f.unhandled = append(f.unhandled, route)
+		ginkgo.GinkgoWriter.Printf("fake AWS: unhandled %s\n", route)
+		reply(http.StatusBadRequest, map[string]string{
+			kmsErrorType: "UnsupportedOperation", kmsErrorMessage: "fake AWS does not implement " + route,
+		})
+	}
 }
 
 func (f *AWS) listBuckets(w http.ResponseWriter) {
@@ -402,7 +632,7 @@ func (f *AWS) createBucket(w http.ResponseWriter, bucket, region string, body []
 	}
 	if len(body) > 0 {
 		if err := xml.Unmarshal(body, &cfg); err != nil {
-			writeS3Error(w, fakeAWSError{http.StatusBadRequest, "MalformedXML", err.Error()})
+			writeS3Error(w, fakeAWSError{http.StatusBadRequest, s3MalformedXML, err.Error()})
 			return
 		}
 	}
@@ -424,7 +654,7 @@ func (f *AWS) createBucket(w http.ResponseWriter, bucket, region string, body []
 		writeS3Error(w, fakeAWSError{http.StatusConflict, "BucketAlreadyOwnedByYou", "bucket exists"})
 		return
 	}
-	f.buckets[bucket] = &fakeS3Bucket{failKeys: map[string]bool{}}
+	f.buckets[bucket] = &fakeS3Bucket{failKeys: map[string]bool{}, config: map[string]string{}}
 	w.Header().Set("Location", "/"+bucket)
 	w.WriteHeader(http.StatusOK)
 }
@@ -528,11 +758,11 @@ func (b *fakeS3Bucket) deleteObjects(w http.ResponseWriter, body []byte) {
 		} `xml:"Object"`
 	}
 	if err := xml.Unmarshal(body, &req); err != nil {
-		writeS3Error(w, fakeAWSError{http.StatusBadRequest, "MalformedXML", err.Error()})
+		writeS3Error(w, fakeAWSError{http.StatusBadRequest, s3MalformedXML, err.Error()})
 		return
 	}
 	if len(req.Objects) > s3MaxKeys {
-		writeS3Error(w, fakeAWSError{http.StatusBadRequest, "MalformedXML", "more than 1000 keys"})
+		writeS3Error(w, fakeAWSError{http.StatusBadRequest, s3MalformedXML, "more than 1000 keys"})
 		return
 	}
 	type deleted struct {

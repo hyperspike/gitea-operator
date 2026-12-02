@@ -12,7 +12,11 @@ repositories, runners and login sources inside them.
   (default) or [CloudNativePG](https://github.com/cloudnative-pg/cloudnative-pg).
 - **Cache**: optional [Valkey](https://github.com/hyperspike/valkey-operator).
 - **TLS**: certificates from a [cert-manager](https://cert-manager.io) `Issuer` or `ClusterIssuer`.
-- **Object storage**: MinIO, S3 or GCS.
+- **Object storage**: MinIO, S3 or GCS. S3 and GCS buckets block public access,
+  keep object versions for 30 days and are encrypted with a customer-managed
+  key. Gitea reaches them with a weekly-rotated key, or on EKS through IRSA or
+  EKS Pod Identity (`credentials: irsa` / `podIdentity`; Pod Identity needs the
+  manager's `--eks-cluster-name` or `EKS_CLUSTER_NAME`).
 - **SSH**: in-cluster on the main Service, or exposed on its own LoadBalancer.
 - **Mail**: outgoing SMTP for notifications, password resets and registration.
 - **Rootless**: runs Gitea and runners to meet the `restricted` Pod Security Standard.

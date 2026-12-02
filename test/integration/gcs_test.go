@@ -37,7 +37,7 @@ var _ = Describe("Object storage clients", func() {
 			bucket     = "gitea-gcs"
 			user       = "gitea-gcs"
 			saEmail    = user + "@" + projectID + ".iam.gserviceaccount.com"
-			objAdmin   = "roles/storage.objectAdmin"
+			objUser    = "roles/storage.objectUser"
 		)
 		var (
 			fake *fakes.GCP
@@ -69,7 +69,7 @@ var _ = Describe("Object storage clients", func() {
 			Expect(obj.ListBuckets()).To(ContainElement(bucket))
 		})
 
-		It("creates a service account with object admin on the bucket, and an HMAC key for it", func() {
+		It("creates a service account with object user on the bucket, and an HMAC key for it", func() {
 			id, secret, err := obj.Credentials(user, bucket)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(id).NotTo(BeEmpty())
@@ -78,7 +78,7 @@ var _ = Describe("Object storage clients", func() {
 			Expect(fake.ServiceAccountEmails()).To(ContainElement(saEmail))
 			Expect(fake.ServiceAccountEmails()).To(HaveLen(otherAccounts + 1))
 			Expect(fake.HmacKeyCount(saEmail)).To(Equal(1))
-			Expect(fake.Members(bucket, objAdmin)).To(ConsistOf("serviceAccount:" + saEmail))
+			Expect(fake.Members(bucket, objUser)).To(ConsistOf("serviceAccount:" + saEmail))
 		})
 
 		It("reuses the service account on a later call, past the first page of results", func() {
@@ -87,7 +87,7 @@ var _ = Describe("Object storage clients", func() {
 			Expect(id).NotTo(BeEmpty())
 			Expect(fake.HmacKeyCount(saEmail)).To(Equal(1), "the old key is replaced")
 			Expect(fake.ServiceAccountEmails()).To(HaveLen(otherAccounts + 1))
-			Expect(fake.Members(bucket, objAdmin)).To(ConsistOf("serviceAccount:" + saEmail))
+			Expect(fake.Members(bucket, objUser)).To(ConsistOf("serviceAccount:" + saEmail))
 		})
 
 		It("replaces the HMAC key on every call rather than exceeding the limit of ten", func() {

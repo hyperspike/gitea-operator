@@ -36,6 +36,29 @@ jobs:
       with:
         # Path to SARIF file relative to the root of the repository
         sarif_file: results.sarif
+  cloudscan:
+    # The operator creates buckets, keys, IAM users and service accounts at
+    # runtime. Record them as Terraform plans and let trivy judge them.
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions/setup-go@v7
+      with:
+        go-version-file: go.mod
+    - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+      with:
+        version: v0.76.2
+    - name: Scan the cloud resources the operator creates
+      run: make cloudscan
+    - name: Report every finding
+      if: always()
+      run: trivy fs --scanners misconfig --format sarif --output cloudscan.sarif cloudscan
+    - name: Upload SARIF file
+      if: always()
+      uses: github/codeql-action/upload-sarif@v4
+      with:
+        sarif_file: cloudscan.sarif
+        category: cloudscan
   golangci:
     name: lint
     runs-on: ubuntu-latest

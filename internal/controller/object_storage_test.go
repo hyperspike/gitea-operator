@@ -115,6 +115,23 @@ func (m *mockObjectClient) Credentials(user, bucket string) (string, string, err
 
 func (m *mockObjectClient) DeleteUser(user string) error { return m.record("DeleteUser " + user) }
 
+func (m *mockObjectClient) NewKey(user string) (string, string, error) {
+	if err := m.record("NewKey " + user); err != nil {
+		return "", "", err
+	}
+	return "AKIA2-" + user, "secret2-" + user, nil
+}
+
+func (m *mockObjectClient) DeleteKey(user, access string) error {
+	return m.record("DeleteKey " + user + " " + access)
+}
+
+// upsertKeys runs upsertObject and returns the access key it gave Gitea.
+func upsertKeys(ctx context.Context, r *GiteaReconciler, g *hyperspikeiov1.Gitea) (string, string, error) {
+	access, err := r.upsertObject(ctx, g)
+	return access.access, access.secret, err
+}
+
 func (m *mockObjectClient) recorded() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -185,7 +202,7 @@ var _ = Describe("Gitea object storage", func() {
 	It("creates the bucket, issues credentials and stores them in <name>-object", func() {
 		g := newObjectGitea(hyperspikeiov1.ObjectSpec{Type: S3})
 
-		access, secret, err := r.upsertObject(ctx, g)
+		access, secret, err := upsertKeys(ctx, r, g)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(access).To(Equal("AKIA-" + user))
 		Expect(secret).To(Equal("secret-" + user))
@@ -210,7 +227,7 @@ var _ = Describe("Gitea object storage", func() {
 			Data:       map[string][]byte{"access": []byte("stored"), "secret": []byte("stored-secret")},
 		})).To(Succeed())
 
-		access, secret, err := r.upsertObject(ctx, g)
+		access, secret, err := upsertKeys(ctx, r, g)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(access).To(Equal("stored"))
 		Expect(secret).To(Equal("stored-secret"))
@@ -221,7 +238,7 @@ var _ = Describe("Gitea object storage", func() {
 		mock.errs["CreateBucket"] = errors.New("access denied")
 		g := newObjectGitea(hyperspikeiov1.ObjectSpec{Type: S3})
 
-		_, _, err := r.upsertObject(ctx, g)
+		_, _, err := upsertKeys(ctx, r, g)
 		Expect(err).To(MatchError("access denied"))
 		Expect(mock.recorded()).NotTo(ContainElement(HavePrefix("Credentials")))
 		_, err = objectSecret()
@@ -233,7 +250,7 @@ var _ = Describe("Gitea object storage", func() {
 		mock.errs["Credentials"] = errors.New("quota exceeded")
 		g := newObjectGitea(hyperspikeiov1.ObjectSpec{Type: S3})
 
-		_, _, err := r.upsertObject(ctx, g)
+		_, _, err := upsertKeys(ctx, r, g)
 		Expect(err).To(MatchError("quota exceeded"))
 		_, err = objectSecret()
 		Expect(err).To(HaveOccurred())
@@ -243,7 +260,7 @@ var _ = Describe("Gitea object storage", func() {
 		mock.buildErr = errors.New("no credentials")
 		g := newObjectGitea(hyperspikeiov1.ObjectSpec{Type: S3})
 
-		_, _, err := r.upsertObject(ctx, g)
+		_, _, err := upsertKeys(ctx, r, g)
 		Expect(err).To(MatchError("no credentials"))
 		Expect(r.deleteObject(ctx, g)).To(MatchError("no credentials"))
 	})
@@ -254,7 +271,7 @@ var _ = Describe("Gitea object storage", func() {
 				GinkgoT().Setenv("AWS_REGION", awsRegion)
 			}
 			g := newObjectGitea(spec)
-			_, _, err := r.upsertObject(ctx, g)
+			_, _, err := upsertKeys(ctx, r, g)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(mock.builtWith()).To(Equal([]hclient.ObjectOpts{want}))
 		},
@@ -272,7 +289,7 @@ var _ = Describe("Gitea object storage", func() {
 
 	It("deletes the user and bucket with the same settings it provisioned them with", func() {
 		g := newObjectGitea(hyperspikeiov1.ObjectSpec{Type: S3})
-		_, _, err := r.upsertObject(ctx, g)
+		_, _, err := upsertKeys(ctx, r, g)
 		Expect(err).NotTo(HaveOccurred())
 
 		Expect(r.deleteObject(ctx, g)).To(Succeed())

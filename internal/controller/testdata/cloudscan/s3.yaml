@@ -1,0 +1,13 @@
+# A Gitea on S3. TestCloudScan records the AWS resources the operator creates
+# for it; `make cloudscan` hands them to trivy.
+apiVersion: hyperspike.io/v1
+kind: Gitea
+metadata:
+  name: git
+  namespace: default
+spec:
+  ingress:
+    host: git.example.com
+  objectStorage:
+    type: s3
+    region: us-east-2

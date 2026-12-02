@@ -1,0 +1,12 @@
+# A Gitea on Cloud Storage. TestCloudScan records the GCP resources the
+# operator creates for it; `make cloudscan` hands them to trivy.
+apiVersion: hyperspike.io/v1
+kind: Gitea
+metadata:
+  name: git
+  namespace: default
+spec:
+  ingress:
+    host: git.example.com
+  objectStorage:
+    type: gcs

@@ -1,0 +1,333 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package controller
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/tools/events"
+	clocktesting "k8s.io/utils/clock/testing"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/yaml"
+
+	hyperv1 "hyperspike.io/gitea-operator/api/v1"
+	"hyperspike.io/gitea-operator/internal/cloudscan"
+)
+
+const cloudScanIssuer = "https://oidc.eks.us-east-2.amazonaws.com/id/CLOUDSCAN"
+
+var (
+	awsBucket = []string{
+		"aws_kms_key", "aws_kms_alias", "aws_s3_bucket",
+		"aws_s3_bucket_public_access_block", "aws_s3_bucket_versioning",
+		"aws_s3_bucket_server_side_encryption_configuration", "aws_s3_bucket_policy",
+		"aws_s3_bucket_lifecycle_configuration",
+	}
+	awsKey  = []string{"aws_iam_user", "aws_iam_policy", "aws_iam_user_policy_attachment", "aws_iam_access_key"}
+	awsRole = []string{"aws_iam_role", "aws_iam_role_policy"}
+
+	// cloudScanResources are the resources each credentials mode must record,
+	// and must not. They pin the recording to what the operator creates, so
+	// a recorder that quietly stopped seeing a call fails here rather than
+	// passing the scan.
+	cloudScanResources = map[string]struct{ want, not []string }{
+		S3 + "/" + credentialsAccessKey: {want: concat(awsBucket, awsKey), not: awsRole},
+		S3 + "/" + credentialsIRSA:      {want: concat(awsBucket, awsRole), not: awsKey},
+		S3 + "/" + credentialsPodIdentity: {
+			want: concat(awsBucket, awsRole, []string{"aws_eks_pod_identity_association"}),
+			not:  awsKey,
+		},
+		GCS + "/" + credentialsAccessKey: {want: []string{
+			"google_kms_key_ring", "google_kms_crypto_key", "google_kms_crypto_key_iam_member",
+			"google_storage_bucket", "google_service_account",
+			"google_storage_bucket_iam_member", "google_storage_hmac_key",
+		}},
+	}
+
+	// cloudScanDeleted is what deleting a Gitea's object storage must remove.
+	cloudScanDeleted = map[string][]string{
+		S3 + "/" + credentialsAccessKey:   {"s3-bucket ", "kms-key ", "kms-alias ", "iam DeleteUser "},
+		S3 + "/" + credentialsIRSA:        {"s3-bucket ", "kms-key ", "iam DeleteRole "},
+		S3 + "/" + credentialsPodIdentity: {"s3-bucket ", "kms-key ", "iam DeleteRole ", "pod-identity-association "},
+		GCS + "/" + credentialsAccessKey:  {"gcs-bucket ", "kms-key-version ", "gcp-service-account "},
+	}
+)
+
+func concat(lists ...[]string) []string { return slices.Concat(lists...) }
+
+func hasPrefixed(list []string, prefix string) bool {
+	return slices.ContainsFunc(list, func(s string) bool { return strings.HasPrefix(s, prefix) })
+}
+
+// cloudScanEnv is a Gitea from testdata/cloudscan with a reconciler whose
+// object storage clients talk to a Recorder.
+type cloudScanEnv struct {
+	gitea *hyperv1.Gitea
+	r     *GiteaReconciler
+	rec   *cloudscan.Recorder
+	clock *clocktesting.FakeClock
+}
+
+func newCloudScanEnv(t *testing.T, fixture string) *cloudScanEnv {
+	t.Helper()
+	raw, err := os.ReadFile(fixture) // #nosec G304 -- fixtures from the repo
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitea := &hyperv1.Gitea{}
+	if err := yaml.UnmarshalStrict(raw, gitea); err != nil {
+		t.Fatal(err)
+	}
+	if gitea.Spec.ObjectStorage == nil {
+		t.Fatal("fixture has no spec.objectStorage")
+	}
+	scheme := runtime.NewScheme()
+	if err := clientgoscheme.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	if err := hyperv1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	rec := cloudscan.NewRecorder()
+	t.Cleanup(rec.Close)
+	rec.Prefix(strings.TrimSuffix(filepath.Base(fixture), ".yaml"))
+	env := &cloudScanEnv{
+		gitea: gitea,
+		rec:   rec,
+		clock: clocktesting.NewFakeClock(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)),
+	}
+	env.r = &GiteaReconciler{
+		Client:          fake.NewClientBuilder().WithScheme(scheme).WithObjects(gitea).Build(),
+		Scheme:          scheme,
+		Recorder:        events.NewFakeRecorder(100),
+		NewObjectClient: rec.ObjectClient,
+		OIDCIssuer:      cloudScanIssuer,
+		EKSClusterName:  "cloudscan",
+		Clock:           env.clock,
+	}
+	if err := env.r.upsertGiteaSa(context.Background(), gitea); err != nil {
+		t.Fatal(err)
+	}
+	return env
+}
+
+func (e *cloudScanEnv) upsert(t *testing.T) objectAccess {
+	t.Helper()
+	access, err := e.r.upsertObject(context.Background(), e.gitea)
+	if err != nil {
+		t.Fatalf("upsertObject: %v (recorder: %v)", err, e.rec.Err())
+	}
+	if err := e.rec.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return access
+}
+
+func (e *cloudScanEnv) sa(t *testing.T) *corev1.ServiceAccount {
+	t.Helper()
+	sa, err := e.r.giteaSa(context.Background(), e.gitea)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sa
+}
+
+func (e *cloudScanEnv) secret(t *testing.T) map[string]string {
+	t.Helper()
+	_, data, err := e.r.objectSecret(context.Background(), e.gitea)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// TestCloudScan provisions object storage for each Gitea in
+// testdata/cloudscan against fake cloud APIs and writes the cloud resources
+// the operator created as a Terraform plan, <name>.tfplan.json, for trivy.
+// The plans go to $CLOUDSCAN_OUT when set, and are discarded otherwise.
+func TestCloudScan(t *testing.T) {
+	out := os.Getenv("CLOUDSCAN_OUT")
+	if out == "" {
+		out = t.TempDir()
+	} else if err := os.MkdirAll(out, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	fixtures, err := filepath.Glob(filepath.Join("testdata", "cloudscan", "*.yaml"))
+	if err != nil || len(fixtures) == 0 {
+		t.Fatalf("no fixtures in testdata/cloudscan: %v", err)
+	}
+	for _, fixture := range fixtures {
+		name := strings.TrimSuffix(filepath.Base(fixture), ".yaml")
+		t.Run(name, func(t *testing.T) {
+			env := newCloudScanEnv(t, fixture)
+			mode := env.gitea.Spec.ObjectStorage.Type + "/" + objectCredentials(env.gitea)
+			expect, ok := cloudScanResources[mode]
+			if !ok {
+				t.Fatalf("no expected resources for %s", mode)
+			}
+
+			access := env.upsert(t)
+			got := env.rec.Types()
+			for _, want := range expect.want {
+				if !slices.Contains(got, want) {
+					t.Errorf("recorded %v, missing %s", got, want)
+				}
+			}
+			for _, not := range expect.not {
+				if slices.Contains(got, not) {
+					t.Errorf("recorded %v, which should not include %s", got, not)
+				}
+			}
+			annotations := env.sa(t).Annotations
+			switch objectCredentials(env.gitea) {
+			case credentialsAccessKey:
+				if access.access == "" || access.role != "" {
+					t.Errorf("access key mode gave %+v", access)
+				}
+			case credentialsIRSA:
+				if access.access != "" || annotations[irsaRoleAnnotation] != access.role || access.role == "" {
+					t.Errorf("irsa gave %+v, ServiceAccount annotations %v", access, annotations)
+				}
+			case credentialsPodIdentity:
+				if access.access != "" || annotations[objectRoleAnnotation] != access.role || annotations[irsaRoleAnnotation] != "" {
+					t.Errorf("podIdentity gave %+v, ServiceAccount annotations %v", access, annotations)
+				}
+			}
+			if err := env.rec.WriteFile(filepath.Join(out, name+".tfplan.json")); err != nil {
+				t.Fatal(err)
+			}
+
+			// Deleting must remove the bucket and everything made for it.
+			if err := env.r.deleteObject(context.Background(), env.gitea); err != nil {
+				t.Fatalf("deleteObject: %v (recorder: %v)", err, env.rec.Err())
+			}
+			deleted := env.rec.Deleted()
+			for _, want := range cloudScanDeleted[mode] {
+				if !hasPrefixed(deleted, want) {
+					t.Errorf("deleted %v, missing %s", deleted, want)
+				}
+			}
+		})
+	}
+}
+
+// TestObjectKeyRotation rotates the access key weekly, and deletes the old
+// key a day later, once Gitea's pod has rolled onto the new one.
+func TestObjectKeyRotation(t *testing.T) {
+	for _, fixture := range []string{"s3.yaml", "gcs.yaml"} {
+		t.Run(fixture, func(t *testing.T) {
+			env := newCloudScanEnv(t, filepath.Join("testdata", "cloudscan", fixture))
+			first := env.upsert(t)
+			if first.requeue != keyRotation {
+				t.Errorf("requeue after a new key = %s, want %s", first.requeue, keyRotation)
+			}
+
+			env.clock.Step(keyRotation - time.Hour)
+			if again := env.upsert(t); again.access != first.access {
+				t.Fatal("key rotated early")
+			}
+
+			env.clock.Step(time.Hour)
+			rotated := env.upsert(t)
+			data := env.secret(t)
+			if rotated.access == first.access || data[objectPreviousKey] != first.access {
+				t.Fatalf("after a week access %q, secret %v; want a new key replacing %q", rotated.access, data, first.access)
+			}
+			if rotated.requeue != keyGrace {
+				t.Errorf("requeue after rotating = %s, want %s", rotated.requeue, keyGrace)
+			}
+			if hasPrefixed(env.rec.Deleted(), "") {
+				t.Fatalf("deleted %v before the grace period", env.rec.Deleted())
+			}
+
+			env.clock.Step(keyGrace)
+			env.upsert(t)
+			deleted := env.rec.Deleted()
+			if !slices.ContainsFunc(deleted, func(d string) bool { return strings.HasSuffix(d, first.access) }) {
+				t.Errorf("deleted %v, want the replaced key %s", deleted, first.access)
+			}
+			if data := env.secret(t); data[objectPreviousKey] != "" || data[objectAccessKey] != rotated.access {
+				t.Errorf("secret after the grace period = %v", data)
+			}
+		})
+	}
+}
+
+// TestObjectCredentialsSwitch removes the user and key when a Gitea moves to
+// IRSA, and the role when it moves back.
+func TestObjectCredentialsSwitch(t *testing.T) {
+	env := newCloudScanEnv(t, filepath.Join("testdata", "cloudscan", "s3.yaml"))
+	env.upsert(t)
+
+	env.gitea.Spec.ObjectStorage.Credentials = credentialsIRSA
+	keyless := env.upsert(t)
+	if keyless.access != "" || keyless.role == "" {
+		t.Fatalf("after switching to irsa got %+v", keyless)
+	}
+	if !hasPrefixed(env.rec.Deleted(), "iam DeleteUser ") {
+		t.Errorf("deleted %v, want the IAM user", env.rec.Deleted())
+	}
+	if data := env.secret(t); data != nil {
+		t.Errorf("the key Secret survived: %v", data)
+	}
+
+	env.gitea.Spec.ObjectStorage.Credentials = credentialsAccessKey
+	keyed := env.upsert(t)
+	if keyed.access == "" || keyed.role != "" {
+		t.Fatalf("after switching back got %+v", keyed)
+	}
+	if !hasPrefixed(env.rec.Deleted(), "iam DeleteRole ") {
+		t.Errorf("deleted %v, want the role", env.rec.Deleted())
+	}
+	sa := env.sa(t)
+	for _, a := range []string{objectRoleAnnotation, objectRoleHashAnnotation, irsaRoleAnnotation} {
+		if _, ok := sa.Annotations[a]; ok {
+			t.Errorf("ServiceAccount kept annotation %s", a)
+		}
+	}
+}
+
+// A role the user supplies is bound but never created or deleted.
+func TestObjectSuppliedRole(t *testing.T) {
+	env := newCloudScanEnv(t, filepath.Join("testdata", "cloudscan", "s3-pod-identity.yaml"))
+	const role = "arn:aws:iam::123456789012:role/mine"
+	env.gitea.Spec.ObjectStorage.RoleARN = role
+	if got := env.upsert(t).role; got != role {
+		t.Fatalf("role = %q, want %q", got, role)
+	}
+	if slices.Contains(env.rec.Types(), "aws_iam_role") {
+		t.Error("created a role though one was supplied")
+	}
+	if err := env.r.deleteObject(context.Background(), env.gitea); err != nil {
+		t.Fatal(err)
+	}
+	if hasPrefixed(env.rec.Deleted(), "iam DeleteRole") {
+		t.Errorf("deleted the supplied role: %v", env.rec.Deleted())
+	}
+	if !hasPrefixed(env.rec.Deleted(), "pod-identity-association ") {
+		t.Errorf("deleted %v, want the association", env.rec.Deleted())
+	}
+}

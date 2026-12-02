@@ -23,6 +23,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -33,8 +34,11 @@ import (
 
 // GCP is an in-memory stand-in for the parts of Google Cloud the GCS
 // object client uses: the GCE metadata server (project ID and number), the
-// Cloud Storage JSON API (buckets, bucket IAM policies, HMAC keys) and the IAM
-// API (service accounts). No emulator covers bucket IAM, HMAC keys or service
+// Cloud Storage JSON API (buckets, bucket IAM policies, HMAC keys, the
+// project's service agent), the IAM API (service accounts) and Cloud KMS
+// (key rings, keys, their IAM policies and versions). Like Cloud Storage, it
+// refuses a bucket whose default key doesn't exist or that the project's
+// service agent may not use. No emulator covers bucket IAM, HMAC keys or service
 // accounts, so this is a fake rather than a container.
 //
 // Like GCP, it pages service account listings, 20 a page by default, and
@@ -58,6 +62,20 @@ type GCP struct {
 	hmacKeys        map[string]*fakeHMACKey   // by access ID
 	hmacSeq         int
 	unhandled       []string
+	keyRings        map[string]bool           // by resource name
+	cryptoKeys      map[string]*fakeCryptoKey // by resource name
+}
+
+type fakeCryptoKey struct {
+	rotationPeriod string
+	bindings       map[string][]string // role -> members
+	versions       []string            // states, version N at index N-1
+}
+
+// storageAgent is the project's Cloud Storage service agent, which uses a
+// bucket's key.
+func (f *GCP) storageAgent() string {
+	return "service-" + f.projectNum + "@gs-project-accounts.iam.gserviceaccount.com"
 }
 
 const (
@@ -76,6 +94,12 @@ var (
 // fakeGCPTime is the creation and update time of everything the fake makes;
 // the storage client parses these.
 const fakeGCPTime = "2026-01-01T00:00:00Z"
+
+// JSON field names the fake repeats.
+const (
+	gcpKind = "kind"
+	gcpName = "name"
+)
 
 type fakeHMACKey struct {
 	email, state string
@@ -96,6 +120,7 @@ func (k *fakeHMACKey) metadata(projectID, accessID string) map[string]any {
 }
 
 type fakeBucket struct {
+	attrs    map[string]any      // the attributes it was created with
 	bindings map[string][]string // role -> members
 	etag     int
 	objects  []fakeGCSObject // every generation, sorted by name then generation
@@ -114,6 +139,8 @@ func NewGCP(projectID, projectNum string) *GCP {
 		buckets:         map[string]*fakeBucket{},
 		serviceAccounts: map[string]map[string]any{},
 		hmacKeys:        map[string]*fakeHMACKey{},
+		keyRings:        map[string]bool{},
+		cryptoKeys:      map[string]*fakeCryptoKey{},
 	}
 	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
 	return f
@@ -131,6 +158,10 @@ func (f *GCP) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	case strings.HasPrefix(path, "/storage/v1/"):
 		if f.serveStorage(w, r, strings.Split(strings.TrimPrefix(path, "/storage/v1/"), "/")) {
+			return
+		}
+	case strings.HasPrefix(path, "/v1/projects/") && strings.Contains(path, "/locations/"):
+		if f.serveKMS(w, r, strings.TrimPrefix(path, "/v1/")) {
 			return
 		}
 	case strings.HasPrefix(path, "/v1/projects/"):
@@ -163,7 +194,7 @@ func (f *GCP) serveMetadata(w http.ResponseWriter, r *http.Request, path string)
 }
 
 // serveStorage handles b, b/{bucket}, b/{bucket}/iam, b/{bucket}/o,
-// b/{bucket}/o/{object} and projects/{project}/hmacKeys.
+// b/{bucket}/o/{object}, and the project paths serveStorageProject does.
 func (f *GCP) serveStorage(w http.ResponseWriter, r *http.Request, parts []string) bool {
 	switch {
 	case len(parts) == 3 && parts[0] == "b" && parts[2] == "o" && r.Method == http.MethodGet:
@@ -176,6 +207,19 @@ func (f *GCP) serveStorage(w http.ResponseWriter, r *http.Request, parts []strin
 		return f.serveBuckets(w, r, parts[1:])
 	case len(parts) == 3 && parts[0] == "b" && parts[2] == "iam":
 		return f.serveBucketIAM(w, r, parts[1])
+	case parts[0] == "projects":
+		return f.serveStorageProject(w, r, parts)
+	}
+	return false
+}
+
+// serveStorageProject handles projects/{project}/serviceAccount and
+// projects/{project}/hmacKeys.
+func (f *GCP) serveStorageProject(w http.ResponseWriter, r *http.Request, parts []string) bool {
+	switch {
+	case len(parts) == 3 && parts[2] == "serviceAccount" && r.Method == http.MethodGet:
+		writeJSON(w, http.StatusOK, map[string]any{gcpKind: "storage#serviceAccount", "email_address": f.storageAgent()})
+		return true
 	case len(parts) == 3 && parts[0] == "projects" && parts[2] == "hmacKeys" && r.Method == http.MethodPost:
 		f.createHMACKey(w, parts[1], r.URL.Query().Get("serviceAccountEmail"))
 		return true
@@ -209,10 +253,32 @@ func (f *GCP) serveBuckets(w http.ResponseWriter, r *http.Request, name []string
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"items": items})
 	case len(name) == 0 && r.Method == http.MethodPost:
-		var body struct{ Name string }
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Name == "" {
+		var attrs map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&attrs); err != nil {
 			writeGCPError(w, http.StatusBadRequest, "bucket name required")
 			return true
+		}
+		var body struct {
+			Name       string
+			Encryption *struct{ DefaultKmsKeyName string }
+		}
+		raw, _ := json.Marshal(attrs)
+		_ = json.Unmarshal(raw, &body)
+		if body.Name == "" {
+			writeGCPError(w, http.StatusBadRequest, "bucket name required")
+			return true
+		}
+		if body.Encryption != nil && body.Encryption.DefaultKmsKeyName != "" {
+			key, ok := f.cryptoKeys[body.Encryption.DefaultKmsKeyName]
+			if !ok {
+				writeGCPError(w, http.StatusBadRequest, "Cloud KMS key "+body.Encryption.DefaultKmsKeyName+" does not exist")
+				return true
+			}
+			if !slices.Contains(key.bindings["roles/cloudkms.cryptoKeyEncrypterDecrypter"], "serviceAccount:"+f.storageAgent()) {
+				writeGCPError(w, http.StatusForbidden,
+					"The Cloud Storage service agent may not use "+body.Encryption.DefaultKmsKeyName)
+				return true
+			}
 		}
 		if !f.isProject(r.URL.Query().Get("project")) {
 			writeGCPError(w, http.StatusForbidden, "unknown project")
@@ -230,7 +296,7 @@ func (f *GCP) serveBuckets(w http.ResponseWriter, r *http.Request, name []string
 			writeGCPError(w, http.StatusConflict, "bucket already exists")
 			return true
 		}
-		f.buckets[body.Name] = &fakeBucket{bindings: map[string][]string{}, etag: 1}
+		f.buckets[body.Name] = &fakeBucket{attrs: attrs, bindings: map[string][]string{}, etag: 1}
 		writeJSON(w, http.StatusOK, bucketJSON(body.Name))
 	case len(name) == 1 && r.Method == http.MethodDelete:
 		b, ok := f.buckets[name[0]]
@@ -635,4 +701,168 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func writeGCPError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]any{"error": map[string]any{"code": status, "message": msg}})
+}
+
+// BucketAttrs returns the JSON attributes a bucket was created with, or nil.
+func (f *GCP) BucketAttrs(name string) map[string]any {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if b, ok := f.buckets[name]; ok {
+		return b.attrs
+	}
+	return nil
+}
+
+// CryptoKeyVersionStates returns the states of a Cloud KMS key's versions,
+// or nil when the key doesn't exist.
+func (f *GCP) CryptoKeyVersionStates(name string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if k, ok := f.cryptoKeys[name]; ok {
+		return append([]string(nil), k.versions...)
+	}
+	return nil
+}
+
+// Cloud KMS resource names, below projects/{project}/locations/{location}.
+const kmsRing = `projects/[^/]+/locations/[^/]+/keyRings/[^/]+`
+
+var (
+	kmsRingsPath    = regexp.MustCompile(`^projects/[^/]+/locations/[^/]+/keyRings$`)
+	kmsKeysPath     = regexp.MustCompile(`^(` + kmsRing + `)/cryptoKeys$`)
+	kmsKeyPath      = regexp.MustCompile(`^` + kmsRing + `/cryptoKeys/[^/]+$`)
+	kmsVersionsPath = regexp.MustCompile(`^(` + kmsRing + `/cryptoKeys/[^/]+)/cryptoKeyVersions$`)
+	kmsVersionPath  = regexp.MustCompile(`^(` + kmsRing + `/cryptoKeys/[^/]+)/cryptoKeyVersions/([0-9]+)$`)
+)
+
+// serveKMS answers the Cloud KMS calls the gcs object client makes: creating
+// key rings and keys, a key's IAM policy, and listing and destroying its
+// versions.
+func (f *GCP) serveKMS(w http.ResponseWriter, r *http.Request, path string) bool {
+	resource, verb, _ := strings.Cut(path, ":")
+	switch {
+	case r.Method == http.MethodPost && kmsRingsPath.MatchString(resource):
+		f.createKeyRing(w, resource+"/"+r.URL.Query().Get("keyRingId"))
+	case r.Method == http.MethodPost && kmsKeysPath.MatchString(resource):
+		f.createCryptoKey(w, r, resource)
+	case (verb == "getIamPolicy" || verb == "setIamPolicy") && kmsKeyPath.MatchString(resource):
+		f.serveCryptoKeyIAM(w, r, resource, verb)
+	case r.Method == http.MethodGet && verb == "" && kmsVersionsPath.MatchString(resource):
+		f.listCryptoKeyVersions(w, kmsVersionsPath.FindStringSubmatch(resource)[1])
+	case verb == "destroy" && r.Method == http.MethodPost && kmsVersionPath.MatchString(resource):
+		f.destroyCryptoKeyVersion(w, resource)
+	default:
+		return false
+	}
+	return true
+}
+
+func (f *GCP) createKeyRing(w http.ResponseWriter, name string) {
+	if f.keyRings[name] {
+		writeGCPError(w, http.StatusConflict, "KeyRing "+name+" already exists.")
+		return
+	}
+	f.keyRings[name] = true
+	writeJSON(w, http.StatusOK, map[string]any{gcpName: name, "createTime": fakeGCPTime})
+}
+
+// createCryptoKey creates a key, with one enabled version, in an existing key
+// ring. Like Cloud KMS, a rotation period needs a next rotation time.
+func (f *GCP) createCryptoKey(w http.ResponseWriter, r *http.Request, resource string) {
+	ring := kmsKeysPath.FindStringSubmatch(resource)[1]
+	if !f.keyRings[ring] {
+		writeGCPError(w, http.StatusNotFound, "KeyRing "+ring+" not found.")
+		return
+	}
+	name := resource + "/" + r.URL.Query().Get("cryptoKeyId")
+	if _, ok := f.cryptoKeys[name]; ok {
+		writeGCPError(w, http.StatusConflict, "CryptoKey "+name+" already exists.")
+		return
+	}
+	var key struct{ Purpose, RotationPeriod, NextRotationTime string }
+	_ = json.NewDecoder(r.Body).Decode(&key)
+	if (key.RotationPeriod == "") != (key.NextRotationTime == "") {
+		writeGCPError(w, http.StatusBadRequest, "rotation_period and next_rotation_time must be set together")
+		return
+	}
+	f.cryptoKeys[name] = &fakeCryptoKey{
+		rotationPeriod: key.RotationPeriod, bindings: map[string][]string{}, versions: []string{"ENABLED"},
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		gcpName: name, "purpose": key.Purpose, "rotationPeriod": key.RotationPeriod,
+	})
+}
+
+func (f *GCP) serveCryptoKeyIAM(w http.ResponseWriter, r *http.Request, resource, verb string) {
+	key, ok := f.cryptoKeys[resource]
+	if !ok {
+		writeGCPError(w, http.StatusNotFound, "CryptoKey "+resource+" not found.")
+		return
+	}
+	if verb == "setIamPolicy" {
+		var set struct {
+			Policy struct {
+				Bindings []struct {
+					Role    string
+					Members []string
+				}
+			}
+		}
+		if err := json.NewDecoder(r.Body).Decode(&set); err != nil {
+			writeGCPError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		key.bindings = map[string][]string{}
+		for _, b := range set.Policy.Bindings {
+			key.bindings[b.Role] = append(key.bindings[b.Role], b.Members...)
+		}
+	}
+	writeJSON(w, http.StatusOK, key.policyJSON())
+}
+
+func (f *GCP) listCryptoKeyVersions(w http.ResponseWriter, name string) {
+	key, ok := f.cryptoKeys[name]
+	if !ok {
+		writeGCPError(w, http.StatusNotFound, "CryptoKey "+name+" not found.")
+		return
+	}
+	versions := make([]map[string]any, 0, len(key.versions))
+	for i, state := range key.versions {
+		versions = append(versions, map[string]any{
+			gcpName: fmt.Sprintf("%s/cryptoKeyVersions/%d", name, i+1), "state": state,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"cryptoKeyVersions": versions, "totalSize": len(versions)})
+}
+
+// destroyCryptoKeyVersion schedules an enabled or disabled version's
+// destruction.
+func (f *GCP) destroyCryptoKeyVersion(w http.ResponseWriter, resource string) {
+	m := kmsVersionPath.FindStringSubmatch(resource)
+	key, ok := f.cryptoKeys[m[1]]
+	n := 0
+	_, _ = fmt.Sscan(m[2], &n)
+	if !ok || n < 1 || n > len(key.versions) {
+		writeGCPError(w, http.StatusNotFound, "CryptoKeyVersion "+resource+" not found.")
+		return
+	}
+	if state := key.versions[n-1]; state != "ENABLED" && state != "DISABLED" {
+		writeGCPError(w, http.StatusBadRequest, "CryptoKeyVersion "+resource+" is "+state)
+		return
+	}
+	key.versions[n-1] = "DESTROY_SCHEDULED"
+	writeJSON(w, http.StatusOK, map[string]any{gcpName: resource, "state": "DESTROY_SCHEDULED"})
+}
+
+func (k *fakeCryptoKey) policyJSON() map[string]any {
+	roles := make([]string, 0, len(k.bindings))
+	for r := range k.bindings {
+		roles = append(roles, r)
+	}
+	sort.Strings(roles)
+	bindings := make([]map[string]any, 0, len(roles))
+	for _, r := range roles {
+		bindings = append(bindings, map[string]any{"role": r, "members": k.bindings[r]})
+	}
+	return map[string]any{"version": 1, "etag": "BwE=", "bindings": bindings}
 }
