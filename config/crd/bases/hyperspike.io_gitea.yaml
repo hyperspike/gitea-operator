@@ -1197,6 +1197,28 @@ spec:
                       type: string
                     type: array
                 type: object
+              storage:
+                description: Storage sets the size of the Gitea and database volumes.
+                properties:
+                  databaseSize:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: |-
+                      DatabaseSize is the size of each Postgres instance's volume. Defaults
+                      to 15Gi.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                  giteaSize:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: |-
+                      GiteaSize is the size of the Gitea data volume (repositories,
+                      attachments, LFS). Defaults to 50Gi.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                type: object
               tls:
                 default: false
                 description: Use TLS

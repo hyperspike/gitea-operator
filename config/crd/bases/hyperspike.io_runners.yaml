@@ -90,6 +90,19 @@ spec:
                   unprivileged user. On its own the pod is still privileged, which
                   rootless Docker needs to set up its namespaces; see userNamespaces.
                 type: boolean
+              storage:
+                description: Storage sets the size of each runner's volume.
+                properties:
+                  size:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: |-
+                      Size of each runner's volume (Docker images, build caches). Defaults
+                      to 10Gi.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                type: object
               userNamespaces:
                 description: |-
                   UserNamespaces runs the runner pod in its own user namespace
