@@ -8,6 +8,8 @@ repositories, runners and login sources inside them.
 
 - **Forge deployment**: a Gitea or Forgejo `StatefulSet` with its Service,
   Ingress, config and admin credentials. Config changes roll the pod.
+- **Gateway API**: an `HTTPRoute`, and optionally a `TCPRoute` for SSH, as an
+  alternative to the Ingress.
 - **Database**: Postgres through the [Zalando Postgres Operator](https://github.com/zalando/postgres-operator)
   (default) or [CloudNativePG](https://github.com/cloudnative-pg/cloudnative-pg).
 - **Cache**: optional [Valkey](https://github.com/hyperspike/valkey-operator).
@@ -58,6 +60,30 @@ spec:
   certIssuer: letsencrypt-prod
   ingress:
     host: git.example.com
+```
+
+### Through the Gateway API
+
+With `spec.gateway` instead of `spec.ingress`, the operator attaches an
+`HTTPRoute` (and, with `ssh.enabled`, a `TCPRoute`) to Gateways you already
+run. TLS terminates on the Gateway's listener, whose certificate is yours to
+provide. The `GatewayReady` condition reports whether the Gateways accepted
+the routes. The operator runs without the Gateway API CRDs; a Gitea that sets
+`spec.gateway` then reports `GatewayAPIMissing`. TCPRoute is in the standard
+channel from Gateway API v1.5; older releases need the experimental channel.
+
+```yaml
+spec:
+  gateway:
+    host: git.example.com
+    parentRefs:
+      - name: shared-gateway
+        namespace: gateway-system
+        sectionName: https     # optional: the HTTPS listener
+    ssh:
+      enabled: true
+      sectionName: ssh         # the Gateway's TCP listener
+      port: 22                 # its port, advertised in clone URLs
 ```
 
 Setting `spec.image` to a Forgejo image (e.g. `codeberg.org/forgejo/forgejo:17.0.2`)

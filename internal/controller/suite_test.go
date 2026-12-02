@@ -43,6 +43,8 @@ import (
 	monitoringv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
 	zalandov1 "github.com/zalando/postgres-operator/pkg/apis/acid.zalan.do/v1"
 	valkeyv1 "hyperspike.io/valkey-operator/api/v1"
+	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
+	gwv1a2 "sigs.k8s.io/gateway-api/apis/v1alpha2"
 	// +kubebuilder:scaffold:imports
 )
 
@@ -68,6 +70,8 @@ var _ = BeforeSuite(func() {
 			filepath.Join("..", "..", "config", "crd", "bases"),
 			// The Gitea controller provisions a zalando Postgresql by default.
 			filepath.Join(moduleDir("github.com/zalando/postgres-operator"), "manifests", "postgresql.crd.yaml"),
+			// HTTPRoute and TCPRoute for spec.gateway.
+			filepath.Join(moduleDir("sigs.k8s.io/gateway-api"), "config", "crd", "standard"),
 		},
 		ErrorIfCRDPathMissing: true,
 	}
@@ -101,6 +105,9 @@ var _ = BeforeSuite(func() {
 
 	err = valkeyv1.AddToScheme(scheme.Scheme)
 	Expect(err).NotTo(HaveOccurred())
+
+	Expect(gwv1.Install(scheme.Scheme)).To(Succeed())
+	Expect(gwv1a2.Install(scheme.Scheme)).To(Succeed())
 
 	// +kubebuilder:scaffold:scheme
 
