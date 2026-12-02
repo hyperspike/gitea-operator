@@ -22,7 +22,10 @@ package backend
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"reflect"
+	"strings"
 )
 
 // ConfigPath is the app.ini location shared by the Gitea and Forgejo images.
@@ -38,6 +41,40 @@ type OAuth2Source struct {
 	Scopes           []string
 	AutoDiscoveryURL string
 	GroupClaimName   string
+	// GroupTeamMap maps an identity provider group to Gitea org -> teams.
+	GroupTeamMap map[string]map[string][]string
+	// GroupTeamMapRemoval removes users from mapped teams when they leave
+	// the group.
+	GroupTeamMapRemoval bool
+}
+
+// EncodeGroupTeamMap renders a group team map the way the forge stores it: a
+// JSON object, or "" when empty.
+func EncodeGroupTeamMap(m map[string]map[string][]string) (string, error) {
+	if len(m) == 0 {
+		return "", nil
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
+// GroupTeamMapEqual reports whether the forge's stored map (JSON, possibly
+// formatted differently or empty) holds the same mapping as m.
+func GroupTeamMapEqual(stored string, m map[string]map[string][]string) bool {
+	if strings.TrimSpace(stored) == "" {
+		return len(m) == 0
+	}
+	var have map[string]map[string][]string
+	if err := json.Unmarshal([]byte(stored), &have); err != nil {
+		return false
+	}
+	if len(have) == 0 && len(m) == 0 {
+		return true
+	}
+	return reflect.DeepEqual(have, m)
 }
 
 // Backend is implemented once per forge.

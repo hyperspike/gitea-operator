@@ -80,7 +80,7 @@ var _ = Describe("Team member policy and units", func() {
 		defer f.Close()
 		team := hyperspikeiov1.Team{Name: devs, Permission: teamWrite, Members: []string{alice}, MemberPolicy: hyperspikeiov1.TeamMembersAdditive}
 
-		_, err := reconciler(f).reconcileTeams(ctx, org(team))
+		_, err := reconciler(f).reconcileTeams(ctx, org(team), nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(routes(f)).To(Equal([]string{addAlice}))
 	})
@@ -90,7 +90,7 @@ var _ = Describe("Team member policy and units", func() {
 		defer f.Close()
 		team := hyperspikeiov1.Team{Name: devs, Permission: teamWrite, Members: []string{alice}, MemberPolicy: hyperspikeiov1.TeamMembersIgnore}
 
-		_, err := reconciler(f).reconcileTeams(ctx, org(team))
+		_, err := reconciler(f).reconcileTeams(ctx, org(team), nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(f.writes()).To(BeEmpty())
 	})
@@ -102,7 +102,7 @@ var _ = Describe("Team member policy and units", func() {
 		defer f.Close()
 		team := hyperspikeiov1.Team{Name: devs, Permission: teamWrite, Members: []string{alice}}
 
-		_, err := reconciler(f).reconcileTeams(ctx, org(team))
+		_, err := reconciler(f).reconcileTeams(ctx, org(team), nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(routes(f)).To(ConsistOf(addAlice, dropBob))
 	})
@@ -115,7 +115,7 @@ var _ = Describe("Team member policy and units", func() {
 		units := map[string]hyperspikeiov1.TeamUnitAccess{unitCode: teamWrite, unitWiki: teamRead}
 		team := hyperspikeiov1.Team{Name: devs, Permission: teamWrite, UnitsMap: units}
 
-		_, err := reconciler(f).reconcileTeams(ctx, org(team))
+		_, err := reconciler(f).reconcileTeams(ctx, org(team), nil)
 		Expect(err).NotTo(HaveOccurred())
 		w := f.writes()
 		Expect(w[0].route).To(Equal(createTm))
@@ -130,7 +130,7 @@ var _ = Describe("Team member policy and units", func() {
 		drifted := &g.Team{ID: 7, Name: devs, Permission: g.AccessModeWrite, UnitsMap: map[string]string{unitCode: teamWrite, unitWiki: teamWrite}}
 		f := newFakeGitea(map[string]fakeResponse{search: teams(drifted), editTeam: {http.StatusOK, inGitea}, listMem: users()})
 		defer f.Close()
-		_, err := reconciler(f).reconcileTeams(ctx, org(team))
+		_, err := reconciler(f).reconcileTeams(ctx, org(team), nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(routes(f)).To(Equal([]string{editTeam}))
 		Expect(f.writes()[0].body).To(HaveKeyWithValue("units_map", map[string]any{unitCode: teamWrite, unitWiki: teamRead}))
@@ -138,7 +138,7 @@ var _ = Describe("Team member policy and units", func() {
 		matching := &g.Team{ID: 7, Name: devs, Permission: g.AccessModeWrite, UnitsMap: units}
 		f2 := newFakeGitea(map[string]fakeResponse{search: teams(matching), listMem: users()})
 		defer f2.Close()
-		_, err = reconciler(f2).reconcileTeams(ctx, org(team))
+		_, err = reconciler(f2).reconcileTeams(ctx, org(team), nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(f2.writes()).To(BeEmpty())
 	})
@@ -148,14 +148,14 @@ var _ = Describe("Team member policy and units", func() {
 		uniform := &g.Team{ID: 7, Name: devs, Permission: g.AccessModeWrite, UnitsMap: map[string]string{unitCode: teamWrite, "repo.issues": teamWrite}}
 		f := newFakeGitea(map[string]fakeResponse{search: teams(uniform), listMem: users()})
 		defer f.Close()
-		_, err := reconciler(f).reconcileTeams(ctx, org(team))
+		_, err := reconciler(f).reconcileTeams(ctx, org(team), nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(f.writes()).To(BeEmpty())
 
 		mixed := &g.Team{ID: 7, Name: devs, Permission: g.AccessModeWrite, UnitsMap: map[string]string{unitCode: teamWrite, unitWiki: teamRead}}
 		f2 := newFakeGitea(map[string]fakeResponse{search: teams(mixed), editTeam: {http.StatusOK, inGitea}, listMem: users()})
 		defer f2.Close()
-		_, err = reconciler(f2).reconcileTeams(ctx, org(team))
+		_, err = reconciler(f2).reconcileTeams(ctx, org(team), nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(routes(f2)).To(Equal([]string{editTeam}))
 	})
@@ -167,7 +167,7 @@ var _ = Describe("Team member policy and units", func() {
 			UnitsMap: map[string]hyperspikeiov1.TeamUnitAccess{"repo.nope": teamRead}})
 
 		Expect(unknownUnits(o)).To(ConsistOf(`team "devs": unknown unit "repo.nope"`))
-		_, err := reconciler(f).reconcileTeams(ctx, o)
+		_, err := reconciler(f).reconcileTeams(ctx, o, nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(f.writes()).To(BeEmpty()) // not edited, and not deleted
 	})

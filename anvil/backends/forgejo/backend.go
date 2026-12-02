@@ -72,7 +72,9 @@ func (backend) EnsureOAuth2Source(ctx context.Context, src anvil.OAuth2Source) (
 	}
 	if !has {
 		cfg := &oauth2.Source{}
-		applyOAuth2Source(cfg, src)
+		if err := applyOAuth2Source(cfg, src); err != nil {
+			return 0, false, err
+		}
 		source := &model.Source{
 			Type:     model.OAuth2,
 			Name:     src.Name,
@@ -92,7 +94,9 @@ func (backend) EnsureOAuth2Source(ctx context.Context, src anvil.OAuth2Source) (
 	if existing.IsActive && oauth2SourceMatches(cfg, src) {
 		return existing.ID, false, nil
 	}
-	applyOAuth2Source(cfg, src)
+	if err := applyOAuth2Source(cfg, src); err != nil {
+		return existing.ID, false, err
+	}
 	existing.IsActive = true
 	if err := model.UpdateSource(ctx, existing); err != nil {
 		return existing.ID, false, err
@@ -125,13 +129,20 @@ func getSourceByName(ctx context.Context, name string) (*model.Source, bool, err
 }
 
 // applyOAuth2Source sets the fields an Auth manages, keeping the rest.
-func applyOAuth2Source(cfg *oauth2.Source, src anvil.OAuth2Source) {
+func applyOAuth2Source(cfg *oauth2.Source, src anvil.OAuth2Source) error {
+	groupTeamMap, err := anvil.EncodeGroupTeamMap(src.GroupTeamMap)
+	if err != nil {
+		return err
+	}
+	cfg.GroupTeamMap = groupTeamMap
+	cfg.GroupTeamMapRemoval = src.GroupTeamMapRemoval
 	cfg.Provider = src.Provider
 	cfg.ClientID = src.ClientID
 	cfg.ClientSecret = src.ClientSecret
 	cfg.Scopes = slices.Clone(src.Scopes)
 	cfg.OpenIDConnectAutoDiscoveryURL = src.AutoDiscoveryURL
 	cfg.GroupClaimName = src.GroupClaimName
+	return nil
 }
 
 func oauth2SourceMatches(cfg *oauth2.Source, src anvil.OAuth2Source) bool {
@@ -140,5 +151,7 @@ func oauth2SourceMatches(cfg *oauth2.Source, src anvil.OAuth2Source) bool {
 		cfg.ClientSecret == src.ClientSecret &&
 		slices.Equal(cfg.Scopes, src.Scopes) &&
 		cfg.OpenIDConnectAutoDiscoveryURL == src.AutoDiscoveryURL &&
-		cfg.GroupClaimName == src.GroupClaimName
+		cfg.GroupClaimName == src.GroupClaimName &&
+		anvil.GroupTeamMapEqual(cfg.GroupTeamMap, src.GroupTeamMap) &&
+		cfg.GroupTeamMapRemoval == src.GroupTeamMapRemoval
 }
