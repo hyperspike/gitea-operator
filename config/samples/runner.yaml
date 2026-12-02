@@ -5,3 +5,9 @@ metadata:
 spec:
   org:
     name: test
+  # Run the Docker daemon as UID 1000 instead of root. The pod is still
+  # privileged unless userNamespaces is also set, which needs nodes with
+  # user namespace support (Kubernetes 1.33+, Linux 6.3+, containerd 2.0+).
+  # Either way the namespace must allow privileged pods.
+  # rootless: true
+  # userNamespaces: true

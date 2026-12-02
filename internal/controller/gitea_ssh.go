@@ -18,13 +18,10 @@ package controller
 
 import (
 	"context"
-	"slices"
 	"sort"
 	"strings"
 
-	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -238,38 +235,4 @@ func applyScheduling(gitea *hyperv1.Gitea, pod *corev1.PodSpec) {
 	pod.NodeSelector = gitea.Spec.NodeSelector
 	pod.Tolerations = gitea.Spec.Tolerations
 	pod.Affinity = gitea.Spec.Affinity
-}
-
-// schedulingMatches compares scheduling settings, treating nil and empty as
-// equal since the API server drops empty values.
-func schedulingMatches(gitea *hyperv1.Gitea, pod *corev1.PodSpec) bool {
-	if len(gitea.Spec.NodeSelector) != 0 || len(pod.NodeSelector) != 0 {
-		if !equality.Semantic.DeepEqual(gitea.Spec.NodeSelector, pod.NodeSelector) {
-			return false
-		}
-	}
-	if len(gitea.Spec.Tolerations) != 0 || len(pod.Tolerations) != 0 {
-		if !slices.EqualFunc(gitea.Spec.Tolerations, pod.Tolerations, func(a, b corev1.Toleration) bool {
-			return equality.Semantic.DeepEqual(a, b)
-		}) {
-			return false
-		}
-	}
-	return equality.Semantic.DeepEqual(gitea.Spec.Affinity, pod.Affinity)
-}
-
-// syncScheduling updates the scheduling settings of an existing Gitea
-// StatefulSet. Changing them rolls the Gitea pod. With a node-local volume,
-// moving the pod to a node that can't reach its volume leaves it Pending.
-func (r *GiteaReconciler) syncScheduling(ctx context.Context, gitea *hyperv1.Gitea, sts *appsv1.StatefulSet) error {
-	if schedulingMatches(gitea, &sts.Spec.Template.Spec) {
-		return nil
-	}
-	applyScheduling(gitea, &sts.Spec.Template.Spec)
-	if err := r.Update(ctx, sts); err != nil {
-		return err
-	}
-	r.Recorder.Eventf(gitea, nil, corev1.EventTypeNormal, "Updated",
-		"StatefulSetUpdate", "StatefulSet %s scheduling updated", sts.Name)
-	return nil
 }

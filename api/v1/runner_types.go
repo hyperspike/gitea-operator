@@ -24,6 +24,7 @@ import (
 // NOTE: json tags are required.  Any new fields you add must have json tags for the fields to be serialized.
 
 // RunnerSpec defines the desired state of Runner
+// +kubebuilder:validation:XValidation:rule="!has(self.userNamespaces) || !self.userNamespaces || self.rootless",message="userNamespaces requires rootless"
 type RunnerSpec struct {
 	// INSERT ADDITIONAL SPEC FIELDS - desired state of cluster
 	// Important: Run "make" to regenerate code after modifying this file
@@ -31,8 +32,22 @@ type RunnerSpec struct {
 	// +kubebuilder:default:=1
 	Replicas int `json:"replicas"`
 
+	// Rootless runs the Docker daemon as UID 1000 inside a user namespace
+	// (the act_runner "dind-rootless" image) instead of as root in a separate
+	// privileged sidecar, so a job that escapes its container lands as an
+	// unprivileged user. On its own the pod is still privileged, which
+	// rootless Docker needs to set up its namespaces; see userNamespaces.
 	// +kubebuilder:default:=false
 	Rootless bool `json:"rootless"`
+
+	// UserNamespaces runs the runner pod in its own user namespace
+	// (hostUsers: false) and drops privileged mode: the pod gets an unmasked
+	// /proc, unconfined seccomp and AppArmor profiles, the SETUID and SETGID
+	// capabilities, and /dev/net/tun from the node. Requires rootless, and
+	// nodes that support user namespaces (Kubernetes 1.33+, a Linux 6.3+
+	// kernel and containerd 2.0+ or CRI-O 1.25+).
+	// +optional
+	UserNamespaces bool `json:"userNamespaces,omitempty"`
 
 	// The Gitea Org to create org runners in
 	Org *OrgRef `json:"org,omitempty"`
@@ -56,6 +71,7 @@ type RunnerStatus struct {
 
 // Runner is the Schema for the runners API
 // +kubebuilder:printcolumn:name="Ready",type="boolean",JSONPath=`.status.provisioned`
+// +kubebuilder:printcolumn:name="Rootless",type="boolean",priority=1,JSONPath=".spec.rootless"
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp"
 type Runner struct {
 	metav1.TypeMeta   `json:",inline"`

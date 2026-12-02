@@ -64,7 +64,11 @@ type GiteaSpec struct {
 	// +optional
 	Affinity *corev1.Affinity `json:"affinity,omitempty"`
 
-	// enable rootless mode, disable for minikube
+	// Rootless runs Gitea from the rootless image variant (spec.image with a
+	// "-rootless" tag suffix) with every container as UID 1000, no added
+	// capabilities and a read-only root filesystem, so the pod meets the
+	// "restricted" Pod Security Standard. Turning it on or off rolls the
+	// Gitea pod; the data volume is already owned by UID 1000 either way.
 	// +kubebuilder:default:=false
 	Rootless bool `json:"rootless,omitempty"`
 
