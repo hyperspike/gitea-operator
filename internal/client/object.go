@@ -4,21 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-
-	"cloud.google.com/go/compute/metadata"
-	gcpiam "cloud.google.com/go/iam"
-	"cloud.google.com/go/storage"
-	giam "google.golang.org/api/iam/v1"
-	"google.golang.org/api/iterator"
-
-	"github.com/aws/aws-sdk-go-v2/config"
-	"github.com/aws/aws-sdk-go-v2/service/iam"
-	iamtypes "github.com/aws/aws-sdk-go-v2/service/iam/types"
-	"github.com/aws/aws-sdk-go-v2/service/s3"
-	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"net/http"
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
+	"google.golang.org/api/googleapi"
 )
 
 type ObjectClient interface {
@@ -26,12 +16,20 @@ type ObjectClient interface {
 	Auth(opts *ObjectOpts) error
 	// ListBuckets lists all buckets.
 	ListBuckets() ([]string, error)
-	// CreateBucket creates a new bucket.
+	// CreateBucket creates a new bucket. On S3 and GCS the bucket blocks
+	// public access, keeps object versions and is encrypted with a
+	// customer-managed key (ObjectOpts.KMSKey, or one created for it).
 	CreateBucket(bucketName string) error
-	// DeleteBucket deletes a bucket.
+	// DeleteBucket deletes a bucket with every object version in it, and
+	// schedules deletion of the key created for it.
 	DeleteBucket(bucketName string) error
 	// Create Cloud Provider specific credentials.
 	Credentials(userName, bucketName string) (string, string, error)
+	// NewKey gives userName, made by Credentials, another access key, for
+	// rotating the one Gitea uses.
+	NewKey(userName string) (string, string, error)
+	// DeleteKey deletes one of userName's access keys.
+	DeleteKey(userName, accessID string) error
 	// Delete a user
 	DeleteUser(userName string) error
 	// Get the Cloud Provider
@@ -45,6 +43,9 @@ type ObjectOpts struct {
 	AccessKey     string
 	SecretKey     string
 	TLS           bool
+	// KMSKey is the customer-managed key buckets are encrypted with. Empty
+	// means a key is created per bucket.
+	KMSKey string
 }
 
 func NewObjectClient(ctx context.Context, opts *ObjectOpts) (ObjectClient, error) {
@@ -72,352 +73,86 @@ func NewObjectClient(ctx context.Context, opts *ObjectOpts) (ObjectClient, error
 	}
 }
 
-type GCPObjectClient struct {
-	ObjectClient
-	// Add any GCP specific fields here
-	ctx        context.Context
-	client     *storage.Client
-	iam        *giam.Service
-	projectID  string
-	projectNum string
+// WorkloadIdentity is implemented by clients that can let Gitea's
+// ServiceAccount reach the bucket through the cloud's workload identity,
+// instead of an access key.
+type WorkloadIdentity interface {
+	// EnsureRole makes sure the role Gitea assumes exists, can use the bucket,
+	// and is bound to its ServiceAccount, and returns the role's ARN.
+	EnsureRole(opts *RoleOpts) (string, error)
+	// DeleteRole removes what EnsureRole made. It tolerates missing pieces.
+	DeleteRole(opts *RoleOpts) error
 }
 
-func (gcp *GCPObjectClient) Auth(opts *ObjectOpts) error {
-	// Authenticate with GCP
-	client, err := storage.NewClient(gcp.ctx)
-	if err != nil {
-		return err
-	}
-	gcp.client = client
-	gcp.projectID, err = metadata.ProjectIDWithContext(gcp.ctx)
-	if err != nil {
-		return err
-	}
-	gcp.projectNum, err = metadata.NumericProjectIDWithContext(gcp.ctx)
-	if err != nil {
-		return err
-	}
-	gcp.iam, err = giam.NewService(gcp.ctx)
-	if err != nil {
-		return err
-	}
-	return nil
+// RoleOpts describes the role Gitea's ServiceAccount assumes.
+type RoleOpts struct {
+	// Name of the role the operator creates, unless RoleARN is set.
+	Name   string
+	Bucket string
+	// Namespace and ServiceAccount identify Gitea's pod.
+	Namespace      string
+	ServiceAccount string
+	// OIDCIssuer is the cluster's service account issuer, for IRSA.
+	OIDCIssuer string
+	// Cluster is the EKS cluster name, for Pod Identity. When set the role
+	// trusts EKS Pod Identity and is associated with the ServiceAccount.
+	Cluster string
+	// ClusterRegion is the EKS cluster's region, when it is not the bucket's.
+	ClusterRegion string
+	// RoleARN is an existing role to use instead of creating one.
+	RoleARN string
 }
 
-func (gcp *GCPObjectClient) Provider() string {
-	return "gcp"
+const (
+	// BucketConfigVersion identifies the configuration the operator gives the
+	// buckets it creates, and is tagged (S3) or labelled (GCS) on them. Raise
+	// it when that configuration changes, so buckets made by older versions
+	// can be found and brought up to date.
+	BucketConfigVersion = "1"
+	configVersionTag    = "gitea-operator/config-version"
+
+	// keyDeletionDays is how long the key of a deleted bucket stays
+	// recoverable.
+	keyDeletionDays = 30
+	// noncurrentDays is how long a deleted or overwritten object stays
+	// recoverable. Gitea and Forgejo delete objects themselves (attachments,
+	// archives, packages, Actions logs and artifacts), so with versioning on,
+	// noncurrent versions would otherwise be kept forever.
+	noncurrentDays = 30
+	// archiveNoncurrentDays is the same for repository archives, which are a
+	// cache: Gitea and Forgejo regenerate them on demand and delete them
+	// after a day.
+	archiveNoncurrentDays = 1
+	archivePrefix         = "repo-archive/"
+	// multipartDays is how long an unfinished multipart upload is kept.
+	multipartDays = 7
+)
+
+// allow is a policy statement's Allow effect.
+const allow = "Allow"
+
+// policyDocument is an AWS IAM or S3 bucket policy.
+type policyDocument struct {
+	Version   string            `json:"Version"`
+	Statement []policyStatement `json:"Statement"`
 }
 
-func (gcp *GCPObjectClient) Credentials(userName, bucketName string) (string, string, error) {
-	found := false
-	resp, err := gcp.iam.Projects.ServiceAccounts.List("projects/" + gcp.projectNum).Do()
-	if err != nil {
-		return "", "", err
-	}
-	var serviceAccount *giam.ServiceAccount
-	for _, sa := range resp.Accounts {
-		if sa.DisplayName == userName {
-			found = true
-			serviceAccount = sa
-			break
-		}
-	}
-	if !found {
-		// Create a service account
-		serviceAccount, err = gcp.iam.Projects.ServiceAccounts.Create("projects/"+gcp.projectID, &giam.CreateServiceAccountRequest{
-			AccountId: userName,
-			ServiceAccount: &giam.ServiceAccount{
-				DisplayName: userName,
-			},
-		}).Do()
-		if err != nil {
-			return "", "", err
-		}
-	}
-
-	// Attach the service account to the bucket
-	bucket := gcp.client.Bucket(bucketName)
-	policy, err := bucket.IAM().Policy(gcp.ctx)
-	if err != nil {
-		return "", "", err
-	}
-	id := "serviceAccount:" + userName + "@" + gcp.projectID + ".iam.gserviceaccount.com"
-	var role gcpiam.RoleName = "roles/storage.objectAdmin"
-	policy.Add(id, role)
-	if err := bucket.IAM().SetPolicy(gcp.ctx, policy); err != nil {
-		return "", "", err
-	}
-	key, err := gcp.client.CreateHMACKey(gcp.ctx, gcp.projectID, serviceAccount.Email)
-	if err != nil {
-		return "", "", err
-	}
-
-	return key.AccessID, key.Secret, nil
+type policyStatement struct {
+	Sid       string   `json:"Sid"`
+	Effect    string   `json:"Effect"`
+	Principal any      `json:"Principal,omitempty"`
+	Action    []string `json:"Action"`
+	Resource  []string `json:"Resource,omitempty"`
+	Condition any      `json:"Condition,omitempty"`
 }
 
-func (gcp *GCPObjectClient) DeleteUser(userName string) error {
-	// Delete a user in GCP
-	resp, err := gcp.iam.Projects.ServiceAccounts.List("projects/" + gcp.projectNum).Do()
-	if err != nil {
-		return err
-	}
-	for _, sa := range resp.Accounts {
-		if sa.DisplayName == userName {
-			_, err := gcp.iam.Projects.ServiceAccounts.Delete("projects/" + gcp.projectID + "/serviceAccounts/" + sa.Email).Do()
-			if err != nil {
-				return err
-			}
-			break
-		}
-	}
-	return nil
+func googleStatus(err error, code int) bool {
+	var ge *googleapi.Error
+	return errors.As(err, &ge) && ge.Code == code
 }
 
-func (gcp *GCPObjectClient) ListBuckets() ([]string, error) {
-	// List all buckets in GCP
-	it := gcp.client.Buckets(gcp.ctx, gcp.projectID)
-	var buckets []string
-	for {
-		bucketAttrs, err := it.Next()
-		if err == iterator.Done {
-			break
-		}
-		if err != nil {
-			return nil, err
-		}
-		buckets = append(buckets, bucketAttrs.Name)
-	}
-	return buckets, nil
-}
-
-func (gcp *GCPObjectClient) CreateBucket(bucketName string) error {
-	// Create a bucket in GCP
-	return gcp.client.Bucket(bucketName).Create(gcp.ctx, gcp.projectID, nil)
-}
-
-func (gcp *GCPObjectClient) DeleteBucket(bucketName string) error {
-	// Delete a bucket in GCP
-	return gcp.client.Bucket(bucketName).Delete(gcp.ctx)
-}
-
-type AWSObjectClient struct {
-	ObjectClient
-	ctx    context.Context
-	svc    *s3.Client
-	iam    *iam.Client
-	region string
-}
-
-func (aws *AWSObjectClient) Auth(opts *ObjectOpts) error {
-	// Authenticate with AWS
-	cfg, err := config.LoadDefaultConfig(aws.ctx, config.WithRegion(opts.Region))
-	if err != nil {
-		return err
-	}
-	aws.region = opts.Region
-
-	// Using the Config value, create the DynamoDB client
-	aws.svc = s3.NewFromConfig(cfg)
-	aws.iam = iam.NewFromConfig(cfg)
-
-	return nil
-}
-
-func (aws *AWSObjectClient) Provider() string {
-	return "aws"
-}
-
-func (aws *AWSObjectClient) Credentials(userName, bucketName string) (string, string, error) {
-	// Create User, and Policy in AWS
-	// Create a user
-	users, err := aws.iam.ListUsers(aws.ctx, &iam.ListUsersInput{})
-	if err != nil {
-		return "", "", err
-	}
-	found := false
-	for _, user := range users.Users {
-		if *user.UserName == userName {
-			found = true
-			break
-		}
-	}
-	if !found {
-		_, err := aws.iam.CreateUser(aws.ctx, &iam.CreateUserInput{
-			UserName: &userName,
-		})
-		if err != nil {
-			return "", "", err
-		}
-	}
-	// Create a policy
-	policy := fmt.Sprintf(`{
-    "Version": "2012-10-17",
-    "Statement": [
-        {
-            "Sid": "ListObjectsInBucket",
-            "Effect": "Allow",
-            "Action": ["s3:ListBucket"],
-            "Resource": ["arn:aws:s3:::%s"]
-        },
-        {
-            "Sid": "AllObjectActions",
-            "Effect": "Allow",
-            "Action": "s3:*Object",
-            "Resource": ["arn:aws:s3:::%s/*"]
-        }
-    ]
-}`, bucketName, bucketName)
-	policies, err := aws.iam.ListPolicies(aws.ctx, &iam.ListPoliciesInput{})
-	if err != nil {
-		return "", "", err
-	}
-	found = false
-	for _, p := range policies.Policies {
-		if *p.PolicyName == userName {
-			found = true
-			break
-		}
-	}
-	if !found {
-		p, err := aws.iam.CreatePolicy(aws.ctx, &iam.CreatePolicyInput{
-			PolicyName:     &userName,
-			PolicyDocument: &policy,
-		})
-		if err != nil {
-			return "", "", err
-		}
-		// Attach the role to the user
-		_, err = aws.iam.AttachUserPolicy(aws.ctx, &iam.AttachUserPolicyInput{
-			PolicyArn: p.Policy.Arn,
-			UserName:  &userName,
-		})
-		if err != nil {
-			return "", "", err
-		}
-	}
-	// Create access key for the user
-	key, err := aws.iam.CreateAccessKey(aws.ctx, &iam.CreateAccessKeyInput{
-		UserName: &userName,
-	})
-	if err != nil {
-		return "", "", err
-	}
-	return *key.AccessKey.AccessKeyId, *key.AccessKey.SecretAccessKey, nil
-}
-
-func (aws *AWSObjectClient) DeleteUser(userName string) error {
-	ret, err := aws.iam.ListPolicies(aws.ctx, &iam.ListPoliciesInput{
-		Scope: iamtypes.PolicyScopeTypeLocal,
-	})
-	if err != nil {
-		return err
-	}
-	policyArn := ""
-	for _, p := range ret.Policies {
-		if *p.PolicyName == userName {
-			policyArn = *p.Arn
-			break
-		}
-	}
-	var awsErr *iamtypes.NoSuchEntityException
-	if policyArn != "" {
-		_, err = aws.iam.DetachUserPolicy(aws.ctx, &iam.DetachUserPolicyInput{
-			PolicyArn: &policyArn,
-			UserName:  &userName,
-		})
-		if err != nil && !errors.As(err, &awsErr) {
-			return err
-		}
-		// Delete the policy
-		_, err = aws.iam.DeletePolicy(aws.ctx, &iam.DeletePolicyInput{
-			PolicyArn: &policyArn,
-		})
-		if err != nil && !errors.As(err, &awsErr) {
-			return err
-		}
-	}
-	// List all access keys
-	keys, err := aws.iam.ListAccessKeys(aws.ctx, &iam.ListAccessKeysInput{
-		UserName: &userName,
-	})
-	if err != nil && !errors.As(err, &awsErr) {
-		return err
-	}
-	// Delete the access key
-	if keys != nil && keys.AccessKeyMetadata != nil {
-		for _, key := range keys.AccessKeyMetadata {
-			_, err = aws.iam.DeleteAccessKey(aws.ctx, &iam.DeleteAccessKeyInput{
-				AccessKeyId: key.AccessKeyId,
-				UserName:    &userName,
-			})
-			if err != nil {
-				return err
-			}
-		}
-	}
-	// Delete a user in AWS
-	_, err = aws.iam.DeleteUser(aws.ctx, &iam.DeleteUserInput{
-		UserName: &userName,
-	})
-	if err != nil && !errors.As(err, &awsErr) {
-		return err
-	}
-
-	return nil
-}
-
-func (aws *AWSObjectClient) ListBuckets() ([]string, error) {
-	buckets, err := aws.svc.ListBuckets(aws.ctx, &s3.ListBucketsInput{})
-	if err != nil {
-		return nil, err
-	}
-	bucketNames := []string{}
-	for _, bucket := range buckets.Buckets {
-		bucketNames = append(bucketNames, *bucket.Name)
-	}
-	return bucketNames, nil
-}
-
-func (aws *AWSObjectClient) CreateBucket(bucketName string) error {
-	// Create a bucket in AWS
-	_, err := aws.svc.CreateBucket(aws.ctx, &s3.CreateBucketInput{
-		Bucket: &bucketName,
-		CreateBucketConfiguration: &types.CreateBucketConfiguration{
-			LocationConstraint: types.BucketLocationConstraint(aws.region),
-		},
-	})
-	if err != nil {
-		return err
-	}
-	return nil
-}
-
-func (aws *AWSObjectClient) DeleteBucket(bucketName string) error {
-	// Delete all objects in the bucket
-	objects, err := aws.svc.ListObjectsV2(aws.ctx, &s3.ListObjectsV2Input{
-		Bucket: &bucketName,
-	})
-	if err != nil {
-		return err
-	}
-	for _, obj := range objects.Contents {
-		_, err := aws.svc.DeleteObject(aws.ctx, &s3.DeleteObjectInput{
-			Bucket: &bucketName,
-			Key:    obj.Key,
-		})
-		if err != nil {
-			return err
-		}
-	}
-	// Delete a bucket in AWS
-	_, err = aws.svc.DeleteBucket(aws.ctx, &s3.DeleteBucketInput{
-		Bucket: &bucketName,
-	})
-	if err != nil {
-		return err
-	}
-	return nil
-}
+func isConflict(err error) bool { return googleStatus(err, http.StatusConflict) }
+func isNotFound(err error) bool { return googleStatus(err, http.StatusNotFound) }
 
 type MinioObjectClient struct {
 	ObjectClient
@@ -445,6 +180,14 @@ func (mc *MinioObjectClient) Provider() string {
 func (mc *MinioObjectClient) Credentials(userName, bucketName string) (string, string, error) {
 	// Get Minio credentials
 	return "", "", nil
+}
+
+func (mc *MinioObjectClient) NewKey(userName string) (string, string, error) {
+	return "", "", nil
+}
+
+func (mc *MinioObjectClient) DeleteKey(userName, accessID string) error {
+	return nil
 }
 
 func (mc *MinioObjectClient) DeleteUser(userName string) error {

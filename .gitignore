@@ -6,6 +6,7 @@
 *.dylib
 bin/*
 /manager
+/cloudscan/
 /gitea/
 # gitea.yaml - CR example file
 Dockerfile.cross
