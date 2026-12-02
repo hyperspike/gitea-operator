@@ -30,6 +30,22 @@ import (
 // changed, e.g. a new image, rootless mode or scheduling settings.
 const templateHashKey = "hyperspike.io/template-hash"
 
+// configHashKey is a pod template annotation holding a hash of the config
+// Secrets the pod mounts. Secret contents aren't part of the template, so
+// without it a config change would never roll the pod.
+const configHashKey = "hyperspike.io/config-hash"
+
+// configHash hashes the data of the given Secrets, in order.
+func configHash(secrets ...map[string]string) string {
+	// json.Marshal sorts map keys, so the encoding is stable.
+	b, err := json.Marshal(secrets)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])[:16]
+}
+
 // setTemplateHash records the hash of t in t's annotations.
 func setTemplateHash(t *corev1.PodTemplateSpec) error {
 	delete(t.Annotations, templateHashKey)

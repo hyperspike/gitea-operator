@@ -279,7 +279,7 @@ func (r *GiteaReconciler) reconcileGitea(ctx context.Context, gitea *hyperv1.Git
 	if err := r.upsertGiteaRoleBinding(ctx, gitea); err != nil {
 		return ctrl.Result{}, err
 	}
-	if err := r.upsertSecret(ctx, gitea, gitea.Name+"-init", map[string]string{
+	initScripts := map[string]string{
 		"configure_gpg_environment.sh": `#!/usr/bin/env bash
 set -eu
 
@@ -388,7 +388,8 @@ function configure_oauth() {
 configure_oauth
 
 echo '==== END GITEA CONFIGURATION ===='`,
-	}, false); err != nil {
+	}
+	if err := r.upsertSecret(ctx, gitea, gitea.Name+"-init", initScripts, false); err != nil {
 		return ctrl.Result{}, err
 	}
 	password, err := r.getValkeyPassword(ctx, gitea)
@@ -440,7 +441,7 @@ echo '==== END GITEA CONFIGURATION ===='`,
 	if err := r.upsertSecret(ctx, gitea, gitea.Name+"-admin", map[string]string{USERNAME: Gitea, PASSWORD: rs}, true); err != nil {
 		return ctrl.Result{}, err
 	}
-	if err := r.upsertSecret(ctx, gitea, gitea.Name+"-config", map[string]string{
+	configScripts := map[string]string{
 		"assertions": "",
 		"config_environment.sh": `#!/usr/bin/env bash
     set -euo pipefail
@@ -599,10 +600,13 @@ echo '==== END GITEA CONFIGURATION ===='`,
     # with a wrapper around "gitea config edit-ini --in-place"; --config
     # names the file to update in both.
     environment-to-ini --config "$GITEA_APP_INI"`,
-	}, false); err != nil {
+	}
+	if err := r.upsertSecret(ctx, gitea, gitea.Name+"-config", configScripts, false); err != nil {
 		return ctrl.Result{}, err
 	}
-	if err := r.upsertGiteaSts(ctx, gitea); err != nil {
+	// The pod mounts these Secrets; hashing them into the pod template rolls
+	// the pod through the StatefulSet whenever Gitea's config changes.
+	if err := r.upsertGiteaSts(ctx, gitea, configHash(initScripts, configScripts, inlineConfig)); err != nil {
 		return ctrl.Result{}, err
 	}
 	if err := r.upsertPDB(ctx, gitea); err != nil {
@@ -1685,15 +1689,12 @@ func (r *GiteaReconciler) upsertSecret(ctx context.Context, gitea *hyperv1.Gitea
 		}
 	} else if err == nil && !once {
 		if !matchSecrets(fetched, secret) {
-			logger.Info("secrets unmatched, updating and restarting")
+			logger.Info("secrets unmatched, updating")
 			r.Recorder.Eventf(gitea, &fetched, corev1.EventTypeNormal, "Updating",
 				"SecretUpdate", "Secret %s is being updated", name)
 			if err := r.Update(ctx, &secret); err != nil {
 				logger.Error(err, "failed to update secret")
 				return err
-			}
-			if err := r.restart(ctx, gitea); err != nil {
-				logger.Error(err, "failed to restart")
 			}
 		}
 	} else {
@@ -1805,29 +1806,6 @@ func volumes(in map[string]string) []corev1.VolumeMount {
 	return ret
 }
 
-//nolint:unparam
-func (r *GiteaReconciler) restart(ctx context.Context, gitea *hyperv1.Gitea) error {
-	logger := log.FromContext(ctx)
-	pods := &corev1.PodList{}
-	err := r.List(ctx, pods, client.InNamespace(gitea.Namespace))
-	if err != nil {
-		logger.Error(err, "failed to fetch pods")
-		return nil
-	}
-	for _, pod := range pods.Items {
-		if pod.Labels["app.kubernetes.io/name"] != gitea.Name {
-			continue
-		}
-		if pod.Labels["app.kubernetes.io/component"] == "deployment" && pod.Labels["app.kubernetes.io/instance"] == gitea.Name {
-			r.Recorder.Eventf(gitea, &pod, corev1.EventTypeNormal, "Restarting",
-				"PodRestart", "Secret update requires restart of pod %s", pod.Name)
-			if err := r.Delete(ctx, &pod); err != nil {
-				logger.Error(err, "failed deleting pod")
-			}
-		}
-	}
-	return nil
-}
 func (r *GiteaReconciler) podUP(ctx context.Context, gitea *hyperv1.Gitea) (bool, error) {
 	logger := log.FromContext(ctx)
 	if gitea.Status.Ready {
@@ -2043,7 +2021,10 @@ func (r *GiteaReconciler) upsertPDB(ctx context.Context, gitea *hyperv1.Gitea) e
 	return nil
 }
 
-func (r *GiteaReconciler) upsertGiteaSts(ctx context.Context, gitea *hyperv1.Gitea) error {
+// upsertGiteaSts creates or updates the Gitea StatefulSet. cfgHash, a
+// configHash of the Secrets the pod mounts, is recorded on the pod template so
+// a config change rolls the pod.
+func (r *GiteaReconciler) upsertGiteaSts(ctx context.Context, gitea *hyperv1.Gitea, cfgHash string) error {
 	logger := log.FromContext(ctx)
 	disk := resource.NewQuantity(50*1024*1024*1024, resource.BinarySI)
 	scheme := corev1.URISchemeHTTP
@@ -2401,6 +2382,9 @@ func (r *GiteaReconciler) upsertGiteaSts(ctx context.Context, gitea *hyperv1.Git
 	applyScheduling(gitea, &sts.Spec.Template.Spec)
 	if gitea.Spec.Rootless {
 		applyRestricted(&sts.Spec.Template.Spec)
+	}
+	if cfgHash != "" {
+		sts.Spec.Template.Annotations = map[string]string{configHashKey: cfgHash}
 	}
 	if err := setTemplateHash(&sts.Spec.Template); err != nil {
 		return err
