@@ -103,7 +103,7 @@ lint-fix: golangci-lint forgejo-src ## Run golangci-lint linter and perform fixe
 
 .PHONY: gosec
 gosec: gosecbin forgejo-src ## Run gosec security checks
-	$Qfor m in $(MODULES); do (cd $$m && $(GOSEC) ./...) || exit 1; done
+	$Qfor m in $(MODULES); do (cd $$m && $(GOSEC) -exclude-dir=.forgejo-src ./...) || exit 1; done
 
 ##@ Build
 
