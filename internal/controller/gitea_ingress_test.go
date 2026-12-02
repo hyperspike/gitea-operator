@@ -37,7 +37,7 @@ var _ = Describe("Gitea Ingress", func() {
 	gitea := func(class string, tls bool, annotations map[string]string) *hyperspikeiov1.Gitea {
 		g := &hyperspikeiov1.Gitea{ObjectMeta: metav1.ObjectMeta{Name: "ing", Namespace: DEFAULT}}
 		g.Spec.TLS = tls
-		g.Spec.Ingress.Host = "git.example.org"
+		g.Spec.Ingress.Host = testGatewayHost
 		g.Spec.Ingress.ClassName = class
 		g.Spec.Ingress.Annotations = annotations
 		return g
@@ -46,7 +46,7 @@ var _ = Describe("Gitea Ingress", func() {
 	It("defaults to nginx with a cert-manager TLS section", func() {
 		ing := giteaIngress(gitea("", false, nil))
 		Expect(*ing.Spec.IngressClassName).To(Equal("nginx"))
-		Expect(ing.Spec.TLS).To(ConsistOf(netv1.IngressTLS{Hosts: []string{"git.example.org"}, SecretName: "ing-ingress-tls"}))
+		Expect(ing.Spec.TLS).To(ConsistOf(netv1.IngressTLS{Hosts: []string{testGatewayHost}, SecretName: "ing-ingress-tls"}))
 		Expect(ing.Annotations).To(BeEmpty())
 	})
 

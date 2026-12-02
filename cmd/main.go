@@ -44,6 +44,9 @@ import (
 	monitoringv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
 	zalandov1 "github.com/zalando/postgres-operator/pkg/apis/acid.zalan.do/v1"
 	valkeyv1 "hyperspike.io/valkey-operator/api/v1"
+	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
+	gwv1a2 "sigs.k8s.io/gateway-api/apis/v1alpha2"
+	gwv1b1 "sigs.k8s.io/gateway-api/apis/v1beta1"
 
 	hyperspikeiov1 "hyperspike.io/gitea-operator/api/v1"
 	"hyperspike.io/gitea-operator/config/crd/bases"
@@ -66,6 +69,9 @@ func init() {
 	utilruntime.Must(hyperspikeiov1.AddToScheme(scheme))
 	utilruntime.Must(cnpgv1.AddToScheme(scheme))
 	utilruntime.Must(valkeyv1.AddToScheme(scheme))
+	utilruntime.Must(gwv1.Install(scheme))
+	utilruntime.Must(gwv1a2.Install(scheme))
+	utilruntime.Must(gwv1b1.Install(scheme))
 	// +kubebuilder:scaffold:scheme
 }
 

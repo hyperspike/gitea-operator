@@ -68,6 +68,9 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
+	gwv1a2 "sigs.k8s.io/gateway-api/apis/v1alpha2"
+	gwv1b1 "sigs.k8s.io/gateway-api/apis/v1beta1"
 )
 
 func init() {
@@ -146,12 +149,14 @@ type GiteaReconciler struct {
 // +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=clusterrolebindings,verbs=create;delete;get;list;watch
 // +kubebuilder:rbac:groups=acid.zalan.do,resources=postgresqls,verbs=create;delete;get;list;watch
 // +kubebuilder:rbac:groups=postgresql.cnpg.io,resources=clusters,verbs=create;delete;get;list;watch
-// +kubebuilder:rbac:groups=networking.k8s.io,resources=ingresses,verbs=create;delete;get;list;watch
+// +kubebuilder:rbac:groups=networking.k8s.io,resources=ingresses,verbs=create;delete;get;list;watch;update
+// +kubebuilder:rbac:groups=gateway.networking.k8s.io,resources=httproutes;tcproutes;backendtlspolicies;referencegrants,verbs=create;delete;get;list;watch;update
+// +kubebuilder:rbac:groups="",resources=configmaps,verbs=create;delete;get;list;watch;update
 // +kubebuilder:rbac:groups=core,resources=events,verbs=create;patch
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 // +kubebuilder:rbac:groups=policy,resources=poddisruptionbudgets,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=monitoring.coreos.com,resources=servicemonitors,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=rolebindings;roles,verbs=create;delete;get;list;watch;update;patch
+// +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=rolebindings;roles,verbs=create;delete;get;list;watch;update
 // +kubebuilder:rbac:groups=apiextensions.k8s.io,resources=customresourcedefinitions,verbs=get;list;watch;patch;update;create;delete
 
 // Reconcile is part of the main kubernetes reconciliation loop which aims to
@@ -557,6 +562,9 @@ fi`,
 	if err := r.upsertGiteaIngress(ctx, gitea); err != nil {
 		return ctrl.Result{}, err
 	}
+	if err := r.upsertGateway(ctx, gitea); err != nil {
+		return ctrl.Result{}, err
+	}
 	if err := r.upsertNetworkPolicies(ctx, gitea); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -872,10 +880,7 @@ func (r *GiteaReconciler) valkeyRunning(ctx context.Context, gitea *hyperv1.Gite
 // }}}
 
 func serverSvc(gitea *hyperv1.Gitea) string {
-	hostname := gitea.Spec.Ingress.Host
-	if hostname == "" {
-		hostname = "git.example.com"
-	}
+	hostname := externalHost(gitea)
 	service := `APP_DATA_PATH=/data
 DOMAIN=` + hostname + `
 ENABLE_PPROF=false
@@ -884,7 +889,7 @@ PROTOCOL=http
 ROOT_URL=https://` + hostname + `
 SSH_DOMAIN=` + sshDomain(gitea, hostname) + `
 SSH_LISTEN_PORT=2222
-SSH_PORT=22
+SSH_PORT=` + fmt.Sprint(sshPort(gitea)) + `
 START_SSH_SERVER=true`
 	if gitea.Spec.TLS {
 		service = `APP_DATA_PATH=/data
@@ -895,7 +900,7 @@ PROTOCOL=https
 ROOT_URL=https://` + hostname + `
 SSH_DOMAIN=` + sshDomain(gitea, hostname) + `
 SSH_LISTEN_PORT=2222
-SSH_PORT=22
+SSH_PORT=` + fmt.Sprint(sshPort(gitea)) + `
 START_SSH_SERVER=true
 CERT_FILE=/certs/tls.crt
 KEY_FILE=/certs/tls.key`
@@ -2416,8 +2421,13 @@ func giteaIngress(gitea *hyperv1.Gitea) *netv1.Ingress {
 
 // upsertGiteaIngress creates the Ingress, or updates it when its spec or the
 // annotations the operator sets differ. Annotations others add are kept.
+// With spec.gateway the routes replace it, and an Ingress the operator
+// created is deleted.
 func (r *GiteaReconciler) upsertGiteaIngress(ctx context.Context, gitea *hyperv1.Gitea) error {
 	logger := log.FromContext(ctx)
+	if gitea.Spec.Gateway != nil {
+		return r.deleteGiteaIngress(ctx, gitea)
+	}
 	desired := giteaIngress(gitea)
 	if err := controllerutil.SetControllerReference(gitea, desired, r.Scheme); err != nil {
 		return err
@@ -2458,6 +2468,28 @@ func (r *GiteaReconciler) upsertGiteaIngress(ctx context.Context, gitea *hyperv1
 	return nil
 }
 
+// deleteGiteaIngress deletes the Ingress the operator created, if any.
+func (r *GiteaReconciler) deleteGiteaIngress(ctx context.Context, gitea *hyperv1.Gitea) error {
+	ing := &netv1.Ingress{}
+	err := r.Get(ctx, types.NamespacedName{Name: gitea.Name, Namespace: gitea.Namespace}, ing)
+	if errors.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	// Never delete an Ingress with this name that the operator didn't create.
+	if !metav1.IsControlledBy(ing, gitea) {
+		return nil
+	}
+	if err := client.IgnoreNotFound(r.Delete(ctx, ing)); err != nil {
+		return err
+	}
+	r.Recorder.Eventf(gitea, nil, corev1.EventTypeNormal, "Deleted",
+		"IngressDelete", "Ingress %s deleted, spec.gateway replaces it", ing.Name)
+	return nil
+}
+
 // SetupWithManager sets up the controller with the Manager.
 func (r *GiteaReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	cnpgEnabled := checkCRDExists(cnpgv1.SchemeGroupVersion.WithKind("Cluster"))
@@ -2480,6 +2512,32 @@ func (r *GiteaReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	b, err := watchSecretRefs(mgr, b, &hyperv1.Gitea{}, &hyperv1.GiteaList{}, giteaSecretRefs)
 	if err != nil {
 		return err
+	}
+	// The Gateway API watches need its CRDs; without them the operator still
+	// runs, and a Gitea with spec.gateway reports GatewayAPIMissing.
+	gw := detectGatewayAPI(mgr.GetRESTMapper())
+	if gw.HTTPRoute {
+		b = b.Owns(&gwv1.HTTPRoute{})
+	}
+	switch gw.TCPRoute {
+	case gatewayV1:
+		b = b.Owns(&gwv1.TCPRoute{})
+	case gatewayV1alpha2:
+		b = b.Owns(&gwv1a2.TCPRoute{})
+	}
+	if gw.BackendTLSPolicy {
+		b = b.Owns(&gwv1.BackendTLSPolicy{}).Owns(&corev1.ConfigMap{})
+	}
+	switch gw.ReferenceGrant {
+	case gatewayV1:
+		b = b.Owns(&gwv1.ReferenceGrant{})
+	case gatewayV1beta1:
+		b = b.Owns(&gwv1b1.ReferenceGrant{})
+	}
+	if gw.Certificate {
+		// Readiness of the Gitea's Certificates: the in-cluster one, whose CA
+		// the BackendTLSPolicy uses, and the Gateway listener's.
+		b = b.Owns(&certv1.Certificate{})
 	}
 	return b.Owns(&appsv1.StatefulSet{}).
 		Owns(&netv1.Ingress{}).

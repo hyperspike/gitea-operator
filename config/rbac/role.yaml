@@ -119,6 +119,20 @@ rules:
   - list
   - watch
 - apiGroups:
+  - gateway.networking.k8s.io
+  resources:
+  - backendtlspolicies
+  - httproutes
+  - referencegrants
+  - tcproutes
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - update
+  - watch
+- apiGroups:
   - hyperspike.io
   resources:
   - auths
@@ -184,6 +198,7 @@ rules:
   - delete
   - get
   - list
+  - update
   - watch
 - apiGroups:
   - networking.k8s.io
@@ -239,6 +254,5 @@ rules:
   - delete
   - get
   - list
-  - patch
   - update
   - watch

@@ -21,17 +21,27 @@ import (
 	netv1 "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 )
 
 // EDIT THIS FILE!  THIS IS SCAFFOLDING FOR YOU TO OWN!
 // NOTE: json tags are required.  Any new fields you add must have json tags for the fields to be serialized.
 
 // GiteaSpec defines the desired state of Gitea
+// +kubebuilder:validation:XValidation:rule="!has(self.gateway) || !has(self.ingress) || (!has(self.ingress.host) && !has(self.ingress.className) && !has(self.ingress.annotations))",message="ingress and gateway are mutually exclusive"
+// +kubebuilder:validation:XValidation:rule="!has(self.gateway) || !has(self.gateway.certificate) || has(self.gateway.certificate.issuer) || has(self.certIssuer)",message="gateway.certificate needs an issuer, or spec.certIssuer to default to"
 type GiteaSpec struct {
 	// Important: Run "make" to regenerate code after modifying this file
 
-	// Ingress for external access
+	// Ingress for external access. Leave it unset when using gateway.
 	Ingress IngressSpec `json:"ingress,omitempty"`
+
+	// Gateway exposes Gitea through the Gateway API instead of an Ingress:
+	// the operator creates an HTTPRoute, and optionally a TCPRoute for SSH,
+	// attached to existing Gateways. No Ingress is created while it is set.
+	// Mutually exclusive with ingress.
+	// +optional
+	Gateway *GatewaySpec `json:"gateway,omitempty"`
 
 	// Object Storage for Gitea
 	ObjectStorage *ObjectSpec `json:"objectStorage,omitempty"`
@@ -46,7 +56,7 @@ type GiteaSpec struct {
 	ExternalSSH bool `json:"externalSSH,omitempty"`
 
 	// Hostname advertised in SSH clone URLs, when different from the ingress
-	// host (e.g. a DNS name pointing at the SSH LoadBalancer).
+	// or gateway host (e.g. a DNS name pointing at the SSH LoadBalancer).
 	SSHHostname string `json:"sshHostname,omitempty"`
 
 	// Settings for the SSH LoadBalancer Service created by externalSSH.
@@ -121,11 +131,12 @@ type GiteaSpec struct {
 // webhooks. Policies select pods; the cluster's CNI must enforce them.
 //
 // With them enabled:
-//   - Gitea's HTTP port accepts the ingress controller (ingressFrom), runners
-//     (pods labeled hyperspike.io/role: runner, in any namespace), this
-//     operator's namespace and clientsFrom.
-//   - Gitea's SSH port accepts runners and clientsFrom, or everyone when
-//     externalSSH is set (the LoadBalancer's clients are outside the cluster).
+//   - Gitea's HTTP port accepts the ingress controller or Gateway
+//     (ingressFrom), runners (pods labeled hyperspike.io/role: runner, in
+//     any namespace), this operator's namespace and clientsFrom.
+//   - Gitea's SSH port accepts runners and clientsFrom, plus ingressFrom
+//     with spec.gateway.ssh, or everyone when externalSSH is set (the
+//     LoadBalancer's clients are outside the cluster).
 //   - Postgres and Valkey accept Gitea, their own cluster's pods (replication)
 //     and the operators that manage them (operatorsFrom).
 //   - With prometheus set, metrics ports accept metricsFrom.
@@ -133,11 +144,13 @@ type NetworkPolicySpec struct {
 	// Enabled creates the policies; disabling it deletes them.
 	Enabled bool `json:"enabled"`
 
-	// IngressFrom selects the ingress controller, which reaches Gitea's HTTP
-	// port. Defaults by spec.ingress.className: the ingress-nginx namespace
-	// for nginx, and namespaces labeled network.openshift.io/policy-group:
-	// ingress for openshift-default. Other classes have no default; set it,
-	// or the Ingress can't reach Gitea.
+	// IngressFrom selects the ingress controller, or the Gateway
+	// implementation's proxies with spec.gateway, which reach Gitea's HTTP
+	// port (and its SSH port with spec.gateway.ssh). Defaults by
+	// spec.ingress.className: the ingress-nginx namespace for nginx, and
+	// namespaces labeled network.openshift.io/policy-group: ingress for
+	// openshift-default. Other classes and spec.gateway have no default; set
+	// it, or the Ingress or Gateway can't reach Gitea.
 	// +optional
 	IngressFrom []netv1.NetworkPolicyPeer `json:"ingressFrom,omitempty"`
 
@@ -296,6 +309,84 @@ type SSHServiceSpec struct {
 	// +kubebuilder:validation:Enum=Cluster;Local
 	// +optional
 	ExternalTrafficPolicy corev1.ServiceExternalTrafficPolicy `json:"externalTrafficPolicy,omitempty"`
+}
+
+// GatewaySpec routes external traffic to Gitea through Gateway API Gateways
+// that already exist; the operator creates the routes, not the Gateways. TLS
+// terminates on the Gateway's listener: its certificate is the Gateway
+// owner's to provide, or the operator's to request with certificate. With
+// spec.tls, Gitea serves HTTPS on its Service, and the operator creates a
+// BackendTLSPolicy (Gateway API v1.4+) so the Gateway verifies Gitea's
+// certificate against the issuer's CA. The routes' and policy's acceptance
+// is reported in the GatewayReady condition.
+type GatewaySpec struct {
+	// ParentRefs are the Gateways, or Gateway listeners (sectionName), the
+	// HTTPRoute attaches to. A Gateway in another namespace must allow
+	// routes from this one in its listener's allowedRoutes.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=32
+	// +listType=atomic
+	ParentRefs []gwv1.ParentReference `json:"parentRefs"`
+
+	// Host is the external hostname of the instance. It sets the HTTPRoute's
+	// hostname and Gitea's ROOT_URL, DOMAIN and (unless sshHostname is set)
+	// SSH_DOMAIN.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:example:=git.example.com
+	Host string `json:"host"`
+
+	// Annotations added to the routes.
+	// +optional
+	Annotations map[string]string `json:"annotations,omitempty"`
+
+	// Certificate requests a cert-manager Certificate for host, stored in the
+	// Secret <name>-gateway-tls in this namespace. Reference that Secret from
+	// the Gateways' HTTPS listener (certificateRefs); for Gateways in other
+	// namespaces the operator creates a ReferenceGrant allowing it. Unset,
+	// the listener's certificate is the Gateway owner's to provide.
+	// +optional
+	Certificate *GatewayCertificateSpec `json:"certificate,omitempty"`
+
+	// SSH exposes git-over-SSH through a TCPRoute, an alternative to
+	// externalSSH. It needs the TCPRoute CRD (standard channel from Gateway
+	// API v1.5, experimental before) and a TCP listener on the Gateways.
+	// +optional
+	SSH *GatewaySSHSpec `json:"ssh,omitempty"`
+}
+
+// GatewayCertificateSpec selects the cert-manager issuer of the Gateway
+// listener's certificate. It is usually a public issuer such as ACME, unlike
+// spec.certIssuer, which signs Gitea's in-cluster certificate.
+type GatewayCertificateSpec struct {
+	// Issuer is the name of the cert-manager Issuer or ClusterIssuer.
+	// Defaults to spec.certIssuer.
+	// +optional
+	Issuer string `json:"issuer,omitempty"`
+
+	// IssuerKind is ClusterIssuer or Issuer. Defaults to spec.certIssuerType.
+	// +kubebuilder:validation:Enum=ClusterIssuer;Issuer
+	// +optional
+	IssuerKind string `json:"issuerKind,omitempty"`
+}
+
+// GatewaySSHSpec configures the TCPRoute that exposes SSH.
+type GatewaySSHSpec struct {
+	// Enabled creates the TCPRoute; disabling it deletes it.
+	Enabled bool `json:"enabled"`
+
+	// SectionName is the name of the Gateways' TCP listener for SSH. The
+	// TCPRoute attaches to that listener on each Gateway in parentRefs.
+	// When empty, it attaches to the Gateways as a whole, and their
+	// listeners decide whether it binds.
+	// +optional
+	SectionName string `json:"sectionName,omitempty"`
+
+	// Port of the Gateways' SSH listener, advertised in SSH clone URLs.
+	// Defaults to 22.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=65535
+	// +optional
+	Port int32 `json:"port,omitempty"`
 }
 
 type IngressSpec struct {

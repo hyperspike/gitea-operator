@@ -987,12 +987,242 @@ spec:
                   Create a LoadBalancer Service named <name>-ssh exposing git-over-SSH on
                   port 22. SSH is always available in-cluster on the main Service.
                 type: boolean
+              gateway:
+                description: |-
+                  Gateway exposes Gitea through the Gateway API instead of an Ingress:
+                  the operator creates an HTTPRoute, and optionally a TCPRoute for SSH,
+                  attached to existing Gateways. No Ingress is created while it is set.
+                  Mutually exclusive with ingress.
+                properties:
+                  annotations:
+                    additionalProperties:
+                      type: string
+                    description: Annotations added to the routes.
+                    type: object
+                  certificate:
+                    description: |-
+                      Certificate requests a cert-manager Certificate for host, stored in the
+                      Secret <name>-gateway-tls in this namespace. Reference that Secret from
+                      the Gateways' HTTPS listener (certificateRefs); for Gateways in other
+                      namespaces the operator creates a ReferenceGrant allowing it. Unset,
+                      the listener's certificate is the Gateway owner's to provide.
+                    properties:
+                      issuer:
+                        description: |-
+                          Issuer is the name of the cert-manager Issuer or ClusterIssuer.
+                          Defaults to spec.certIssuer.
+                        type: string
+                      issuerKind:
+                        description: IssuerKind is ClusterIssuer or Issuer. Defaults
+                          to spec.certIssuerType.
+                        enum:
+                        - ClusterIssuer
+                        - Issuer
+                        type: string
+                    type: object
+                  host:
+                    description: |-
+                      Host is the external hostname of the instance. It sets the HTTPRoute's
+                      hostname and Gitea's ROOT_URL, DOMAIN and (unless sshHostname is set)
+                      SSH_DOMAIN.
+                    example: git.example.com
+                    minLength: 1
+                    type: string
+                  parentRefs:
+                    description: |-
+                      ParentRefs are the Gateways, or Gateway listeners (sectionName), the
+                      HTTPRoute attaches to. A Gateway in another namespace must allow
+                      routes from this one in its listener's allowedRoutes.
+                    items:
+                      description: |-
+                        ParentReference identifies an API object (usually a Gateway) that can be considered
+                        a parent of this resource (usually a route). There are two kinds of parent resources
+                        with "Core" support:
+
+                        * Gateway (Gateway conformance profile)
+                        * Service (Mesh conformance profile, ClusterIP Services only)
+
+                        This API may be extended in the future to support additional kinds of parent
+                        resources.
+
+                        The API object must be valid in the cluster; the Group and Kind must
+                        be registered in the cluster for this reference to be valid.
+                      properties:
+                        group:
+                          default: gateway.networking.k8s.io
+                          description: |-
+                            Group is the group of the referent.
+                            When unspecified, "gateway.networking.k8s.io" is inferred.
+                            To set the core API group (such as for a "Service" kind referent),
+                            Group must be explicitly set to "" (empty string).
+
+                            Support: Core
+                          maxLength: 253
+                          pattern: ^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                          type: string
+                        kind:
+                          default: Gateway
+                          description: |-
+                            Kind is kind of the referent.
+
+                            There are two kinds of parent resources with "Core" support:
+
+                            * Gateway (Gateway conformance profile)
+                            * Service (Mesh conformance profile, ClusterIP Services only)
+
+                            Support for other resources is Implementation-Specific.
+                          maxLength: 63
+                          minLength: 1
+                          pattern: ^[a-zA-Z]([-a-zA-Z0-9]*[a-zA-Z0-9])?$
+                          type: string
+                        name:
+                          description: |-
+                            Name is the name of the referent.
+
+                            Support: Core
+                          maxLength: 253
+                          minLength: 1
+                          type: string
+                        namespace:
+                          description: |-
+                            Namespace is the namespace of the referent. When unspecified, this refers
+                            to the local namespace of the Route.
+
+                            Note that there are specific rules for ParentRefs which cross namespace
+                            boundaries. Cross-namespace references are only valid if they are explicitly
+                            allowed by something in the namespace they are referring to. For example:
+                            Gateway has the AllowedRoutes field, and ReferenceGrant provides a
+                            generic way to enable any other kind of cross-namespace reference.
+
+                            <gateway:experimental:description>
+                            ParentRefs from a Route to a Service in the same namespace are "producer"
+                            routes, which apply default routing rules to inbound connections from
+                            any namespace to the Service.
+
+                            ParentRefs from a Route to a Service in a different namespace are
+                            "consumer" routes, and these routing rules are only applied to outbound
+                            connections originating from the same namespace as the Route, for which
+                            the intended destination of the connections are a Service targeted as a
+                            ParentRef of the Route.
+                            </gateway:experimental:description>
+
+                            Support: Core
+                          maxLength: 63
+                          minLength: 1
+                          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                          type: string
+                        port:
+                          description: |-
+                            Port is the network port this Route targets. It can be interpreted
+                            differently based on the type of parent resource.
+
+                            When the parent resource is a Gateway, this targets all listeners
+                            listening on the specified port that also support this kind of Route(and
+                            select this Route). It's not recommended to set `Port` unless the
+                            networking behaviors specified in a Route must apply to a specific port
+                            as opposed to a listener(s) whose port(s) may be changed. When both Port
+                            and SectionName are specified, the name and port of the selected listener
+                            must match both specified values.
+
+                            <gateway:experimental:description>
+                            When the parent resource is a Service, this targets a specific port in the
+                            Service spec. When both Port (experimental) and SectionName are specified,
+                            the name and port of the selected port must match both specified values.
+                            </gateway:experimental:description>
+
+                            Implementations MAY choose to support other parent resources.
+                            Implementations supporting other types of parent resources MUST clearly
+                            document how/if Port is interpreted.
+
+                            For the purpose of status, an attachment is considered successful as
+                            long as the parent resource accepts it partially. For example, Gateway
+                            listeners can restrict which Routes can attach to them by Route kind,
+                            namespace, or hostname. If 1 of 2 Gateway listeners accept attachment
+                            from the referencing Route, the Route MUST be considered successfully
+                            attached. If no Gateway listeners accept attachment from this Route,
+                            the Route MUST be considered detached from the Gateway.
+
+                            Support: Extended
+                          format: int32
+                          maximum: 65535
+                          minimum: 1
+                          type: integer
+                        sectionName:
+                          description: |-
+                            SectionName is the name of a section within the target resource. In the
+                            following resources, SectionName is interpreted as the following:
+
+                            * Gateway: Listener name. When both Port (experimental) and SectionName
+                            are specified, the name and port of the selected listener must match
+                            both specified values.
+                            * Service: Port name. When both Port (experimental) and SectionName
+                            are specified, the name and port of the selected listener must match
+                            both specified values.
+
+                            Implementations MAY choose to support attaching Routes to other resources.
+                            If that is the case, they MUST clearly document how SectionName is
+                            interpreted.
+
+                            When unspecified (empty string), this will reference the entire resource.
+                            For the purpose of status, an attachment is considered successful if at
+                            least one section in the parent resource accepts it. For example, Gateway
+                            listeners can restrict which Routes can attach to them by Route kind,
+                            namespace, or hostname. If 1 of 2 Gateway listeners accept attachment from
+                            the referencing Route, the Route MUST be considered successfully
+                            attached. If no Gateway listeners accept attachment from this Route, the
+                            Route MUST be considered detached from the Gateway.
+
+                            Support: Core
+                          maxLength: 253
+                          minLength: 1
+                          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                          type: string
+                      required:
+                      - name
+                      type: object
+                    maxItems: 32
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  ssh:
+                    description: |-
+                      SSH exposes git-over-SSH through a TCPRoute, an alternative to
+                      externalSSH. It needs the TCPRoute CRD (standard channel from Gateway
+                      API v1.5, experimental before) and a TCP listener on the Gateways.
+                    properties:
+                      enabled:
+                        description: Enabled creates the TCPRoute; disabling it deletes
+                          it.
+                        type: boolean
+                      port:
+                        description: |-
+                          Port of the Gateways' SSH listener, advertised in SSH clone URLs.
+                          Defaults to 22.
+                        format: int32
+                        maximum: 65535
+                        minimum: 1
+                        type: integer
+                      sectionName:
+                        description: |-
+                          SectionName is the name of the Gateways' TCP listener for SSH. The
+                          TCPRoute attaches to that listener on each Gateway in parentRefs.
+                          When empty, it attaches to the Gateways as a whole, and their
+                          listeners decide whether it binds.
+                        type: string
+                    required:
+                    - enabled
+                    type: object
+                required:
+                - host
+                - parentRefs
+                type: object
               image:
                 default: gitea/gitea:1.27.3
                 description: Override the operator set image
                 type: string
               ingress:
-                description: Ingress for external access
+                description: Ingress for external access. Leave it unset when using
+                  gateway.
                 properties:
                   annotations:
                     additionalProperties:
@@ -1161,11 +1391,13 @@ spec:
                     type: boolean
                   ingressFrom:
                     description: |-
-                      IngressFrom selects the ingress controller, which reaches Gitea's HTTP
-                      port. Defaults by spec.ingress.className: the ingress-nginx namespace
-                      for nginx, and namespaces labeled network.openshift.io/policy-group:
-                      ingress for openshift-default. Other classes have no default; set it,
-                      or the Ingress can't reach Gitea.
+                      IngressFrom selects the ingress controller, or the Gateway
+                      implementation's proxies with spec.gateway, which reach Gitea's HTTP
+                      port (and its SSH port with spec.gateway.ssh). Defaults by
+                      spec.ingress.className: the ingress-nginx namespace for nginx, and
+                      namespaces labeled network.openshift.io/policy-group: ingress for
+                      openshift-default. Other classes and spec.gateway have no default; set
+                      it, or the Ingress or Gateway can't reach Gitea.
                     items:
                       description: |-
                         NetworkPolicyPeer describes a peer to allow traffic to/from. Only certain combinations of
@@ -1773,7 +2005,7 @@ spec:
               sshHostname:
                 description: |-
                   Hostname advertised in SSH clone URLs, when different from the ingress
-                  host (e.g. a DNS name pointing at the SSH LoadBalancer).
+                  or gateway host (e.g. a DNS name pointing at the SSH LoadBalancer).
                 type: string
               sshService:
                 description: Settings for the SSH LoadBalancer Service created by
@@ -1882,6 +2114,14 @@ spec:
                 description: Use Valkey
                 type: boolean
             type: object
+            x-kubernetes-validations:
+            - message: ingress and gateway are mutually exclusive
+              rule: '!has(self.gateway) || !has(self.ingress) || (!has(self.ingress.host)
+                && !has(self.ingress.className) && !has(self.ingress.annotations))'
+            - message: gateway.certificate needs an issuer, or spec.certIssuer to
+                default to
+              rule: '!has(self.gateway) || !has(self.gateway.certificate) || has(self.gateway.certificate.issuer)
+                || has(self.certIssuer)'
           status:
             description: GiteaStatus defines the observed state of Gitea
             properties:

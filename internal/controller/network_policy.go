@@ -76,10 +76,15 @@ func giteaPodSelector(gitea *hyperv1.Gitea) metav1.LabelSelector {
 }
 
 // ingressPeers returns spec.networkPolicy.ingressFrom, or the default for the
-// Ingress class; ok is false when the class has no default.
+// Ingress class; ok is false when the class has no default. Gateway
+// implementations run their proxies in no standard place, so spec.gateway
+// has no default.
 func ingressPeers(gitea *hyperv1.Gitea) (peers []netv1.NetworkPolicyPeer, ok bool) {
 	if np := gitea.Spec.NetworkPolicy; len(np.IngressFrom) > 0 {
 		return np.IngressFrom, true
+	}
+	if gitea.Spec.Gateway != nil {
+		return nil, false
 	}
 	switch gitea.Spec.Ingress.ClassName {
 	case "", "nginx":
@@ -139,10 +144,12 @@ func giteaNetworkPolicy(gitea *hyperv1.Gitea, operatorNamespace string) *netv1.N
 		// The LoadBalancer's clients are outside the cluster: allow all.
 		rules = append(rules, netv1.NetworkPolicyIngressRule{Ports: namedPort("ssh")})
 	} else {
-		rules = append(rules, netv1.NetworkPolicyIngressRule{
-			Ports: namedPort("ssh"),
-			From:  append([]netv1.NetworkPolicyPeer{runners}, np.ClientsFrom...),
-		})
+		sshFrom := append([]netv1.NetworkPolicyPeer{runners}, np.ClientsFrom...)
+		if gatewaySSHEnabled(gitea) {
+			// The Gateway's proxies forward SSH through the TCPRoute.
+			sshFrom = append(sshFrom, ingress...)
+		}
+		rules = append(rules, netv1.NetworkPolicyIngressRule{Ports: namedPort("ssh"), From: sshFrom})
 	}
 	if gitea.Spec.Prometheus {
 		// Gitea serves /metrics on its HTTP port.
@@ -226,9 +233,14 @@ func (r *GiteaReconciler) upsertNetworkPolicies(ctx context.Context, gitea *hype
 	want := desiredNetworkPolicies(gitea, r.OperatorNamespace)
 	if np := gitea.Spec.NetworkPolicy; np != nil && np.Enabled {
 		if _, ok := ingressPeers(gitea); !ok {
-			r.Recorder.Eventf(gitea, nil, corev1.EventTypeWarning, "NetworkPolicyIngress", "Reconcile",
-				"no default ingress controller selector for IngressClass %q; set spec.networkPolicy.ingressFrom or the Ingress can't reach Gitea",
-				gitea.Spec.Ingress.ClassName)
+			if gitea.Spec.Gateway != nil {
+				r.Recorder.Eventf(gitea, nil, corev1.EventTypeWarning, "NetworkPolicyIngress", "Reconcile",
+					"no default selector for the Gateway's proxies; set spec.networkPolicy.ingressFrom or the Gateway can't reach Gitea")
+			} else {
+				r.Recorder.Eventf(gitea, nil, corev1.EventTypeWarning, "NetworkPolicyIngress", "Reconcile",
+					"no default ingress controller selector for IngressClass %q; set spec.networkPolicy.ingressFrom or the Ingress can't reach Gitea",
+					gitea.Spec.Ingress.ClassName)
+			}
 		}
 	}
 	for _, name := range networkPolicyNames(gitea) {

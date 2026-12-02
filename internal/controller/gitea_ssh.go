@@ -32,9 +32,9 @@ import (
 	hyperv1 "hyperspike.io/gitea-operator/api/v1"
 )
 
-// managedAnnotationsKey records which annotations on the SSH Service came
-// from spec.sshService.annotations, so ones removed from the spec can be
-// removed from the Service without touching annotations other controllers
+// managedAnnotationsKey records which annotations on the SSH Service or a
+// Gateway route came from the spec, so ones removed from the spec can be
+// removed from the object without touching annotations other controllers
 // (e.g. a cloud load balancer controller) add.
 const managedAnnotationsKey = "hyperspike.io/managed-annotations"
 
@@ -203,30 +203,32 @@ func mutateSSHService(gitea *hyperv1.Gitea, svc *corev1.Service) {
 	}
 }
 
-// applyManagedAnnotations sets want on svc, and removes annotations a
+// applyManagedAnnotations sets want on obj, and removes annotations a
 // previous spec set that are no longer wanted.
-func applyManagedAnnotations(svc *corev1.Service, want map[string]string) {
-	if svc.Annotations == nil {
-		svc.Annotations = map[string]string{}
+func applyManagedAnnotations(obj metav1.Object, want map[string]string) {
+	annotations := obj.GetAnnotations()
+	if annotations == nil {
+		annotations = map[string]string{}
 	}
-	if prev, ok := svc.Annotations[managedAnnotationsKey]; ok && prev != "" {
+	defer func() { obj.SetAnnotations(annotations) }()
+	if prev, ok := annotations[managedAnnotationsKey]; ok && prev != "" {
 		for _, k := range strings.Split(prev, ",") {
 			if _, keep := want[k]; !keep {
-				delete(svc.Annotations, k)
+				delete(annotations, k)
 			}
 		}
 	}
 	keys := make([]string, 0, len(want))
 	for k, v := range want {
-		svc.Annotations[k] = v
+		annotations[k] = v
 		keys = append(keys, k)
 	}
 	if len(keys) == 0 {
-		delete(svc.Annotations, managedAnnotationsKey)
+		delete(annotations, managedAnnotationsKey)
 		return
 	}
 	sort.Strings(keys)
-	svc.Annotations[managedAnnotationsKey] = strings.Join(keys, ",")
+	annotations[managedAnnotationsKey] = strings.Join(keys, ",")
 }
 
 // applyScheduling copies the scheduling settings from the Gitea spec onto a
