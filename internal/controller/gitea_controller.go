@@ -191,6 +191,12 @@ func (r *GiteaReconciler) setCondition(ctx context.Context, gitea *hyperv1.Gitea
 //nolint:unparam,gocyclo
 func (r *GiteaReconciler) reconcileGitea(ctx context.Context, gitea *hyperv1.Gitea) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
+	// Deletion is handled before anything is provisioned: a Gitea being
+	// deleted mustn't recreate its database or bucket, and its cleanup
+	// mustn't wait for a database that may be down or already deleted.
+	if gitea.GetDeletionTimestamp() != nil {
+		return ctrl.Result{}, r.finalizeGitea(ctx, gitea)
+	}
 	if gitea.Spec.Postgres.Provider == Cnpg {
 		if err := r.upsertCNPG(ctx, gitea); err != nil {
 			return ctrl.Result{}, err
@@ -259,20 +265,6 @@ func (r *GiteaReconciler) reconcileGitea(ctx context.Context, gitea *hyperv1.Git
 		access, secret, err = r.upsertObject(ctx, gitea)
 		if err != nil {
 			return ctrl.Result{}, err
-		}
-		isGiteaMarkedToBeDeleted := gitea.GetDeletionTimestamp() != nil
-		if isGiteaMarkedToBeDeleted {
-			if controllerutil.ContainsFinalizer(gitea, objectFinalizer) {
-				if err := r.deleteObject(ctx, gitea); err != nil {
-					return ctrl.Result{}, err
-				}
-				controllerutil.RemoveFinalizer(gitea, objectFinalizer)
-				err := r.Update(ctx, gitea)
-				if err != nil {
-					return ctrl.Result{}, err
-				}
-			}
-			return ctrl.Result{}, nil
 		}
 	}
 
@@ -1609,6 +1601,29 @@ func (r *GiteaReconciler) upsertObject(ctx context.Context, gitea *hyperv1.Gitea
 	}
 
 	return access, secret, nil
+}
+
+// finalizeGitea runs the cleanup a Gitea being deleted holds a finalizer
+// for: its object storage user and bucket. A failed cleanup keeps the
+// finalizer, so it is retried, and is reported as an event. Without
+// spec.objectStorage there is nothing to say which provider holds the
+// bucket, so the finalizer is released with a warning.
+func (r *GiteaReconciler) finalizeGitea(ctx context.Context, gitea *hyperv1.Gitea) error {
+	if !controllerutil.ContainsFinalizer(gitea, objectFinalizer) {
+		return nil
+	}
+	if gitea.Spec.ObjectStorage != nil {
+		if err := r.deleteObject(ctx, gitea); err != nil {
+			r.Recorder.Eventf(gitea, nil, corev1.EventTypeWarning, "ObjectStorageCleanupFailed", "Delete",
+				"Failed to delete the object storage bucket or user: %v", err)
+			return err
+		}
+	} else {
+		r.Recorder.Eventf(gitea, nil, corev1.EventTypeWarning, "ObjectStorageNotCleanedUp", "Delete",
+			"spec.objectStorage was removed, so its bucket and user, if any, were left in place")
+	}
+	controllerutil.RemoveFinalizer(gitea, objectFinalizer)
+	return r.Update(ctx, gitea)
 }
 
 func (r *GiteaReconciler) deleteObject(ctx context.Context, gitea *hyperv1.Gitea) error {
