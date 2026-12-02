@@ -49,6 +49,21 @@ kubectl apply -k config/samples/
 
 >**NOTE**: Ensure that the samples has default values to test it out.
 
+### Watched namespaces
+
+By default the operator reconciles resources in every namespace. To restrict it
+to a set of namespaces, pass `--watch-namespaces` (or set the `WATCH_NAMESPACE`
+environment variable) to a comma-separated list:
+
+```yaml
+args:
+  - --watch-namespaces=git,default
+```
+
+When the watch is restricted, the `cert-manager` namespace is always included,
+since the operator reads cert-manager's pods from there. The flag takes
+precedence over the environment variable.
+
 ### To Uninstall
 **Delete the instances (CRs) from the cluster:**
 

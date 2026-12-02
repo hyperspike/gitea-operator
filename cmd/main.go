@@ -75,6 +75,11 @@ func main() {
 	var probeAddr string
 	var secureMetrics bool
 	var enableHTTP2 bool
+	var watchNamespaces string
+	flag.StringVar(&watchNamespaces, "watch-namespaces", os.Getenv("WATCH_NAMESPACE"),
+		"Comma-separated list of namespaces to watch. Empty (the default) watches all namespaces. "+
+			"Defaults to the WATCH_NAMESPACE environment variable. When restricted, the cert-manager "+
+			"namespace is always included.")
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "0", "The address the metric endpoint binds to. "+
 		"Use the port :8080. If not set, it will be 0 in order to disable the metrics server")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
@@ -113,14 +118,11 @@ func main() {
 		TLSOpts: tlsOpts,
 	})
 
-	var namespaces = []string{
-		"default",
-		"cert-manager",
-	}
-	defaultNamespaces := make(map[string]cache.Config)
-
-	for _, ns := range namespaces {
-		defaultNamespaces[ns] = cache.Config{}
+	defaultNamespaces := cacheNamespaces(watchNamespaces)
+	if len(defaultNamespaces) == 0 {
+		setupLog.Info("watching all namespaces")
+	} else {
+		setupLog.Info("watching restricted namespaces", "namespaces", watchNamespaces)
 	}
 
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{

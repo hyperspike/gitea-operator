@@ -104,13 +104,13 @@ manager: manifests generate fmt vet ## Build manager binary.
 		-gcflags all="-trimpath=/src -trimpath=$(PWD)" \
 		-asmflags all="-trimpath=/src -trimpath=$(PWD)" \
 		-installsuffix cgo \
-		-o $@ cmd/main.go
+		-o $@ ./cmd
 
 build: manager
 
 .PHONY: run
 run: manifests generate fmt vet ## Run a controller from your host.
-	go run ./cmd/main.go
+	go run ./cmd
 
 # If you wish to build the manager image targeting other platforms you can use the --platform flag.
 # (i.e. docker build --platform linux/arm64). However, you must enable docker buildKit for it.
