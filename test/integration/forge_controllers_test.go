@@ -63,8 +63,10 @@ var _ = Describe("Forge controllers", func() {
 				repos *controller.RepoReconciler
 				migr  *controller.MigrateRepoReconciler
 				runrs *controller.RunnerReconciler
-				// orgEvents records the Org reconciler's events.
-				orgEvents *events.FakeRecorder
+				// orgEvents and userEvents record the Org and User
+				// reconcilers' events.
+				orgEvents  *events.FakeRecorder
+				userEvents *events.FakeRecorder
 			)
 
 			BeforeAll(func() {
@@ -93,7 +95,8 @@ var _ = Describe("Forge controllers", func() {
 				})).To(Succeed())
 
 				scheme := k8sClient.Scheme()
-				users = &controller.UserReconciler{Client: k8sClient, Scheme: scheme}
+				userEvents = events.NewFakeRecorder(1000)
+				users = &controller.UserReconciler{Client: k8sClient, Scheme: scheme, Recorder: userEvents}
 				orgEvents = events.NewFakeRecorder(1000)
 				orgs = &controller.OrgReconciler{Client: k8sClient, Scheme: scheme, Recorder: orgEvents}
 				repos = &controller.RepoReconciler{Client: k8sClient, Scheme: scheme}
@@ -807,6 +810,12 @@ var _ = Describe("Forge controllers", func() {
 					})).To(Succeed())
 					mustReconcile(ctx, users, key(carol))
 				}
+				// refusedEvent is the Warning a refused delete records.
+				refusedEvent := func(reason string) {
+					GinkgoHelper()
+					Eventually(userEvents.Events).Should(Receive(And(
+						ContainSubstring("Warning DeleteRefused"), ContainSubstring(reason))))
+				}
 				deleteCR := func() {
 					GinkgoHelper()
 					user := &hyperv1.User{ObjectMeta: metav1.ObjectMeta{Name: carol, Namespace: ns}}
@@ -821,6 +830,7 @@ var _ = Describe("Forge controllers", func() {
 
 					_, err = users.Reconcile(ctx, ctrl.Request{NamespacedName: key(carol)})
 					Expect(err).To(MatchError(ContainSubstring("still has ownership of repositories")))
+					refusedEvent("still has ownership of repositories")
 					user := &hyperv1.User{}
 					Expect(k8sClient.Get(ctx, key(carol), user)).To(Succeed(), "the finalizer is kept")
 					_, _, err = api.GetUserInfo(carol)
@@ -844,16 +854,35 @@ var _ = Describe("Forge controllers", func() {
 						Should(MatchError(ContainSubstring("not found")))
 				})
 
-				// The forges refuse to delete any member of an org, not only
-				// its last owner.
-				It("keeps the finalizer while the user belongs to an org", func() {
+				// The forges refuse to delete any member of an org, so the
+				// user leaves its orgs first.
+				It("removes the user from its orgs, then deletes it", func() {
+					newCarol()
+					team := teamID(api, orgName, teamName)
+					_, err := api.AddTeamMember(team, carol)
+					Expect(err).NotTo(HaveOccurred())
+					deleteCR()
+
+					mustReconcile(ctx, users, key(carol))
+
+					Eventually(func() error { return k8sClient.Get(ctx, key(carol), &hyperv1.User{}) }).
+						Should(MatchError(ContainSubstring("not found")))
+					_, resp, err := api.GetUserInfo(carol)
+					Expect(err).To(HaveOccurred())
+					Expect(resp.StatusCode).To(Equal(http.StatusNotFound))
+				})
+
+				// An org's last owner can't leave it; deleting the org, or
+				// adding another owner, is left to a person.
+				It("keeps the finalizer, with a warning, while the user is an org's last owner", func() {
 					newCarol()
 					_, _, err := api.AdminCreateOrg(carol, g.CreateOrgOption{Name: "carols-org"})
 					Expect(err).NotTo(HaveOccurred())
 					deleteCR()
 
 					_, err = users.Reconcile(ctx, ctrl.Request{NamespacedName: key(carol)})
-					Expect(err).To(MatchError(ContainSubstring("still has membership of organizations")))
+					Expect(err).To(MatchError(ContainSubstring("carols-org")))
+					refusedEvent("carols-org")
 					Expect(k8sClient.Get(ctx, key(carol), &hyperv1.User{})).To(Succeed(), "the finalizer is kept")
 
 					_, err = api.DeleteOrg("carols-org")
@@ -883,6 +912,20 @@ var _ = Describe("Forge controllers", func() {
 		})
 	}
 })
+
+// teamID returns the ID of org's team called name.
+func teamID(api *g.Client, org, name string) int64 {
+	GinkgoHelper()
+	teams, _, err := api.ListOrgTeams(org, g.ListTeamsOptions{})
+	Expect(err).NotTo(HaveOccurred())
+	for _, t := range teams {
+		if t.Name == name {
+			return t.ID
+		}
+	}
+	Fail("no team " + name + " in org " + org)
+	return 0
+}
 
 // mustReconcile reconciles name until the reconciler stops asking to be
 // requeued, failing on any error. Reconcilers that add a finalizer, or wait

@@ -18,14 +18,17 @@ package controller
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
 	g "code.gitea.io/sdk/gitea"
 	hclient "hyperspike.io/gitea-operator/internal/client"
-	"k8s.io/apimachinery/pkg/api/errors"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -38,8 +41,9 @@ import (
 // UserReconciler reconciles a User object
 type UserReconciler struct {
 	client.Client
-	Scheme *runtime.Scheme
-	h      *hclient.Client
+	Scheme   *runtime.Scheme
+	Recorder events.EventRecorder
+	h        *hclient.Client
 }
 
 const userFinalizer = "user.hyperspike.io/finalizer"
@@ -76,7 +80,7 @@ func (r *UserReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 	isUserMarkedToBeDeleted := user.GetDeletionTimestamp() != nil
 	if isUserMarkedToBeDeleted {
 		if controllerutil.ContainsFinalizer(user, userFinalizer) {
-			if err := r.deleteUser(user); err != nil {
+			if err := r.deleteUser(ctx, user); err != nil {
 				return ctrl.Result{}, err
 			}
 			controllerutil.RemoveFinalizer(user, userFinalizer)
@@ -128,7 +132,7 @@ func (r *UserReconciler) password(ctx context.Context, user *hyperv1.User) (stri
 	secret := &corev1.Secret{}
 	err := r.Get(ctx, types.NamespacedName{Name: user.Spec.Password.Name, Namespace: user.Namespace}, secret)
 	if err != nil {
-		if errors.IsNotFound(err) {
+		if apierrors.IsNotFound(err) {
 			secret.Name = user.Spec.Password.Name
 			secret.Namespace = user.Namespace
 			pw, err := randString(16)
@@ -331,15 +335,66 @@ func (r *UserReconciler) reconcileSSHKeys(user *hyperv1.User) error {
 
 // deleteUser deletes the user's forge account. An account that is already
 // gone, deleted in the forge, counts as deleted, so the finalizer can be
-// released. The forge refuses to delete a user who still owns repositories
-// or is a member of any org; that error is returned, so the finalizer is
-// kept and the delete is retried until they are gone.
-func (r *UserReconciler) deleteUser(user *hyperv1.User) error {
+// released.
+//
+// The forge refuses to delete a member of any org, so the user leaves its
+// orgs first: the memberships would go with the account, and an Org whose
+// team still lists the user reports it as missing. The forge also refuses
+// while the user owns repositories, and won't remove an org's last owner;
+// those are left for a person to resolve. Each refusal is a Warning event on
+// the User and an error, so the finalizer is kept and the delete retried.
+func (r *UserReconciler) deleteUser(ctx context.Context, user *hyperv1.User) error {
+	if err := r.leaveOrgs(ctx, user.Name); err != nil {
+		r.warn(user, "DeleteRefused", "the forge account can't leave its orgs: %v", err)
+		return err
+	}
 	resp, err := r.h.AdminDeleteUser(user.Name)
 	if err != nil && resp != nil && resp.StatusCode == http.StatusNotFound {
 		return nil
 	}
+	if err != nil {
+		r.warn(user, "DeleteRefused", "the forge refused to delete the account: %v", err)
+	}
 	return err
+}
+
+// leaveOrgs removes the user from every org it belongs to. A user the forge
+// doesn't have belongs to none.
+func (r *UserReconciler) leaveOrgs(ctx context.Context, name string) error {
+	var orgs []*g.Organization
+	for page := 1; ; page++ {
+		batch, resp, err := r.h.ListUserOrgs(name, g.ListOrgsOptions{
+			ListOptions: g.ListOptions{Page: page, PageSize: giteaPageSize},
+		})
+		if err != nil && resp != nil && resp.StatusCode == http.StatusNotFound {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("listing orgs: %w", err)
+		}
+		orgs = append(orgs, batch...)
+		if len(batch) < giteaPageSize {
+			break
+		}
+	}
+	var errs []error
+	for _, org := range orgs {
+		if _, err := r.h.DeleteOrgMembership(org.Name, name); err != nil {
+			errs = append(errs, fmt.Errorf("leaving org %s: %w", org.Name, err))
+			continue
+		}
+		log.FromContext(ctx).Info("removed user from org before deleting it", "user", name, "org", org.Name)
+	}
+	return errors.Join(errs...)
+}
+
+// warn records a Warning event on the user, when the reconciler has a
+// recorder.
+func (r *UserReconciler) warn(user *hyperv1.User, reason, note string, args ...any) {
+	if r.Recorder == nil {
+		return
+	}
+	r.Recorder.Eventf(user, nil, corev1.EventTypeWarning, reason, "Delete", note, args...)
 }
 
 // SetupWithManager sets up the controller with the Manager.
