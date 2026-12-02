@@ -12,7 +12,9 @@ updates:
       - "*"
 
 - package-ecosystem: "docker"
-  directory: "/"
+  directories:
+  - "/"
+  - "/anvil"
   schedule:
     interval: "daily"
   groups:
@@ -57,6 +59,27 @@ updates:
     # Everything else: batch minor and patch bumps; majors still get their
     # own PR so breaking changes are reviewed on their own.
     go-minor-patch:
+      patterns:
+      - "*"
+      update-types:
+      - "minor"
+      - "patch"
+
+# anvil (the Gitea/Forgejo sidecar). backends/forgejo is left out: it builds
+# against a pinned Forgejo checkout (make forgejo-src) that Dependabot can't
+# fetch, so bump it together with FORGEJO_VERSION instead.
+- package-ecosystem: "gomod"
+  directories:
+  - "/anvil"
+  - "/anvil/backends/gitea"
+  schedule:
+    interval: "weekly"
+  groups:
+    kubernetes:
+      patterns:
+      - "k8s.io/*"
+      - "sigs.k8s.io/*"
+    anvil-minor-patch:
       patterns:
       - "*"
       update-types:

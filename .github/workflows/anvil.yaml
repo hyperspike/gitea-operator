@@ -1,0 +1,66 @@
+name: anvil
+
+# anvil (the Gitea/Forgejo sidecar) is three Go modules under anvil/. It
+# builds against this repo's api/v1, so changes there run these jobs too.
+on:
+  pull_request:
+    paths:
+    - 'anvil/**'
+    - 'api/**'
+    - '.github/workflows/anvil*.yaml'
+  push:
+    branches:
+    - main
+    paths:
+    - 'anvil/**'
+    - 'api/**'
+    - '.github/workflows/anvil*.yaml'
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: anvil
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions/setup-go@v7
+      with:
+        go-version: 1.27
+    - name: Build
+      run: make V=1 build
+    - name: Test
+      run: make test
+
+  lint:
+    name: lint (${{ matrix.module }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        module: [anvil, anvil/backends/gitea, anvil/backends/forgejo]
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions/setup-go@v7
+      with:
+        go-version: 1.27
+    - name: Fetch pinned Forgejo source
+      if: matrix.module == 'anvil/backends/forgejo'
+      run: make forgejo-src
+    - name: golangci-lint
+      uses: golangci/golangci-lint-action@v9
+      with:
+        version: latest
+        working-directory: ${{ matrix.module }}
+        args: --timeout=5m --config=${{ github.workspace }}/anvil/.golangci.yml
+
+  hadolint:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    - uses: hadolint/hadolint-action@v3.5.0
+      with:
+        dockerfile: anvil/Dockerfile

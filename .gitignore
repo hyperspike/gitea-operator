@@ -6,7 +6,7 @@
 *.dylib
 bin/*
 /manager
-gitea/
+/gitea/
 # gitea.yaml - CR example file
 Dockerfile.cross
 
