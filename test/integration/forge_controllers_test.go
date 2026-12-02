@@ -62,6 +62,7 @@ var _ = Describe("Forge controllers", func() {
 				orgs  *controller.OrgReconciler
 				repos *controller.RepoReconciler
 				migr  *controller.MigrateRepoReconciler
+				runrs *controller.RunnerReconciler
 				// orgEvents records the Org reconciler's events.
 				orgEvents *events.FakeRecorder
 			)
@@ -96,6 +97,7 @@ var _ = Describe("Forge controllers", func() {
 				orgEvents = events.NewFakeRecorder(1000)
 				orgs = &controller.OrgReconciler{Client: k8sClient, Scheme: scheme, Recorder: orgEvents}
 				repos = &controller.RepoReconciler{Client: k8sClient, Scheme: scheme}
+				runrs = &controller.RunnerReconciler{Client: k8sClient, Scheme: scheme, Recorder: events.NewFakeRecorder(100)}
 				migr = &controller.MigrateRepoReconciler{Client: k8sClient, Scheme: scheme, Recorder: events.NewFakeRecorder(100)}
 			})
 
@@ -500,6 +502,44 @@ var _ = Describe("Forge controllers", func() {
 					_, resp, err := api.GetRepo(userName, "dotfiles")
 					Expect(err).To(HaveOccurred())
 					Expect(resp.StatusCode).To(Equal(http.StatusNotFound))
+				})
+			})
+
+			// Runner pods don't run under envtest; this covers getting the
+			// registration token from the forge and storing it.
+			Describe("Runner", func() {
+				It("stores an org's runner registration token from the forge", func() {
+					Expect(k8sClient.Create(ctx, &hyperv1.Runner{
+						ObjectMeta: metav1.ObjectMeta{Name: "acme-runners", Namespace: ns},
+						Spec:       hyperv1.RunnerSpec{Replicas: 1, Org: &hyperv1.OrgRef{Name: orgName}},
+					})).To(Succeed())
+
+					mustReconcile(ctx, runrs, key("acme-runners"))
+
+					secret := &corev1.Secret{}
+					Expect(k8sClient.Get(ctx, key("acme-runners"), secret)).To(Succeed())
+					Expect(secret.Data).To(HaveKeyWithValue("token", Not(BeEmpty())))
+					runner := &hyperv1.Runner{}
+					Expect(k8sClient.Get(ctx, key("acme-runners"), runner)).To(Succeed())
+					Expect(runner.Status.Provisioned).To(BeTrue())
+				})
+
+				It("reports why there is no token for an org the forge doesn't have", func() {
+					Expect(k8sClient.Create(ctx, &hyperv1.Org{
+						ObjectMeta: metav1.ObjectMeta{Name: "not-in-forge", Namespace: ns},
+						Spec:       hyperv1.OrgSpec{Instance: instance()},
+					})).To(Succeed())
+					Expect(k8sClient.Create(ctx, &hyperv1.Runner{
+						ObjectMeta: metav1.ObjectMeta{Name: "orphan-runners", Namespace: ns},
+						Spec:       hyperv1.RunnerSpec{Replicas: 1, Org: &hyperv1.OrgRef{Name: "not-in-forge"}},
+					})).To(Succeed())
+
+					_, err := runrs.Reconcile(ctx, ctrl.Request{NamespacedName: key("orphan-runners")})
+					Expect(err).To(MatchError(ContainSubstring("404")))
+
+					objMeta := func(name string) metav1.ObjectMeta { return metav1.ObjectMeta{Name: name, Namespace: ns} }
+					Expect(k8sClient.Delete(ctx, &hyperv1.Runner{ObjectMeta: objMeta("orphan-runners")})).To(Succeed())
+					Expect(k8sClient.Delete(ctx, &hyperv1.Org{ObjectMeta: objMeta("not-in-forge")})).To(Succeed())
 				})
 			})
 
