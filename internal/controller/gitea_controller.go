@@ -69,6 +69,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 	gwv1a2 "sigs.k8s.io/gateway-api/apis/v1alpha2"
+	gwv1b1 "sigs.k8s.io/gateway-api/apis/v1beta1"
 )
 
 func init() {
@@ -146,7 +147,8 @@ func (r *GiteaReconciler) objectClient(ctx context.Context, opts *hclient.Object
 // +kubebuilder:rbac:groups=acid.zalan.do,resources=postgresqls,verbs=create;delete;get;list;watch
 // +kubebuilder:rbac:groups=postgresql.cnpg.io,resources=clusters,verbs=create;delete;get;list;watch
 // +kubebuilder:rbac:groups=networking.k8s.io,resources=ingresses,verbs=create;delete;get;list;watch;update
-// +kubebuilder:rbac:groups=gateway.networking.k8s.io,resources=httproutes;tcproutes,verbs=create;delete;get;list;watch;update
+// +kubebuilder:rbac:groups=gateway.networking.k8s.io,resources=httproutes;tcproutes;backendtlspolicies;referencegrants,verbs=create;delete;get;list;watch;update
+// +kubebuilder:rbac:groups="",resources=configmaps,verbs=create;delete;get;list;watch;update
 // +kubebuilder:rbac:groups=core,resources=events,verbs=create;patch
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 // +kubebuilder:rbac:groups=policy,resources=poddisruptionbudgets,verbs=get;list;watch;create;update;patch;delete
@@ -2601,8 +2603,8 @@ func (r *GiteaReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if err != nil {
 		return err
 	}
-	// The route watches need the Gateway API CRDs; without them the operator
-	// still runs, and a Gitea with spec.gateway reports GatewayAPIMissing.
+	// The Gateway API watches need its CRDs; without them the operator still
+	// runs, and a Gitea with spec.gateway reports GatewayAPIMissing.
 	gw := detectGatewayAPI(mgr.GetRESTMapper())
 	if gw.HTTPRoute {
 		b = b.Owns(&gwv1.HTTPRoute{})
@@ -2612,6 +2614,20 @@ func (r *GiteaReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		b = b.Owns(&gwv1.TCPRoute{})
 	case gatewayV1alpha2:
 		b = b.Owns(&gwv1a2.TCPRoute{})
+	}
+	if gw.BackendTLSPolicy {
+		b = b.Owns(&gwv1.BackendTLSPolicy{}).Owns(&corev1.ConfigMap{})
+	}
+	switch gw.ReferenceGrant {
+	case gatewayV1:
+		b = b.Owns(&gwv1.ReferenceGrant{})
+	case gatewayV1beta1:
+		b = b.Owns(&gwv1b1.ReferenceGrant{})
+	}
+	if gw.Certificate {
+		// Readiness of the Gitea's Certificates: the in-cluster one, whose CA
+		// the BackendTLSPolicy uses, and the Gateway listener's.
+		b = b.Owns(&certv1.Certificate{})
 	}
 	return b.Owns(&appsv1.StatefulSet{}).
 		Owns(&netv1.Ingress{}).

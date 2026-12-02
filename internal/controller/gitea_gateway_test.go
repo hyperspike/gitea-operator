@@ -34,17 +34,25 @@ import (
 	hyperspikeiov1 "hyperspike.io/gitea-operator/api/v1"
 )
 
+// Names shared by the Gateway API specs.
+const (
+	testGatewayHost  = "git.example.org"
+	sharedGateway    = "shared"
+	condAccepted     = "Accepted"
+	condResolvedRefs = "ResolvedRefs"
+)
+
 var _ = Describe("Gitea Gateway API", func() {
 	ctx := context.Background()
 
 	gatewaySpec := func() *hyperspikeiov1.GatewaySpec {
 		return &hyperspikeiov1.GatewaySpec{
 			ParentRefs: []gwv1.ParentReference{{
-				Name:        "shared",
+				Name:        sharedGateway,
 				Namespace:   ptr.To(gwv1.Namespace("gateway-system")),
 				SectionName: ptr.To(gwv1.SectionName("https")),
 			}},
-			Host: "git.example.org",
+			Host: testGatewayHost,
 		}
 	}
 	withGateway := func(name string) *hyperspikeiov1.Gitea {
@@ -56,7 +64,7 @@ var _ = Describe("Gitea Gateway API", func() {
 	Describe("desired routes", func() {
 		It("routes the host to the Service's http port", func() {
 			spec := giteaHTTPRouteSpec(withGateway("gw"))
-			Expect(spec.Hostnames).To(ConsistOf(gwv1.Hostname("git.example.org")))
+			Expect(spec.Hostnames).To(ConsistOf(gwv1.Hostname(testGatewayHost)))
 			Expect(spec.ParentRefs).To(HaveLen(1))
 			Expect(*spec.ParentRefs[0].Kind).To(BeEquivalentTo("Gateway"))
 			Expect(*spec.ParentRefs[0].SectionName).To(BeEquivalentTo("https"))
@@ -120,12 +128,12 @@ var _ = Describe("Gitea Gateway API", func() {
 	})
 
 	Describe("route status", func() {
-		parent := gwv1.ParentReference{Name: "shared"}
+		parent := gwv1.ParentReference{Name: sharedGateway}
 		route := func(conds ...metav1.Condition) routeStatus {
 			st := routeStatus{kind: "HTTPRoute", name: "gw", generation: 2, parents: []gwv1.ParentReference{parent}}
 			if conds != nil {
 				st.status.Parents = []gwv1.RouteParentStatus{{
-					ParentRef:      withParentDefaults(gwv1.ParentReference{Name: "shared", Namespace: ptr.To(gwv1.Namespace(DEFAULT))}),
+					ParentRef:      withParentDefaults(gwv1.ParentReference{Name: sharedGateway, Namespace: ptr.To(gwv1.Namespace(DEFAULT))}),
 					ControllerName: "example.com/gateway",
 					Conditions:     conds,
 				}}
@@ -142,14 +150,14 @@ var _ = Describe("Gitea Gateway API", func() {
 			Expect(reason).To(Equal("Pending"))
 
 			status, reason, _ = routesAccepted(DEFAULT, []routeStatus{route(
-				cond("Accepted", metav1.ConditionTrue, 1), cond("ResolvedRefs", metav1.ConditionTrue, 1))})
+				cond(condAccepted, metav1.ConditionTrue, 1), cond(condResolvedRefs, metav1.ConditionTrue, 1))})
 			Expect(status).To(Equal(metav1.ConditionFalse))
 			Expect(reason).To(Equal("Pending"))
 		})
 
 		It("reports the Gateway's reason when it rejects the route", func() {
 			status, reason, msg := routesAccepted(DEFAULT, []routeStatus{route(
-				cond("Accepted", metav1.ConditionFalse, 2), cond("ResolvedRefs", metav1.ConditionTrue, 2))})
+				cond(condAccepted, metav1.ConditionFalse, 2), cond(condResolvedRefs, metav1.ConditionTrue, 2))})
 			Expect(status).To(Equal(metav1.ConditionFalse))
 			Expect(reason).To(Equal("RFalse"))
 			Expect(msg).To(ContainSubstring("HTTPRoute gw"))
@@ -157,7 +165,7 @@ var _ = Describe("Gitea Gateway API", func() {
 
 		It("is true once every parent accepted the route", func() {
 			status, _, _ := routesAccepted(DEFAULT, []routeStatus{route(
-				cond("Accepted", metav1.ConditionTrue, 2), cond("ResolvedRefs", metav1.ConditionTrue, 2))})
+				cond(condAccepted, metav1.ConditionTrue, 2), cond(condResolvedRefs, metav1.ConditionTrue, 2))})
 			Expect(status).To(Equal(metav1.ConditionTrue))
 		})
 	})
@@ -190,7 +198,7 @@ var _ = Describe("Gitea Gateway API", func() {
 	Describe("validation", func() {
 		It("rejects ingress and gateway together", func() {
 			g := withGateway("gw-both")
-			g.Spec.Ingress.Host = "git.example.org"
+			g.Spec.Ingress.Host = testGatewayHost
 			err := k8sClient.Create(ctx, g)
 			Expect(apierrors.IsInvalid(err)).To(BeTrue(), "%v", err)
 			Expect(err.Error()).To(ContainSubstring("mutually exclusive"))
@@ -274,8 +282,8 @@ var _ = Describe("Gitea Gateway API", func() {
 					ParentRef:      ref,
 					ControllerName: "example.com/gateway",
 					Conditions: []metav1.Condition{
-						{Type: "Accepted", Status: metav1.ConditionTrue, Reason: "Accepted", ObservedGeneration: gen, LastTransitionTime: metav1.Now()},
-						{Type: "ResolvedRefs", Status: metav1.ConditionTrue, Reason: "ResolvedRefs", ObservedGeneration: gen, LastTransitionTime: metav1.Now()},
+						{Type: condAccepted, Status: metav1.ConditionTrue, Reason: condAccepted, ObservedGeneration: gen, LastTransitionTime: metav1.Now()},
+						{Type: condResolvedRefs, Status: metav1.ConditionTrue, Reason: condResolvedRefs, ObservedGeneration: gen, LastTransitionTime: metav1.Now()},
 					},
 				}
 			}

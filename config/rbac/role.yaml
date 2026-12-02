@@ -117,7 +117,9 @@ rules:
 - apiGroups:
   - gateway.networking.k8s.io
   resources:
+  - backendtlspolicies
   - httproutes
+  - referencegrants
   - tcproutes
   verbs:
   - create

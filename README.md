@@ -66,9 +66,16 @@ spec:
 
 With `spec.gateway` instead of `spec.ingress`, the operator attaches an
 `HTTPRoute` (and, with `ssh.enabled`, a `TCPRoute`) to Gateways you already
-run. TLS terminates on the Gateway's listener, whose certificate is yours to
-provide. The `GatewayReady` condition reports whether the Gateways accepted
-the routes. The operator runs without the Gateway API CRDs; a Gitea that sets
+run. TLS terminates on the Gateway's listener. Its certificate is yours to
+provide, or set `certificate` to have cert-manager issue one into the Secret
+`<name>-gateway-tls`. Reference that Secret from the listener's
+`certificateRefs`; for Gateways in other namespaces the operator adds a
+`ReferenceGrant`. With `spec.tls`, Gitea serves HTTPS in-cluster, and the
+operator adds a `BackendTLSPolicy` (Gateway API v1.4+) so the Gateway
+verifies Gitea's certificate against its issuer's CA, which it copies into
+the ConfigMap `<name>-gateway-ca`. That issuer must put a `ca.crt` in the
+Secret, as CA issuers do. The `GatewayReady` condition reports whether the
+certificate is issued and the Gateways accepted the routes and policy. The operator runs without the Gateway API CRDs; a Gitea that sets
 `spec.gateway` then reports `GatewayAPIMissing`. TCPRoute is in the standard
 channel from Gateway API v1.5; older releases need the experimental channel.
 
@@ -80,6 +87,8 @@ spec:
       - name: shared-gateway
         namespace: gateway-system
         sectionName: https     # optional: the HTTPS listener
+    certificate:             # optional: issue the listener's certificate
+      issuer: letsencrypt-prod # defaults to spec.certIssuer
     ssh:
       enabled: true
       sectionName: ssh         # the Gateway's TCP listener

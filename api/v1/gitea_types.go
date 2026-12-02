@@ -29,6 +29,7 @@ import (
 
 // GiteaSpec defines the desired state of Gitea
 // +kubebuilder:validation:XValidation:rule="!has(self.gateway) || !has(self.ingress) || (!has(self.ingress.host) && !has(self.ingress.className) && !has(self.ingress.annotations))",message="ingress and gateway are mutually exclusive"
+// +kubebuilder:validation:XValidation:rule="!has(self.gateway) || !has(self.gateway.certificate) || has(self.gateway.certificate.issuer) || has(self.certIssuer)",message="gateway.certificate needs an issuer, or spec.certIssuer to default to"
 type GiteaSpec struct {
 	// Important: Run "make" to regenerate code after modifying this file
 
@@ -279,11 +280,13 @@ type SSHServiceSpec struct {
 }
 
 // GatewaySpec routes external traffic to Gitea through Gateway API Gateways
-// that already exist; the operator only creates the routes. TLS terminates
-// on the Gateway's listener, so its certificate is the Gateway owner's to
-// provide. With spec.tls, Gitea serves HTTPS on its Service and the Gateway
-// needs a BackendTLSPolicy to reach it, which the operator doesn't create.
-// The routes' acceptance is reported in the GatewayReady condition.
+// that already exist; the operator creates the routes, not the Gateways. TLS
+// terminates on the Gateway's listener: its certificate is the Gateway
+// owner's to provide, or the operator's to request with certificate. With
+// spec.tls, Gitea serves HTTPS on its Service, and the operator creates a
+// BackendTLSPolicy (Gateway API v1.4+) so the Gateway verifies Gitea's
+// certificate against the issuer's CA. The routes' and policy's acceptance
+// is reported in the GatewayReady condition.
 type GatewaySpec struct {
 	// ParentRefs are the Gateways, or Gateway listeners (sectionName), the
 	// HTTPRoute attaches to. A Gateway in another namespace must allow
@@ -304,11 +307,34 @@ type GatewaySpec struct {
 	// +optional
 	Annotations map[string]string `json:"annotations,omitempty"`
 
+	// Certificate requests a cert-manager Certificate for host, stored in the
+	// Secret <name>-gateway-tls in this namespace. Reference that Secret from
+	// the Gateways' HTTPS listener (certificateRefs); for Gateways in other
+	// namespaces the operator creates a ReferenceGrant allowing it. Unset,
+	// the listener's certificate is the Gateway owner's to provide.
+	// +optional
+	Certificate *GatewayCertificateSpec `json:"certificate,omitempty"`
+
 	// SSH exposes git-over-SSH through a TCPRoute, an alternative to
 	// externalSSH. It needs the TCPRoute CRD (standard channel from Gateway
 	// API v1.5, experimental before) and a TCP listener on the Gateways.
 	// +optional
 	SSH *GatewaySSHSpec `json:"ssh,omitempty"`
+}
+
+// GatewayCertificateSpec selects the cert-manager issuer of the Gateway
+// listener's certificate. It is usually a public issuer such as ACME, unlike
+// spec.certIssuer, which signs Gitea's in-cluster certificate.
+type GatewayCertificateSpec struct {
+	// Issuer is the name of the cert-manager Issuer or ClusterIssuer.
+	// Defaults to spec.certIssuer.
+	// +optional
+	Issuer string `json:"issuer,omitempty"`
+
+	// IssuerKind is ClusterIssuer or Issuer. Defaults to spec.certIssuerType.
+	// +kubebuilder:validation:Enum=ClusterIssuer;Issuer
+	// +optional
+	IssuerKind string `json:"issuerKind,omitempty"`
 }
 
 // GatewaySSHSpec configures the TCPRoute that exposes SSH.

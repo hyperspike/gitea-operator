@@ -999,6 +999,27 @@ spec:
                       type: string
                     description: Annotations added to the routes.
                     type: object
+                  certificate:
+                    description: |-
+                      Certificate requests a cert-manager Certificate for host, stored in the
+                      Secret <name>-gateway-tls in this namespace. Reference that Secret from
+                      the Gateways' HTTPS listener (certificateRefs); for Gateways in other
+                      namespaces the operator creates a ReferenceGrant allowing it. Unset,
+                      the listener's certificate is the Gateway owner's to provide.
+                    properties:
+                      issuer:
+                        description: |-
+                          Issuer is the name of the cert-manager Issuer or ClusterIssuer.
+                          Defaults to spec.certIssuer.
+                        type: string
+                      issuerKind:
+                        description: IssuerKind is ClusterIssuer or Issuer. Defaults
+                          to spec.certIssuerType.
+                        enum:
+                        - ClusterIssuer
+                        - Issuer
+                        type: string
+                    type: object
                   host:
                     description: |-
                       Host is the external hostname of the instance. It sets the HTTPRoute's
@@ -2057,6 +2078,10 @@ spec:
             - message: ingress and gateway are mutually exclusive
               rule: '!has(self.gateway) || !has(self.ingress) || (!has(self.ingress.host)
                 && !has(self.ingress.className) && !has(self.ingress.annotations))'
+            - message: gateway.certificate needs an issuer, or spec.certIssuer to
+                default to
+              rule: '!has(self.gateway) || !has(self.gateway.certificate) || has(self.gateway.certificate.issuer)
+                || has(self.certIssuer)'
           status:
             description: GiteaStatus defines the observed state of Gitea
             properties:

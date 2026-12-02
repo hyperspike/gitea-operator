@@ -20,6 +20,10 @@ spec:
   #   parentRefs:
   #   - name: shared-gateway
   #     namespace: gateway-system
+  #   # cert-manager issues the listener's certificate into the Secret
+  #   # gitea-gateway-tls, for the Gateway's certificateRefs:
+  #   certificate:
+  #     issuer: letsencrypt-prod
   #   ssh:
   #     enabled: true
   #     sectionName: ssh
