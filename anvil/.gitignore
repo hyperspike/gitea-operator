@@ -27,7 +27,7 @@ go.work
 *.swo
 *~
 
-# gitea-spoon per-backend binaries and the pinned Forgejo source
+# anvil per-backend binaries and the pinned Forgejo source
 manager-*
 backends/forgejo/.forgejo-src/
 backends/gitea/gitea

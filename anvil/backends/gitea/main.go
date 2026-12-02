@@ -11,7 +11,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Command manager runs gitea-spoon against a Gitea server.
+// Command manager runs anvil against a Gitea server.
 package main
 
 import "hyperspike.io/gitea-operator/anvil/internal/app"

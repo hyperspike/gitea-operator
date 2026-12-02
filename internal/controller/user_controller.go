@@ -155,6 +155,9 @@ func compareUsers(u1, u2 *g.User) bool {
 	if u1.IsAdmin != u2.IsAdmin {
 		return false
 	}
+	if u1.IsActive != u2.IsActive {
+		return false
+	}
 	return true
 }
 
@@ -179,10 +182,14 @@ func (r *UserReconciler) upsertUser(ctx context.Context, user *hyperv1.User) err
 	if loginName == "" {
 		loginName = user.Name
 	}
+	// Users the operator manages are always active. Gitea and Forgejo create
+	// admin-API users active, but older releases, or an admin in the web UI,
+	// can leave one inactive, and it then can't sign in.
 	want := &g.User{
 		Email:    user.Spec.Email,
 		FullName: user.Spec.FullName,
 		IsAdmin:  user.Spec.Admin,
+		IsActive: true,
 	}
 	if fetched != nil && res.StatusCode == 200 {
 		if err := r.reconcileSSHKeys(user); err != nil {
@@ -195,6 +202,7 @@ func (r *UserReconciler) upsertUser(ctx context.Context, user *hyperv1.User) err
 				FullName:  &user.Spec.FullName,
 				LoginName: loginName,
 				Admin:     ptrBool(user.Spec.Admin),
+				Active:    ptrBool(true),
 			}); err != nil {
 				logger.Error(err, "failed to update user", "user", user.Name)
 				return err
@@ -206,7 +214,7 @@ func (r *UserReconciler) upsertUser(ctx context.Context, user *hyperv1.User) err
 	if err != nil {
 		return err
 	}
-	_, _, err = r.h.AdminCreateUser(g.CreateUserOption{
+	created, _, err := r.h.AdminCreateUser(g.CreateUserOption{
 		FullName:           user.Spec.FullName,
 		Email:              user.Spec.Email,
 		LoginName:          loginName,
@@ -219,6 +227,15 @@ func (r *UserReconciler) upsertUser(ctx context.Context, user *hyperv1.User) err
 	if err != nil {
 		logger.Error(err, "failed to create user", "user", user.Name)
 		return err
+	}
+	if created != nil && !created.IsActive {
+		if _, err := r.h.AdminEditUser(user.Name, g.EditUserOption{
+			LoginName: loginName,
+			Active:    ptrBool(true),
+		}); err != nil {
+			logger.Error(err, "failed to activate user", "user", user.Name)
+			return err
+		}
 	}
 
 	if err := r.reconcileSSHKeys(user); err != nil {
