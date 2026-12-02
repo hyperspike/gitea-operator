@@ -93,8 +93,11 @@ type Backend interface {
 	// that name that isn't OAuth2 is an error.
 	EnsureOAuth2Source(ctx context.Context, src OAuth2Source) (id int64, change SourceChange, err error)
 	// DeleteOAuth2Source deletes the login source with the given name. A
-	// missing source is not an error.
-	DeleteOAuth2Source(ctx context.Context, name string) error
+	// missing source is not an error. NeedsRestart is set when the deleted
+	// source was active: the running forge keeps its provider registered
+	// under that name, and would use the old settings if a source with the
+	// same name were created again.
+	DeleteOAuth2Source(ctx context.Context, name string) (SourceChange, error)
 }
 
 // SourceChange says what EnsureOAuth2Source wrote.

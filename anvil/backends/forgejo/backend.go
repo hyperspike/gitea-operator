@@ -107,17 +107,20 @@ func (backend) EnsureOAuth2Source(ctx context.Context, src anvil.OAuth2Source) (
 	return existing.ID, anvil.SourceChange{Written: true, NeedsRestart: needsRestart}, nil
 }
 
-func (backend) DeleteOAuth2Source(ctx context.Context, name string) error {
+func (backend) DeleteOAuth2Source(ctx context.Context, name string) (anvil.SourceChange, error) {
 	existing, has, err := getSourceByName(ctx, name)
 	if err != nil {
-		return fmt.Errorf("unable to look up login source %q: %w", name, err)
+		return anvil.SourceChange{}, fmt.Errorf("unable to look up login source %q: %w", name, err)
 	}
 	// A source of another type with this name was never created by the Auth,
 	// so leave it alone.
 	if !has || !existing.IsOAuth2() {
-		return nil
+		return anvil.SourceChange{}, nil
 	}
-	return service.DeleteSource(ctx, existing)
+	if err := service.DeleteSource(ctx, existing); err != nil {
+		return anvil.SourceChange{}, err
+	}
+	return anvil.SourceChange{Written: true, NeedsRestart: existing.IsActive}, nil
 }
 
 // getSourceByName loads the login source with the given name. Names are

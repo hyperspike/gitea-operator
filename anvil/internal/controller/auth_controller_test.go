@@ -97,12 +97,14 @@ type fakeRestarter struct{ reasons []string }
 
 func (f *fakeRestarter) Restart(reason string) { f.reasons = append(f.reasons, reason) }
 
-func (f *fakeBackend) DeleteOAuth2Source(_ context.Context, name string) error {
-	if s, ok := f.sources[name]; ok && s.oauth {
-		delete(f.sources, name)
-		f.deleted = append(f.deleted, name)
+func (f *fakeBackend) DeleteOAuth2Source(_ context.Context, name string) (backend.SourceChange, error) {
+	s, ok := f.sources[name]
+	if !ok || !s.oauth {
+		return backend.SourceChange{}, nil
 	}
-	return nil
+	delete(f.sources, name)
+	f.deleted = append(f.deleted, name)
+	return backend.SourceChange{Written: true, NeedsRestart: true}, nil
 }
 
 func equalSource(a, b backend.OAuth2Source) bool {
@@ -159,6 +161,10 @@ func getAuth(ctx context.Context, c client.Client) *hyperv1.Auth {
 
 func readyCondition(a *hyperv1.Auth) *metav1.Condition {
 	return meta.FindStatusCondition(a.Status.Conditions, conditionReady)
+}
+
+func restartCondition(a *hyperv1.Auth) *metav1.Condition {
+	return meta.FindStatusCondition(a.Status.Conditions, conditionRestartPending)
 }
 
 var _ = Describe("Auth Controller", func() {
@@ -266,6 +272,76 @@ var _ = Describe("Auth Controller", func() {
 		Expect(restarts.reasons).To(HaveLen(1), "nothing changed")
 	})
 
+	It("reports a pending restart until the forge has restarted", func() {
+		fb := newFakeBackend()
+		secret := newSecret()
+		r, c := newReconciler(fb, secret, newAuth(testAuthName, testInstance))
+
+		_, err := r.Reconcile(ctx, reqFor(testAuthName))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(restartCondition(getAuth(ctx, c))).To(BeNil(), "a new source needs no restart")
+
+		Expect(c.Get(ctx, client.ObjectKeyFromObject(secret), secret)).To(Succeed())
+		secret.Data["secret"] = []byte("rotated")
+		Expect(c.Update(ctx, secret)).To(Succeed())
+		_, err = r.Reconcile(ctx, reqFor(testAuthName))
+		Expect(err).NotTo(HaveOccurred())
+		cond := restartCondition(getAuth(ctx, c))
+		Expect(cond).NotTo(BeNil())
+		Expect(cond.Status).To(Equal(metav1.ConditionTrue))
+		Expect(cond.Reason).To(Equal(reasonProviderChanged))
+		Expect(readyCondition(getAuth(ctx, c)).Status).To(Equal(metav1.ConditionTrue))
+
+		// Reconciling again before the restart (e.g. after the status
+		// update) keeps the condition and doesn't restart twice.
+		_, err = r.Reconcile(ctx, reqFor(testAuthName))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(restartCondition(getAuth(ctx, c))).NotTo(BeNil())
+		Expect(r.Restarter.(*fakeRestarter).reasons).To(HaveLen(1))
+
+		// After the restart a new anvil finds the source unchanged and
+		// clears the condition without restarting again.
+		after := &AuthReconciler{Client: c, Scheme: r.Scheme, Backend: fb, Instance: testInstance,
+			Restarter: &fakeRestarter{}}
+		_, err = after.Reconcile(ctx, reqFor(testAuthName))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(restartCondition(getAuth(ctx, c))).To(BeNil())
+		Expect(after.Restarter.(*fakeRestarter).reasons).To(BeEmpty())
+	})
+
+	It("asks for a manual restart when it can't restart the forge", func() {
+		fb := newFakeBackend()
+		auth := newAuth(testAuthName, testInstance)
+		r, c := newReconciler(fb, newSecret(), auth)
+		r.Restarter = nil
+		_, err := r.Reconcile(ctx, reqFor(testAuthName))
+		Expect(err).NotTo(HaveOccurred())
+
+		got := getAuth(ctx, c)
+		got.Spec.AutoDiscoveryURL = "https://other-idp.example/.well-known/openid-configuration"
+		Expect(c.Update(ctx, got)).To(Succeed())
+		_, err = r.Reconcile(ctx, reqFor(testAuthName))
+		Expect(err).NotTo(HaveOccurred())
+		cond := restartCondition(getAuth(ctx, c))
+		Expect(cond).NotTo(BeNil())
+		Expect(cond.Message).To(ContainSubstring("Restart the Gitea pod"))
+	})
+
+	It("restarts the forge when an active source is deleted", func() {
+		fb := newFakeBackend()
+		r, c := newReconciler(fb, newSecret(), newAuth(testAuthName, testInstance))
+		restarts := r.Restarter.(*fakeRestarter)
+		_, err := r.Reconcile(ctx, reqFor(testAuthName))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(restarts.reasons).To(BeEmpty())
+
+		Expect(c.Delete(ctx, getAuth(ctx, c))).To(Succeed())
+		_, err = r.Reconcile(ctx, reqFor(testAuthName))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(restarts.reasons).To(Equal([]string{testAuthName}),
+			"the forge keeps the provider registered under the deleted source's name")
+	})
+
 	It("applies a rotated client secret", func() {
 		fb := newFakeBackend()
 		secret := newSecret()
@@ -345,6 +421,7 @@ var _ = Describe("Auth Controller", func() {
 		Expect(err).NotTo(HaveOccurred())
 		var gone hyperv1.Auth
 		Expect(c.Get(ctx, reqFor(testAuthName).NamespacedName, &gone)).NotTo(Succeed())
+		Expect(r.Restarter.(*fakeRestarter).reasons).To(BeEmpty(), "nothing was deleted")
 	})
 
 	It("reports a missing Secret on the Ready condition", func() {
@@ -375,5 +452,6 @@ var _ = Describe("Auth Controller", func() {
 		_, err = r.Reconcile(ctx, reqFor(testAuthName))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(fb.sources).To(HaveKey(testAuthName))
+		Expect(r.Restarter.(*fakeRestarter).reasons).To(BeEmpty())
 	})
 })

@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -55,6 +56,13 @@ type AuthReconciler struct {
 	// change, since the running forge keeps the settings it registered the
 	// provider with. Nil only logs that a restart is needed.
 	Restarter Restarter
+
+	// restartPending holds the names of Auths whose changes the forge hasn't
+	// loaded yet. It lives in memory: anvil runs in the forge's pod, so when
+	// the pod restarts, the forge has loaded every source and the set starts
+	// empty.
+	mu             sync.Mutex
+	restartPending map[string]bool
 }
 
 // Restarter restarts the forge; reason names the login source that needs it.
@@ -67,6 +75,10 @@ const authFinalizer = "auth.hyperspike.io/finalizer"
 // Condition type and reasons reported on Auth.status.
 const (
 	conditionReady = "Ready"
+	// conditionRestartPending is True while the forge still runs with the
+	// provider settings it had before the last change. It's removed once the
+	// forge has restarted.
+	conditionRestartPending = "RestartPending"
 
 	reasonSynced         = "Synced"
 	reasonSecretError    = "SecretError"
@@ -74,6 +86,8 @@ const (
 	reasonSourceConflict = "SourceConflict"
 	reasonSyncFailed     = "SyncFailed"
 	reasonDeleteFailed   = "DeleteFailed"
+
+	reasonProviderChanged = "ProviderChanged"
 )
 
 // +kubebuilder:rbac:groups=hyperspike.io,resources=auths,verbs=get;list;watch;update;patch
@@ -192,12 +206,7 @@ func (r *AuthReconciler) ensureSource(ctx context.Context, auth *hyperv1.Auth) (
 		logger.Info("Wrote login source", "name", auth.Name, "provider", auth.Spec.Provider, "id", id)
 	}
 	if change.NeedsRestart {
-		if r.Restarter != nil {
-			logger.Info("Restarting the forge to load the changed login source", "name", auth.Name)
-			r.Restarter.Restart(auth.Name)
-		} else {
-			logger.Info("The forge must restart to load the changed login source", "name", auth.Name)
-		}
+		r.restart(ctx, auth.Name)
 	}
 	return id, "", nil
 }
@@ -206,12 +215,67 @@ func (r *AuthReconciler) deleteSource(ctx context.Context, auth *hyperv1.Auth) e
 	if err := r.Backend.InitDB(ctx); err != nil {
 		return err
 	}
-	return r.Backend.DeleteOAuth2Source(ctx, auth.Name)
+	change, err := r.Backend.DeleteOAuth2Source(ctx, auth.Name)
+	if err != nil {
+		return err
+	}
+	if change.Written {
+		log.FromContext(ctx).Info("Deleted login source", "name", auth.Name)
+	}
+	if change.NeedsRestart {
+		r.restart(ctx, auth.Name)
+	}
+	return nil
 }
 
-// setReady records the Ready condition and the source ID (when id is
-// non-zero), writing status only when either changed so steady-state
-// reconciles don't generate updates.
+// restart asks for the forge to restart so it drops the provider it
+// registered for the named source, and records that the restart is pending.
+func (r *AuthReconciler) restart(ctx context.Context, name string) {
+	logger := log.FromContext(ctx)
+	r.mu.Lock()
+	if r.restartPending == nil {
+		r.restartPending = map[string]bool{}
+	}
+	r.restartPending[name] = true
+	r.mu.Unlock()
+	if r.Restarter == nil {
+		logger.Info("The forge must restart to load the changed login source", "name", name)
+		return
+	}
+	logger.Info("Restarting the forge to load the changed login source", "name", name)
+	r.Restarter.Restart(name)
+}
+
+// isRestartPending reports whether the forge hasn't loaded the named source's
+// last change yet.
+func (r *AuthReconciler) isRestartPending(name string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.restartPending[name]
+}
+
+// setRestartPending records on the Auth whether a forge restart is pending,
+// and reports whether the conditions changed.
+func (r *AuthReconciler) setRestartPending(auth *hyperv1.Auth) bool {
+	if !r.isRestartPending(auth.Name) {
+		return meta.RemoveStatusCondition(&auth.Status.Conditions, conditionRestartPending)
+	}
+	msg := "Gitea is restarting to load the changed provider settings"
+	if r.Restarter == nil {
+		msg = "Restart the Gitea pod to load the changed provider settings"
+	}
+	return meta.SetStatusCondition(&auth.Status.Conditions, metav1.Condition{
+		Type:               conditionRestartPending,
+		Status:             metav1.ConditionTrue,
+		Reason:             reasonProviderChanged,
+		Message:            msg,
+		ObservedGeneration: auth.Generation,
+	})
+}
+
+// setReady records the Ready condition, whether a forge restart is pending,
+// and the source ID (when id is non-zero), writing status only when any of
+// them changed so steady-state reconciles don't generate updates.
 func (r *AuthReconciler) setReady(ctx context.Context, auth *hyperv1.Auth, id int64,
 	status metav1.ConditionStatus, reason, message string) error {
 	changed := meta.SetStatusCondition(&auth.Status.Conditions, metav1.Condition{
@@ -221,6 +285,9 @@ func (r *AuthReconciler) setReady(ctx context.Context, auth *hyperv1.Auth, id in
 		Message:            message,
 		ObservedGeneration: auth.Generation,
 	})
+	if r.setRestartPending(auth) {
+		changed = true
+	}
 	if id != 0 && auth.Status.SourceID != id {
 		auth.Status.SourceID = id
 		changed = true
