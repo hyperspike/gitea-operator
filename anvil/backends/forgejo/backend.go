@@ -65,15 +65,15 @@ func (backend) SetUserPassword(ctx context.Context, username, password string) e
 	return nil
 }
 
-func (backend) EnsureOAuth2Source(ctx context.Context, src anvil.OAuth2Source) (int64, bool, error) {
+func (backend) EnsureOAuth2Source(ctx context.Context, src anvil.OAuth2Source) (int64, anvil.SourceChange, error) {
 	existing, has, err := getSourceByName(ctx, src.Name)
 	if err != nil {
-		return 0, false, fmt.Errorf("unable to look up login source %q: %w", src.Name, err)
+		return 0, anvil.SourceChange{}, fmt.Errorf("unable to look up login source %q: %w", src.Name, err)
 	}
 	if !has {
 		cfg := &oauth2.Source{}
 		if err := applyOAuth2Source(cfg, src); err != nil {
-			return 0, false, err
+			return 0, anvil.SourceChange{}, err
 		}
 		source := &model.Source{
 			Type:     model.OAuth2,
@@ -82,26 +82,29 @@ func (backend) EnsureOAuth2Source(ctx context.Context, src anvil.OAuth2Source) (
 			Cfg:      cfg,
 		}
 		if err := model.CreateSource(ctx, source); err != nil {
-			return 0, false, err
+			return 0, anvil.SourceChange{}, err
 		}
-		return source.ID, true, nil
+		return source.ID, anvil.SourceChange{Written: true}, nil
 	}
 
 	cfg, ok := existing.Cfg.(*oauth2.Source)
 	if !existing.IsOAuth2() || !ok {
-		return existing.ID, false, fmt.Errorf("%w: %q", anvil.ErrNotOAuth2, src.Name)
+		return existing.ID, anvil.SourceChange{}, fmt.Errorf("%w: %q", anvil.ErrNotOAuth2, src.Name)
 	}
 	if existing.IsActive && oauth2SourceMatches(cfg, src) {
-		return existing.ID, false, nil
+		return existing.ID, anvil.SourceChange{}, nil
 	}
+	// An inactive source was never registered by the running forge; it
+	// registers it on first use.
+	needsRestart := existing.IsActive && anvil.ProviderChanged(registeredSettings(cfg), src)
 	if err := applyOAuth2Source(cfg, src); err != nil {
-		return existing.ID, false, err
+		return existing.ID, anvil.SourceChange{}, err
 	}
 	existing.IsActive = true
 	if err := model.UpdateSource(ctx, existing); err != nil {
-		return existing.ID, false, err
+		return existing.ID, anvil.SourceChange{}, err
 	}
-	return existing.ID, true, nil
+	return existing.ID, anvil.SourceChange{Written: true, NeedsRestart: needsRestart}, nil
 }
 
 func (backend) DeleteOAuth2Source(ctx context.Context, name string) error {
@@ -126,6 +129,18 @@ func getSourceByName(ctx context.Context, name string) (*model.Source, bool, err
 		return nil, false, err
 	}
 	return source, true, nil
+}
+
+// registeredSettings returns the provider settings the forge registered the
+// source with.
+func registeredSettings(cfg *oauth2.Source) anvil.OAuth2Source {
+	return anvil.OAuth2Source{
+		Provider:         cfg.Provider,
+		ClientID:         cfg.ClientID,
+		ClientSecret:     cfg.ClientSecret,
+		AutoDiscoveryURL: cfg.OpenIDConnectAutoDiscoveryURL,
+		Scopes:           cfg.Scopes,
+	}
 }
 
 // applyOAuth2Source sets the fields an Auth manages, keeping the rest.

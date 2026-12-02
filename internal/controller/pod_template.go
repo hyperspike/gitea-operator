@@ -20,6 +20,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"strconv"
 
 	corev1 "k8s.io/api/core/v1"
 )
@@ -109,4 +110,9 @@ func applyRestricted(pod *corev1.PodSpec, openShift bool) {
 			}
 		}
 	}
+}
+
+// statefulSetPodName names a StatefulSet's pod for one replica.
+func statefulSetPodName(sts string, ordinal int) string {
+	return sts + "-" + strconv.Itoa(ordinal)
 }

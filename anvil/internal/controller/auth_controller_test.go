@@ -71,25 +71,31 @@ func (*fakeBackend) Name() string                                          { ret
 func (*fakeBackend) InitDB(context.Context) error                          { return nil }
 func (*fakeBackend) SetUserPassword(context.Context, string, string) error { return nil }
 
-func (f *fakeBackend) EnsureOAuth2Source(_ context.Context, src backend.OAuth2Source) (int64, bool, error) {
+func (f *fakeBackend) EnsureOAuth2Source(_ context.Context, src backend.OAuth2Source) (int64, backend.SourceChange, error) {
 	s, ok := f.sources[src.Name]
 	if !ok {
 		s = &fakeSource{id: f.nextID, oauth: true, src: src}
 		f.nextID++
 		f.sources[src.Name] = s
 		f.writes++
-		return s.id, true, nil
+		return s.id, backend.SourceChange{Written: true}, nil
 	}
 	if !s.oauth {
-		return s.id, false, fmt.Errorf("%w: %q", backend.ErrNotOAuth2, src.Name)
+		return s.id, backend.SourceChange{}, fmt.Errorf("%w: %q", backend.ErrNotOAuth2, src.Name)
 	}
 	if equalSource(s.src, src) {
-		return s.id, false, nil
+		return s.id, backend.SourceChange{}, nil
 	}
+	restart := backend.ProviderChanged(s.src, src)
 	s.src = src
 	f.writes++
-	return s.id, true, nil
+	return s.id, backend.SourceChange{Written: true, NeedsRestart: restart}, nil
 }
+
+// fakeRestarter records restart requests.
+type fakeRestarter struct{ reasons []string }
+
+func (f *fakeRestarter) Restart(reason string) { f.reasons = append(f.reasons, reason) }
 
 func (f *fakeBackend) DeleteOAuth2Source(_ context.Context, name string) error {
 	if s, ok := f.sources[name]; ok && s.oauth {
@@ -138,7 +144,7 @@ func newReconciler(fb *fakeBackend, objs ...client.Object) (*AuthReconciler, cli
 	Expect(hyperv1.AddToScheme(s)).To(Succeed())
 	c := fake.NewClientBuilder().WithScheme(s).WithObjects(objs...).
 		WithStatusSubresource(&hyperv1.Auth{}).Build()
-	return &AuthReconciler{Client: c, Scheme: s, Backend: fb, Instance: testInstance}, c
+	return &AuthReconciler{Client: c, Scheme: s, Backend: fb, Instance: testInstance, Restarter: &fakeRestarter{}}, c
 }
 
 func reqFor(name string) ctrl.Request {
@@ -229,6 +235,35 @@ var _ = Describe("Auth Controller", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(fb.writes).To(Equal(2))
 		Expect(fb.sources[testAuthName].src.GroupTeamMapRemoval).To(BeTrue())
+	})
+
+	It("restarts the forge only when provider settings of an existing source change", func() {
+		fb := newFakeBackend()
+		secret := newSecret()
+		r, c := newReconciler(fb, secret, newAuth(testAuthName, testInstance))
+		restarts := r.Restarter.(*fakeRestarter)
+
+		_, err := r.Reconcile(ctx, reqFor(testAuthName))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(restarts.reasons).To(BeEmpty(), "a new source is registered on first use")
+
+		got := getAuth(ctx, c)
+		got.Spec.GroupTeamMap = map[string]map[string][]string{"eng": {"acme": {"devs"}}}
+		Expect(c.Update(ctx, got)).To(Succeed())
+		_, err = r.Reconcile(ctx, reqFor(testAuthName))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(restarts.reasons).To(BeEmpty(), "group mappings are read at sign-in")
+
+		Expect(c.Get(ctx, client.ObjectKeyFromObject(secret), secret)).To(Succeed())
+		secret.Data["secret"] = []byte("rotated")
+		Expect(c.Update(ctx, secret)).To(Succeed())
+		_, err = r.Reconcile(ctx, reqFor(testAuthName))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(restarts.reasons).To(Equal([]string{testAuthName}))
+
+		_, err = r.Reconcile(ctx, reqFor(testAuthName))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(restarts.reasons).To(HaveLen(1), "nothing changed")
 	})
 
 	It("applies a rotated client secret", func() {

@@ -64,6 +64,18 @@ var _ = Describe("anvil sidecar", func() {
 		Expect(metav1.IsControlledBy(role, gitea)).To(BeTrue())
 	})
 
+	It("lets the sidecar delete only its own pod, to restart Gitea", func() {
+		Expect(r.upsertGiteaRole(ctx, gitea)).To(Succeed())
+		role := &rbacv1.Role{}
+		Expect(k8sClient.Get(ctx, key, role)).To(Succeed())
+		Expect(role.Rules).To(ContainElement(rbacv1.PolicyRule{
+			APIGroups:     []string{""},
+			Resources:     []string{"pods"},
+			Verbs:         []string{"delete"},
+			ResourceNames: []string{name + "-0"},
+		}))
+	})
+
 	It("brings a Role from an earlier release up to date", func() {
 		Expect(r.upsertGiteaRole(ctx, gitea)).To(Succeed())
 		role := &rbacv1.Role{}
@@ -73,7 +85,7 @@ var _ = Describe("anvil sidecar", func() {
 
 		Expect(r.upsertGiteaRole(ctx, gitea)).To(Succeed())
 		Expect(k8sClient.Get(ctx, key, role)).To(Succeed())
-		Expect(role.Rules).To(Equal(giteaRoleRules()))
+		Expect(role.Rules).To(Equal(giteaRoleRules(gitea)))
 	})
 
 	It("tells the sidecar its instance and namespace", func() {
@@ -91,5 +103,8 @@ var _ = Describe("anvil sidecar", func() {
 			corev1.EnvVar{Name: "ANVIL_INSTANCE", Value: name},
 			corev1.EnvVar{Name: "POD_NAMESPACE", Value: DEFAULT},
 		))
+		Expect(sidecar.Env).To(ContainElement(corev1.EnvVar{Name: "POD_NAME", ValueFrom: &corev1.EnvVarSource{
+			FieldRef: &corev1.ObjectFieldSelector{APIVersion: "v1", FieldPath: "metadata.name"},
+		}}))
 	})
 })

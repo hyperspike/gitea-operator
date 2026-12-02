@@ -1178,10 +1178,22 @@ func (r *GiteaReconciler) upsertGiteaSa(ctx context.Context, gitea *hyperv1.Gite
 }
 
 // giteaRoleRules are the permissions the anvil sidecar needs: it reads Auths
-// and their client Secrets, adds and removes its finalizer on Auths, and
-// reports status.
-func giteaRoleRules() []rbacv1.PolicyRule {
+// and their client Secrets, adds and removes its finalizer on Auths, reports
+// status, and deletes its own pod to restart Gitea after changing a login
+// source's provider settings.
+// giteaPodName is the name of the Gitea StatefulSet's only pod.
+func giteaPodName(gitea *hyperv1.Gitea) string {
+	return statefulSetPodName(gitea.Name, 0)
+}
+
+func giteaRoleRules(gitea *hyperv1.Gitea) []rbacv1.PolicyRule {
 	return []rbacv1.PolicyRule{
+		{
+			APIGroups:     []string{""},
+			Resources:     []string{"pods"},
+			Verbs:         []string{"delete"},
+			ResourceNames: []string{giteaPodName(gitea)},
+		},
 		{
 			APIGroups: []string{"hyperspike.io"},
 			Resources: []string{"auths"},
@@ -1219,7 +1231,7 @@ func (r *GiteaReconciler) upsertGiteaRole(ctx context.Context, gitea *hyperv1.Gi
 				Namespace: gitea.Namespace,
 				Labels:    labels(gitea.Name),
 			},
-			Rules: giteaRoleRules(),
+			Rules: giteaRoleRules(gitea),
 		}
 		if err := controllerutil.SetControllerReference(gitea, role, r.Scheme); err != nil {
 			return err
@@ -1234,10 +1246,10 @@ func (r *GiteaReconciler) upsertGiteaRole(ctx context.Context, gitea *hyperv1.Gi
 	}
 	// Roles created by earlier releases lack rules added since; bring them up
 	// to date.
-	if equality.Semantic.DeepEqual(role.Rules, giteaRoleRules()) {
+	if equality.Semantic.DeepEqual(role.Rules, giteaRoleRules(gitea)) {
 		return nil
 	}
-	role.Rules = giteaRoleRules()
+	role.Rules = giteaRoleRules(gitea)
 	if err := r.Update(ctx, role); err != nil {
 		logger.Error(err, "failed to update role")
 		return err
@@ -2089,12 +2101,18 @@ func (r *GiteaReconciler) upsertGiteaSts(ctx context.Context, gitea *hyperv1.Git
 							Image: anvilImage(gitea),
 							// ANVIL_INSTANCE limits the sidecar to Auths for this
 							// instance; POD_NAMESPACE is the namespace it watches.
-							Env: env(map[string]string{
+							Env: append(env(map[string]string{
 								"HOME":           "/data/gitea/git",
 								"TMPDIR":         "/tmp/gitea",
 								"ANVIL_INSTANCE": gitea.Name,
 								"POD_NAMESPACE":  gitea.Namespace,
 							}),
+								// POD_NAME is the pod anvil deletes to restart Gitea
+								// after changing a login source.
+								corev1.EnvVar{Name: "POD_NAME", ValueFrom: &corev1.EnvVarSource{
+									FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.name"},
+								}},
+							),
 							VolumeMounts: volumes(nil),
 							Command: []string{
 								"/manager",

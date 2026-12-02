@@ -50,3 +50,26 @@ func TestGroupTeamMap(t *testing.T) {
 		}
 	}
 }
+
+func TestProviderChanged(t *testing.T) {
+	base := OAuth2Source{Provider: "openidConnect", ClientID: "id", ClientSecret: "s", AutoDiscoveryURL: "u", Scopes: []string{"openid"}}
+	for name, tc := range map[string]struct {
+		change func(*OAuth2Source)
+		want   bool
+	}{
+		"nothing":       {func(*OAuth2Source) {}, false},
+		"secret":        {func(s *OAuth2Source) { s.ClientSecret = "rotated" }, true},
+		"client id":     {func(s *OAuth2Source) { s.ClientID = "other" }, true},
+		"discovery URL": {func(s *OAuth2Source) { s.AutoDiscoveryURL = "v" }, true},
+		"scopes":        {func(s *OAuth2Source) { s.Scopes = []string{"openid", "email"} }, true},
+		"group claim":   {func(s *OAuth2Source) { s.GroupClaimName = "groups" }, false},
+		"group map":     {func(s *OAuth2Source) { s.GroupTeamMap = map[string]map[string][]string{"g": {"o": {"t"}}} }, false},
+	} {
+		want := base
+		want.Scopes = append([]string(nil), base.Scopes...)
+		tc.change(&want)
+		if got := ProviderChanged(base, want); got != tc.want {
+			t.Errorf("%s: ProviderChanged = %v, want %v", name, got, tc.want)
+		}
+	}
+}

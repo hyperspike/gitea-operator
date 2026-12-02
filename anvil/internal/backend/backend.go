@@ -25,6 +25,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -88,12 +89,34 @@ type Backend interface {
 	// EnsureOAuth2Source creates an active OAuth2 login source named
 	// src.Name, or updates the existing one when the fields it manages
 	// differ. Fields it doesn't manage (e.g. an icon URL set in the web UI)
-	// are kept. It returns the source's ID and whether anything was written.
-	// A source with that name that isn't OAuth2 is an error.
-	EnsureOAuth2Source(ctx context.Context, src OAuth2Source) (id int64, changed bool, err error)
+	// are kept. It returns the source's ID and what changed. A source with
+	// that name that isn't OAuth2 is an error.
+	EnsureOAuth2Source(ctx context.Context, src OAuth2Source) (id int64, change SourceChange, err error)
 	// DeleteOAuth2Source deletes the login source with the given name. A
 	// missing source is not an error.
 	DeleteOAuth2Source(ctx context.Context, name string) error
+}
+
+// SourceChange says what EnsureOAuth2Source wrote.
+type SourceChange struct {
+	// Written is true when the source was created or updated.
+	Written bool
+	// NeedsRestart is true when the provider settings of a source that was
+	// already active changed. The forge registers each provider once, when
+	// it starts or when a source is first used, and keeps the old settings
+	// until it restarts. A new source, or a change to settings read at sign-in
+	// (group claims and mappings), doesn't need one.
+	NeedsRestart bool
+}
+
+// ProviderChanged reports whether the settings the forge registers a provider
+// with (provider, client credentials, discovery URL, scopes) differ.
+func ProviderChanged(have, want OAuth2Source) bool {
+	return have.Provider != want.Provider ||
+		have.ClientID != want.ClientID ||
+		have.ClientSecret != want.ClientSecret ||
+		have.AutoDiscoveryURL != want.AutoDiscoveryURL ||
+		!slices.Equal(have.Scopes, want.Scopes)
 }
 
 // ErrNotOAuth2 is returned by EnsureOAuth2Source when a login source with the
