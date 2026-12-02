@@ -1,5 +1,8 @@
 # Image URL to use all building/pushing image targets
 IMG ?= controller:latest
+# VERSION is the release tag (e.g. v0.0.19). It selects the matching anvil
+# sidecar image; leave it empty for development builds, which use anvil:latest.
+VERSION ?=
 
 # Get the currently used golang install path (in GOPATH/bin, unless GOBIN is set)
 ifeq (,$(shell go env GOBIN))
@@ -101,6 +104,7 @@ scan-gosec: gosec ## Run gosec for static security scanning
 manager: manifests generate fmt vet ## Build manager binary.
 	$QCGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build $(VV) \
 		-trimpath \
+		-ldflags "-X hyperspike.io/gitea-operator/internal/controller.Version=$(VERSION)" \
 		-gcflags all="-trimpath=/src -trimpath=$(PWD)" \
 		-asmflags all="-trimpath=/src -trimpath=$(PWD)" \
 		-installsuffix cgo \

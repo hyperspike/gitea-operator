@@ -97,7 +97,7 @@ var _ = Describe("rootless", func() {
 				Expect(c.SecurityContext.ReadOnlyRootFilesystem).To(HaveValue(BeTrue()), c.Name)
 				Expect(c.SecurityContext.Capabilities.Drop).To(ConsistOf(corev1.Capability("ALL")), c.Name)
 				Expect(c.SecurityContext.Capabilities.Add).To(BeEmpty(), c.Name)
-				if c.Name != "gitea-spoon" {
+				if c.Name != anvilContainer {
 					Expect(c.Image).To(Equal(gitea.Spec.Image+"-rootless"), c.Name)
 				}
 			}
