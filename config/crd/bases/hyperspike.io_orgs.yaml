@@ -92,6 +92,19 @@ spec:
                       type: string
                     includeAllRepos:
                       type: boolean
+                    memberPolicy:
+                      default: Exact
+                      description: |-
+                        MemberPolicy says how members are managed. Exact (the default) makes
+                        the team's members match members, removing anyone else. Additive adds
+                        the listed members and never removes one, so members added in Gitea or
+                        by an identity provider's group sync stay. Ignore leaves membership
+                        alone.
+                      enum:
+                      - Exact
+                      - Additive
+                      - Ignore
+                      type: string
                     members:
                       items:
                         type: string
@@ -110,9 +123,34 @@ spec:
                       items:
                         type: string
                       type: array
+                    unitsMap:
+                      additionalProperties:
+                        description: TeamUnitAccess is a team's access to one repository
+                          unit.
+                        enum:
+                        - none
+                        - read
+                        - write
+                        type: string
+                      description: |-
+                        UnitsMap sets the access to each repository unit, as the web UI's
+                        per-unit table does, for example {"repo.code": "write", "repo.wiki":
+                        "read"}. Units it leaves out get no access. When unset, the team gets
+                        its permission on every unit. Units are repo.code, repo.issues,
+                        repo.pulls, repo.ext_issues, repo.wiki, repo.ext_wiki, repo.releases,
+                        repo.projects, repo.packages and repo.actions. A team with an unknown
+                        unit is left unchanged, and TeamsSynced is False with reason
+                        UnknownUnit.
+                      maxProperties: 10
+                      type: object
                   required:
                   - name
                   type: object
+                  x-kubernetes-validations:
+                  - message: unitsMap needs a permission of none, read or write; admin
+                      and owner teams get every unit
+                    rule: '!has(self.unitsMap) || !has(self.permission) || self.permission
+                      in [''none'', ''read'', ''write'']'
                 type: array
               visibility:
                 description: The ACL name of the org. public, private, etc.

@@ -67,6 +67,7 @@ type OrgStatus struct {
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 }
 
+// +kubebuilder:validation:XValidation:rule="!has(self.unitsMap) || !has(self.permission) || self.permission in ['none', 'read', 'write']",message="unitsMap needs a permission of none, read or write; admin and owner teams get every unit"
 type Team struct {
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
@@ -77,7 +78,45 @@ type Team struct {
 	IncludeAllRepos bool     `json:"includeAllRepos,omitempty"`
 	Members         []string `json:"members,omitempty"`
 	Units           []string `json:"units,omitempty"`
+
+	// UnitsMap sets the access to each repository unit, as the web UI's
+	// per-unit table does, for example {"repo.code": "write", "repo.wiki":
+	// "read"}. Units it leaves out get no access. When unset, the team gets
+	// its permission on every unit. Units are repo.code, repo.issues,
+	// repo.pulls, repo.ext_issues, repo.wiki, repo.ext_wiki, repo.releases,
+	// repo.projects, repo.packages and repo.actions. A team with an unknown
+	// unit is left unchanged, and TeamsSynced is False with reason
+	// UnknownUnit.
+	// +kubebuilder:validation:MaxProperties=10
+	// +optional
+	UnitsMap map[string]TeamUnitAccess `json:"unitsMap,omitempty"`
+
+	// MemberPolicy says how members are managed. Exact (the default) makes
+	// the team's members match members, removing anyone else. Additive adds
+	// the listed members and never removes one, so members added in Gitea or
+	// by an identity provider's group sync stay. Ignore leaves membership
+	// alone.
+	// +kubebuilder:validation:Enum=Exact;Additive;Ignore
+	// +kubebuilder:default:=Exact
+	// +optional
+	MemberPolicy TeamMemberPolicy `json:"memberPolicy,omitempty"`
 }
+
+// TeamUnitAccess is a team's access to one repository unit.
+// +kubebuilder:validation:Enum=none;read;write
+type TeamUnitAccess string
+
+// TeamMemberPolicy says how the operator manages a team's members.
+type TeamMemberPolicy string
+
+const (
+	// TeamMembersExact makes the members match the spec.
+	TeamMembersExact TeamMemberPolicy = "Exact"
+	// TeamMembersAdditive adds listed members and never removes any.
+	TeamMembersAdditive TeamMemberPolicy = "Additive"
+	// TeamMembersIgnore leaves membership alone.
+	TeamMembersIgnore TeamMemberPolicy = "Ignore"
+)
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
