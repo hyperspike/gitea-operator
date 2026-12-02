@@ -102,6 +102,25 @@ spec:
               groupClaimName:
                 description: Group Claim name to use for group membership
                 type: string
+              groupTeamMap:
+                additionalProperties:
+                  additionalProperties:
+                    items:
+                      type: string
+                    type: array
+                  type: object
+                description: |-
+                  GroupTeamMap adds users to Gitea teams from their identity provider
+                  groups when they sign in: group -> Gitea org name -> team names, for
+                  example {"platform-eng": {"hyperspike": ["platform"]}}. Teams it maps
+                  are left to group sync: an Org team on the same instance without an
+                  explicit memberPolicy defaults to Ignore.
+                type: object
+              groupTeamMapRemoval:
+                description: |-
+                  GroupTeamMapRemoval also removes users from mapped teams when they are
+                  no longer in the group.
+                type: boolean
               instance:
                 description: The Gitea instance to add the OIDC authentication to
                 properties:

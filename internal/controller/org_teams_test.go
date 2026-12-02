@@ -68,7 +68,7 @@ var _ = Describe("Org Gitea calls", func() {
 			})
 			defer f.Close()
 
-			problems, err := reconcilerFor(f).reconcileTeams(ctx, orgWithTeams())
+			problems, err := reconcilerFor(f).reconcileTeams(ctx, orgWithTeams(), nil)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(problems).To(BeEmpty())
 
@@ -87,7 +87,7 @@ var _ = Describe("Org Gitea calls", func() {
 			})
 			defer f.Close()
 
-			problems, err := reconcilerFor(f).reconcileTeams(ctx, orgWithTeams(devs("alice")))
+			problems, err := reconcilerFor(f).reconcileTeams(ctx, orgWithTeams(devs("alice")), nil)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(problems).To(BeEmpty())
 
@@ -105,7 +105,7 @@ var _ = Describe("Org Gitea calls", func() {
 			})
 			defer f.Close()
 
-			problems, err := reconcilerFor(f).reconcileTeams(ctx, orgWithTeams(devs("alice")))
+			problems, err := reconcilerFor(f).reconcileTeams(ctx, orgWithTeams(devs("alice")), nil)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(problems).To(BeEmpty())
 			Expect(f.writes()).To(BeEmpty())
@@ -119,7 +119,7 @@ var _ = Describe("Org Gitea calls", func() {
 			})
 			defer f.Close()
 
-			_, err := reconcilerFor(f).reconcileTeams(ctx, orgWithTeams(devs()))
+			_, err := reconcilerFor(f).reconcileTeams(ctx, orgWithTeams(devs()), nil)
 			Expect(err).NotTo(HaveOccurred())
 
 			w := f.writes()
@@ -139,7 +139,7 @@ var _ = Describe("Org Gitea calls", func() {
 			})
 			defer f.Close()
 
-			problems, err := reconcilerFor(f).reconcileTeams(ctx, orgWithTeams(devs("alice", "ghost")))
+			problems, err := reconcilerFor(f).reconcileTeams(ctx, orgWithTeams(devs("alice", "ghost")), nil)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(problems).To(ConsistOf(`team "devs": user "ghost" does not exist in Gitea`))
 
@@ -164,7 +164,7 @@ var _ = Describe("Org Gitea calls", func() {
 			})
 			defer f.Close()
 
-			_, err := reconcilerFor(f).reconcileTeams(ctx, orgWithTeams(devs("alice")))
+			_, err := reconcilerFor(f).reconcileTeams(ctx, orgWithTeams(devs("alice")), nil)
 			Expect(err).To(MatchError(ContainSubstring(`team "devs": adding "alice"`)))
 		})
 	})

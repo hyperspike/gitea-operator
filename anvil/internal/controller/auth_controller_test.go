@@ -18,6 +18,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"slices"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -101,7 +102,8 @@ func (f *fakeBackend) DeleteOAuth2Source(_ context.Context, name string) error {
 func equalSource(a, b backend.OAuth2Source) bool {
 	return a.Name == b.Name && a.Provider == b.Provider && a.ClientID == b.ClientID &&
 		a.ClientSecret == b.ClientSecret && slices.Equal(a.Scopes, b.Scopes) &&
-		a.AutoDiscoveryURL == b.AutoDiscoveryURL && a.GroupClaimName == b.GroupClaimName
+		a.AutoDiscoveryURL == b.AutoDiscoveryURL && a.GroupClaimName == b.GroupClaimName &&
+		reflect.DeepEqual(a.GroupTeamMap, b.GroupTeamMap) && a.GroupTeamMapRemoval == b.GroupTeamMapRemoval
 }
 
 func newSecret() *corev1.Secret {
@@ -209,6 +211,24 @@ var _ = Describe("Auth Controller", func() {
 		Expect(fb.sources[testAuthName].src.Scopes).To(Equal([]string{scopeOpenID, scopeEmail, groupClaim}))
 		Expect(fb.sources[testAuthName].src.GroupClaimName).To(Equal("roles"))
 		Expect(fb.sources[testAuthName].id).To(Equal(int64(1)))
+	})
+
+	It("passes the group team map to the source and updates it", func() {
+		fb := newFakeBackend()
+		auth := newAuth(testAuthName, testInstance)
+		auth.Spec.GroupTeamMap = map[string]map[string][]string{"platform-eng": {"hyperspike": {"platform"}}}
+		r, c := newReconciler(fb, newSecret(), auth)
+		_, err := r.Reconcile(ctx, reqFor(testAuthName))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(fb.sources[testAuthName].src.GroupTeamMap).To(Equal(auth.Spec.GroupTeamMap))
+
+		got := getAuth(ctx, c)
+		got.Spec.GroupTeamMapRemoval = true
+		Expect(c.Update(ctx, got)).To(Succeed())
+		_, err = r.Reconcile(ctx, reqFor(testAuthName))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(fb.writes).To(Equal(2))
+		Expect(fb.sources[testAuthName].src.GroupTeamMapRemoval).To(BeTrue())
 	})
 
 	It("applies a rotated client secret", func() {

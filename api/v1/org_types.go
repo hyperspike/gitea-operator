@@ -99,13 +99,14 @@ type Team struct {
 	// +optional
 	UnitsMap map[string]TeamUnitAccess `json:"unitsMap,omitempty"`
 
-	// MemberPolicy says how members are managed. Exact (the default) makes
-	// the team's members match members, removing anyone else. Additive adds
-	// the listed members and never removes one, so members added in Gitea or
-	// by an identity provider's group sync stay. Ignore leaves membership
-	// alone.
+	// MemberPolicy says how members are managed. Exact makes the team's
+	// members match members, removing anyone else. Additive adds the listed
+	// members and never removes one, so members added in Gitea or by an
+	// identity provider's group sync stay. Ignore leaves membership alone.
+	// When unset, it is Ignore for a team that an Auth on the same instance
+	// maps a group to (spec.groupTeamMap), since group sync owns that team's
+	// members, and Exact otherwise.
 	// +kubebuilder:validation:Enum=Exact;Additive;Ignore
-	// +kubebuilder:default:=Exact
 	// +optional
 	MemberPolicy TeamMemberPolicy `json:"memberPolicy,omitempty"`
 }

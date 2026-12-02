@@ -168,6 +168,9 @@ func (r *AuthReconciler) ensureSource(ctx context.Context, auth *hyperv1.Auth) (
 		Scopes:           auth.Spec.Scopes,
 		AutoDiscoveryURL: auth.Spec.AutoDiscoveryURL,
 		GroupClaimName:   auth.Spec.GroupClaimName,
+
+		GroupTeamMap:        auth.Spec.GroupTeamMap,
+		GroupTeamMapRemoval: auth.Spec.GroupTeamMapRemoval,
 	})
 	if err != nil {
 		if errors.Is(err, backend.ErrNotOAuth2) {

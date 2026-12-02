@@ -45,6 +45,19 @@ type AuthSpec struct {
 	// Group Claim name to use for group membership
 	GroupClaimName string `json:"groupClaimName"`
 
+	// GroupTeamMap adds users to Gitea teams from their identity provider
+	// groups when they sign in: group -> Gitea org name -> team names, for
+	// example {"platform-eng": {"hyperspike": ["platform"]}}. Teams it maps
+	// are left to group sync: an Org team on the same instance without an
+	// explicit memberPolicy defaults to Ignore.
+	// +optional
+	GroupTeamMap map[string]map[string][]string `json:"groupTeamMap,omitempty"`
+
+	// GroupTeamMapRemoval also removes users from mapped teams when they are
+	// no longer in the group.
+	// +optional
+	GroupTeamMapRemoval bool `json:"groupTeamMapRemoval,omitempty"`
+
 	// The Gitea instance to add the OIDC authentication to
 	// +kubebuilder:validation:Required
 	Instance InstanceType `json:"instance"`

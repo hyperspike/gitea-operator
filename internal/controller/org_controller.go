@@ -37,6 +37,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	hyperv1 "hyperspike.io/gitea-operator/api/v1"
@@ -147,7 +148,11 @@ func (r *OrgReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 		return ctrl.Result{}, err
 	}
 
-	problems, err := r.reconcileTeams(ctx, org)
+	mapped, err := r.groupMappedTeams(ctx, org)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	problems, err := r.reconcileTeams(ctx, org, mapped)
 	if err != nil {
 		r.warn(org, "TeamSyncFailed", "Sync", err.Error())
 		if serr := r.setCondition(ctx, org, conditionTeamsSynced, metav1.ConditionFalse, "SyncFailed", err.Error()); serr != nil {
@@ -347,7 +352,7 @@ func (r *OrgReconciler) listTeams(orgName string) ([]*g.Team, error) {
 // It returns a description of each problem that needs a change outside the
 // org to resolve (such as a member that doesn't exist yet); err is reserved
 // for failures worth retrying.
-func (r *OrgReconciler) reconcileTeams(ctx context.Context, org *hyperv1.Org) ([]string, error) {
+func (r *OrgReconciler) reconcileTeams(ctx context.Context, org *hyperv1.Org, mapped groupMappedTeams) ([]string, error) {
 	teams, err := r.listTeams(org.GiteaName())
 	if err != nil {
 		return nil, err
@@ -364,7 +369,7 @@ func (r *OrgReconciler) reconcileTeams(ctx context.Context, org *hyperv1.Org) ([
 			// Reported by unknownUnits; leave the team as it is.
 			continue
 		}
-		p, err := r.upsertTeam(ctx, org, team, existing[team.Name])
+		p, err := r.upsertTeam(ctx, org, team, existing[team.Name], effectiveMemberPolicy(team, mapped))
 		if err != nil {
 			return problems, fmt.Errorf("team %q: %w", team.Name, err)
 		}
@@ -419,7 +424,8 @@ var teamUnits = []g.RepoUnitType{
 
 // upsertTeam creates or updates one team (existing is nil when it doesn't
 // exist yet) and reconciles its members.
-func (r *OrgReconciler) upsertTeam(ctx context.Context, org *hyperv1.Org, team *hyperv1.Team, existing *g.Team) ([]string, error) {
+func (r *OrgReconciler) upsertTeam(ctx context.Context, org *hyperv1.Org, team *hyperv1.Team, existing *g.Team,
+	policy hyperv1.TeamMemberPolicy) ([]string, error) {
 	perm := teamPermission(team.Permission)
 	var id int64
 	switch {
@@ -455,7 +461,7 @@ func (r *OrgReconciler) upsertTeam(ctx context.Context, org *hyperv1.Org, team *
 	default:
 		id = existing.ID
 	}
-	return r.reconcileMembers(ctx, org, team, id)
+	return r.reconcileMembers(ctx, org, team, id, policy)
 }
 
 // listMembers returns every member of a team, following pagination.
@@ -475,12 +481,14 @@ func (r *OrgReconciler) listMembers(id int64) ([]*g.User, error) {
 	}
 }
 
-// reconcileMembers applies the team's member policy: Exact makes the members
-// match the spec, Additive only adds, and Ignore leaves them alone. Members
+// reconcileMembers applies the team's effective member policy: Exact makes
+// the members match the spec, Additive only adds, and Ignore leaves them
+// alone. Members
 // that don't exist in Gitea are returned as problems rather than errors.
-func (r *OrgReconciler) reconcileMembers(ctx context.Context, org *hyperv1.Org, team *hyperv1.Team, id int64) ([]string, error) {
+func (r *OrgReconciler) reconcileMembers(ctx context.Context, org *hyperv1.Org, team *hyperv1.Team, id int64,
+	policy hyperv1.TeamMemberPolicy) ([]string, error) {
 	logger := log.FromContext(ctx)
-	if team.MemberPolicy == hyperv1.TeamMembersIgnore {
+	if policy == hyperv1.TeamMembersIgnore {
 		return nil, nil
 	}
 	users, err := r.listMembers(id)
@@ -512,7 +520,7 @@ func (r *OrgReconciler) reconcileMembers(ctx context.Context, org *hyperv1.Org, 
 		added = append(added, u)
 	}
 	for _, u := range users {
-		if want[u.UserName] || team.MemberPolicy == hyperv1.TeamMembersAdditive {
+		if want[u.UserName] || policy == hyperv1.TeamMembersAdditive {
 			continue
 		}
 		if _, err := r.h.RemoveTeamMember(id, u.UserName); err != nil {
@@ -550,5 +558,8 @@ func compare(fetch, req *g.Organization) bool {
 func (r *OrgReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&hyperv1.Org{}).
+		// An Auth's groupTeamMap decides which teams' members are left to
+		// group sync.
+		Watches(&hyperv1.Auth{}, handler.EnqueueRequestsFromMapFunc(r.orgsForAuth)).
 		Complete(r)
 }
