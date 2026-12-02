@@ -22,3 +22,14 @@ spec:
   # Pin the instance to specific nodes, e.g. ones with public IPs:
   # nodeSelector:
   #   node.example.com/public-ip: "true"
+  # Outgoing mail (notifications, password resets, registration):
+  # smtp:
+  #   host: smtp.example.com
+  #   protocol: smtp+starttls  # or smtps / smtp; port defaults to match
+  #   from: Gitea <gitea@example.com>
+  #   user:
+  #     name: gitea-smtp
+  #     key: username
+  #   password:
+  #     name: gitea-smtp
+  #     key: password

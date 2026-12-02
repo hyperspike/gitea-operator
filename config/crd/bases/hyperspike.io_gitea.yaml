@@ -1053,6 +1053,104 @@ spec:
                 default: false
                 description: enable rootless mode, disable for minikube
                 type: boolean
+              smtp:
+                description: |-
+                  SMTP configures outgoing mail, used for notifications, password resets
+                  and registration confirmation. Changing it restarts Gitea.
+                properties:
+                  from:
+                    description: From address of outgoing mail, e.g. "Gitea <gitea@example.com>".
+                    minLength: 1
+                    type: string
+                  host:
+                    description: Host of the SMTP server, without a port.
+                    minLength: 1
+                    type: string
+                  notifyMail:
+                    description: |-
+                      NotifyMail enables email notifications to users (watched repos,
+                      mentions, reviews). Defaults to true.
+                    type: boolean
+                  password:
+                    description: Password references a Secret key holding the SMTP
+                      password.
+                    properties:
+                      key:
+                        description: The key of the secret to select from.  Must be
+                          a valid secret key.
+                        type: string
+                      name:
+                        default: ""
+                        description: |-
+                          Name of the referent.
+                          This field is effectively required, but due to backwards compatibility is
+                          allowed to be empty. Instances of this type with an empty value here are
+                          almost certainly wrong.
+                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                        type: string
+                      optional:
+                        description: Specify whether the Secret or its key must be
+                          defined
+                        type: boolean
+                    required:
+                    - key
+                    type: object
+                    x-kubernetes-map-type: atomic
+                  port:
+                    description: |-
+                      Port of the SMTP server. Defaults to 465 for smtps, 587 for
+                      smtp+starttls and 25 for smtp.
+                    format: int32
+                    maximum: 65535
+                    minimum: 1
+                    type: integer
+                  protocol:
+                    default: smtp+starttls
+                    description: |-
+                      Protocol used to talk to the server: smtps (implicit TLS),
+                      smtp+starttls, or smtp (unencrypted).
+                    enum:
+                    - smtp
+                    - smtps
+                    - smtp+starttls
+                    type: string
+                  skipVerify:
+                    description: SkipVerify disables verification of the server's
+                      TLS certificate.
+                    type: boolean
+                  user:
+                    description: |-
+                      User references a Secret key holding the SMTP username. Omit both user
+                      and password for servers that don't require authentication.
+                    properties:
+                      key:
+                        description: The key of the secret to select from.  Must be
+                          a valid secret key.
+                        type: string
+                      name:
+                        default: ""
+                        description: |-
+                          Name of the referent.
+                          This field is effectively required, but due to backwards compatibility is
+                          allowed to be empty. Instances of this type with an empty value here are
+                          almost certainly wrong.
+                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                        type: string
+                      optional:
+                        description: Specify whether the Secret or its key must be
+                          defined
+                        type: boolean
+                    required:
+                    - key
+                    type: object
+                    x-kubernetes-map-type: atomic
+                required:
+                - from
+                - host
+                type: object
+                x-kubernetes-validations:
+                - message: user and password must be set together
+                  rule: has(self.user) == has(self.password)
               sshHostname:
                 description: |-
                   Hostname advertised in SSH clone URLs, when different from the ingress

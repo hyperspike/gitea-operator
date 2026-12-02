@@ -34,6 +34,11 @@ type GiteaSpec struct {
 	// Object Storage for Gitea
 	ObjectStorage *ObjectSpec `json:"objectStorage,omitempty"`
 
+	// SMTP configures outgoing mail, used for notifications, password resets
+	// and registration confirmation. Changing it restarts Gitea.
+	// +optional
+	SMTP *SMTPSpec `json:"smtp,omitempty"`
+
 	// Create a LoadBalancer Service named <name>-ssh exposing git-over-SSH on
 	// port 22. SSH is always available in-cluster on the main Service.
 	ExternalSSH bool `json:"externalSSH,omitempty"`
@@ -114,6 +119,50 @@ type ObjectSpec struct {
 
 	// Object Cloud Provider Region
 	Region string `json:"region,omitempty"`
+}
+
+// SMTPSpec configures Gitea's mailer.
+// +kubebuilder:validation:XValidation:rule="has(self.user) == has(self.password)",message="user and password must be set together"
+type SMTPSpec struct {
+	// Host of the SMTP server, without a port.
+	// +kubebuilder:validation:MinLength=1
+	Host string `json:"host"`
+
+	// Port of the SMTP server. Defaults to 465 for smtps, 587 for
+	// smtp+starttls and 25 for smtp.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=65535
+	// +optional
+	Port int32 `json:"port,omitempty"`
+
+	// Protocol used to talk to the server: smtps (implicit TLS),
+	// smtp+starttls, or smtp (unencrypted).
+	// +kubebuilder:validation:Enum=smtp;smtps;smtp+starttls
+	// +kubebuilder:default:="smtp+starttls"
+	// +optional
+	Protocol string `json:"protocol,omitempty"`
+
+	// From address of outgoing mail, e.g. "Gitea <gitea@example.com>".
+	// +kubebuilder:validation:MinLength=1
+	From string `json:"from"`
+
+	// User references a Secret key holding the SMTP username. Omit both user
+	// and password for servers that don't require authentication.
+	// +optional
+	User *corev1.SecretKeySelector `json:"user,omitempty"`
+
+	// Password references a Secret key holding the SMTP password.
+	// +optional
+	Password *corev1.SecretKeySelector `json:"password,omitempty"`
+
+	// SkipVerify disables verification of the server's TLS certificate.
+	// +optional
+	SkipVerify bool `json:"skipVerify,omitempty"`
+
+	// NotifyMail enables email notifications to users (watched repos,
+	// mentions, reviews). Defaults to true.
+	// +optional
+	NotifyMail *bool `json:"notifyMail,omitempty"`
 }
 
 // SSHServiceSpec configures the LoadBalancer Service that exposes SSH.
