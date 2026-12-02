@@ -114,7 +114,7 @@ func (r *RunnerReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 func (r *RunnerReconciler) registrationToken(ctx context.Context, instance *hyperv1.OrgRef, ns string) (string, string, bool, string, error) {
 	logger := log.FromContext(ctx)
 
-	hclient, git, err := hyperspikeClient.BuildFromOrg(ctx, r.Client, instance, ns)
+	hclient, git, org, err := hyperspikeClient.BuildFromOrg(ctx, r.Client, instance, ns)
 	if err != nil {
 		logger.Error(err, "failed to build client")
 		return "", "", false, "", err
@@ -127,7 +127,7 @@ func (r *RunnerReconciler) registrationToken(ctx context.Context, instance *hype
 	if git.Spec.TLS {
 		instanceUrl = "https://" + git.Name + "." + git.Namespace + ".svc"
 	}
-	url := instanceUrl + "/api/v1/orgs/" + instance.Name + "/actions/runners/registration-token"
+	url := instanceUrl + "/api/v1/orgs/" + org.GiteaName() + "/actions/runners/registration-token"
 	resp, err := hclient.GetJSON(url)
 	if err != nil {
 		logger.Error(err, "failed posting to url "+url)
