@@ -123,6 +123,13 @@ $(addprefix manager-,$(BACKENDS)): manager-%: manifests generate fmt vet ## Buil
 check-forgejo: forgejo-src ## Check the Forgejo backend matches the Forgejo the sample deploys, and Forgejo's go.mod replaces.
 	hack/check-forgejo.sh $(FORGEJO_VERSION) $(FORGEJO_SRC) backends/forgejo/go.mod ../gitea.yaml
 
+# The modules reach the operator's root module through replace directives,
+# so a dependency bump there can leave their go.mod and go.sum untidy, and
+# the build fails with "updates to go.mod needed".
+.PHONY: check-tidy
+check-tidy: forgejo-src ## Check each module's go.mod and go.sum are tidy; run go mod tidy in the module that isn't.
+	$Qfor m in $(MODULES); do (cd $$m && $(GO) mod tidy -diff) || { echo "anvil/$$m is not tidy: run go mod tidy in it"; exit 1; }; done
+
 .PHONY: forgejo-src
 forgejo-src: $(FORGEJO_STAMP) ## Fetch the pinned Forgejo source the forgejo backend builds against.
 $(FORGEJO_STAMP):
