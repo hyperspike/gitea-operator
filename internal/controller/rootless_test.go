@@ -37,11 +37,11 @@ var _ = Describe("rootless", func() {
 	Describe("Gitea image", func() {
 		DescribeTable("rootlessImage",
 			func(in, want string) { Expect(rootlessImage(in)).To(Equal(want)) },
-			Entry("tag", "gitea/gitea:1.26.2", "gitea/gitea:1.26.2-rootless"),
+			Entry("tag", "gitea/gitea:1.27.3", "gitea/gitea:1.27.3-rootless"),
 			Entry("no tag", "gitea/gitea", "gitea/gitea:latest-rootless"),
-			Entry("registry with port", "registry.local:5000/gitea/gitea:1.26.2", "registry.local:5000/gitea/gitea:1.26.2-rootless"),
+			Entry("registry with port", "registry.local:5000/gitea/gitea:1.27.3", "registry.local:5000/gitea/gitea:1.27.3-rootless"),
 			Entry("registry with port, no tag", "registry.local:5000/gitea", "registry.local:5000/gitea:latest-rootless"),
-			Entry("already rootless", "gitea/gitea:1.26.2-rootless", "gitea/gitea:1.26.2-rootless"),
+			Entry("already rootless", "gitea/gitea:1.27.3-rootless", "gitea/gitea:1.27.3-rootless"),
 			Entry("digest", "gitea/gitea@sha256:abc", "gitea/gitea@sha256:abc"),
 		)
 	})

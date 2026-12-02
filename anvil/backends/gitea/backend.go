@@ -18,12 +18,12 @@ import (
 	"fmt"
 	"slices"
 
-	model "code.gitea.io/gitea/models/auth"
-	"code.gitea.io/gitea/models/db"
-	"code.gitea.io/gitea/models/user"
-	"code.gitea.io/gitea/modules/setting"
-	service "code.gitea.io/gitea/services/auth"
-	"code.gitea.io/gitea/services/auth/source/oauth2"
+	model "gitea.dev/models/auth"
+	"gitea.dev/models/db"
+	"gitea.dev/models/user"
+	"gitea.dev/modules/setting"
+	service "gitea.dev/services/auth"
+	"gitea.dev/services/auth/source/oauth2"
 
 	anvil "hyperspike.io/gitea-operator/anvil/internal/backend"
 )

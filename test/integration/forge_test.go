@@ -40,7 +40,7 @@ import (
 const iniTrue = "true"
 
 const (
-	defaultGiteaImage   = "gitea/gitea:1.26.2"
+	defaultGiteaImage   = "gitea/gitea:1.27.3"
 	defaultForgejoImage = "codeberg.org/forgejo/forgejo:17.0.2"
 
 	forgeAdmin    = "operator"
