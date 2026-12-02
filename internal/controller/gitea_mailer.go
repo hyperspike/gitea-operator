@@ -115,15 +115,15 @@ func (r *GiteaReconciler) secretValue(ctx context.Context, ns string, ref *corev
 // mailerConfig returns the app.ini sections for spec.smtp, keyed by section
 // name, and records the MailerReady condition. When the credentials can't be
 // used, it returns no sections, so Gitea runs without mail rather than not at
-// all, and pending is true so the caller re-checks later; the credentials
-// Secret isn't watched. Other errors are returned.
-func (r *GiteaReconciler) mailerConfig(ctx context.Context, gitea *hyperv1.Gitea) (sections map[string]string, pending bool, err error) {
+// all; the referenced Secrets are watched, so fixing them reconciles the
+// Gitea again. Other errors are returned.
+func (r *GiteaReconciler) mailerConfig(ctx context.Context, gitea *hyperv1.Gitea) (sections map[string]string, err error) {
 	spec := gitea.Spec.SMTP
 	if spec == nil {
 		if meta.RemoveStatusCondition(&gitea.Status.Conditions, conditionMailerReady) {
-			return nil, false, r.Status().Update(ctx, gitea)
+			return nil, r.Status().Update(ctx, gitea)
 		}
-		return nil, false, nil
+		return nil, nil
 	}
 
 	var user, password string
@@ -144,11 +144,11 @@ func (r *GiteaReconciler) mailerConfig(ctx context.Context, gitea *hyperv1.Gitea
 		if !meta.IsStatusConditionPresentAndEqual(gitea.Status.Conditions, conditionMailerReady, metav1.ConditionFalse) {
 			r.Recorder.Eventf(gitea, nil, corev1.EventTypeWarning, "MailerNotConfigured", "Configure", "%s", msg)
 		}
-		return nil, true, setCondition(ctx, r.Client, gitea, &gitea.Status.Conditions,
+		return nil, setCondition(ctx, r.Client, gitea, &gitea.Status.Conditions,
 			conditionMailerReady, metav1.ConditionFalse, "InvalidCredentials", msg)
 	}
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 
 	sections = map[string]string{
@@ -156,6 +156,6 @@ func (r *GiteaReconciler) mailerConfig(ctx context.Context, gitea *hyperv1.Gitea
 		"service": serviceSvc(spec),
 	}
 	msg := fmt.Sprintf("sending mail via %s:%d", spec.Host, smtpPort(spec))
-	return sections, false, setCondition(ctx, r.Client, gitea, &gitea.Status.Conditions,
+	return sections, setCondition(ctx, r.Client, gitea, &gitea.Status.Conditions,
 		conditionMailerReady, metav1.ConditionTrue, "Configured", msg)
 }

@@ -299,8 +299,12 @@ func lookupGitService(service string) (g.GitServiceType, error) {
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *MigrateRepoReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewControllerManagedBy(mgr).
-		For(&hyperv1.MigrateRepo{}).
+	b, err := watchSecretRefs(mgr, ctrl.NewControllerManagedBy(mgr), &hyperv1.MigrateRepo{},
+		&hyperv1.MigrateRepoList{}, migrateRepoSecretRefs)
+	if err != nil {
+		return err
+	}
+	return b.For(&hyperv1.MigrateRepo{}).
 		Named("migraterepo").
 		Complete(r)
 }
