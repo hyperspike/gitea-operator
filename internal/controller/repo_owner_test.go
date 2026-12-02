@@ -149,6 +149,7 @@ var _ = Describe("Repo owner Gitea calls", func() {
 		It("adds a push mirror to a new repo", func() {
 			f := newFakeGitea(map[string]fakeResponse{
 				"POST /api/v1/admin/users/alice/repos":          {http.StatusCreated, g.Repository{Name: testRepoName}},
+				"GET /api/v1/repos/alice/widgets/push_mirrors":  {http.StatusOK, []g.PushMirrorResponse{}},
 				"POST /api/v1/repos/alice/widgets/push_mirrors": {http.StatusOK, g.PushMirrorResponse{}},
 			})
 			defer f.Close()
@@ -161,6 +162,58 @@ var _ = Describe("Repo owner Gitea calls", func() {
 			Expect(w).To(HaveLen(2))
 			Expect(w[1].route).To(Equal("POST /api/v1/repos/alice/widgets/push_mirrors"))
 			Expect(w[1].body).To(HaveKeyWithValue("remote_address", "https://example.com/widgets.git"))
+		})
+
+		Describe("push mirror on an existing repo", func() {
+			const (
+				mirrors = "/api/v1/repos/alice/widgets/push_mirrors"
+				desc    = "things"
+			)
+			// inSync is the repo as the spec describes it, apart from mirrors.
+			inSync := fakeResponse{http.StatusOK, g.Repository{Name: testRepoName, Description: desc, Private: true}}
+			mirrored := func() *hyperspikeiov1.Repo {
+				r := repo(desc, true)
+				r.Spec.Mirror = &hyperspikeiov1.MirrorSpec{RemoteURL: "https://bot:secret@example.com/widgets.git"}
+				return r
+			}
+
+			It("adds the mirror when the repo doesn't push there yet", func() {
+				f := newFakeGitea(map[string]fakeResponse{
+					getWidgets:        inSync,
+					"GET " + mirrors:  {http.StatusOK, []g.PushMirrorResponse{{RemoteAddress: "https://example.com/other.git"}}},
+					"POST " + mirrors: {http.StatusOK, g.PushMirrorResponse{}},
+				})
+				defer f.Close()
+
+				Expect(ensureRepo(ctx, f.client(), alice, mirrored())).To(Succeed())
+				w := f.writes()
+				Expect(w).To(HaveLen(1))
+				Expect(w[0].route).To(Equal("POST " + mirrors))
+			})
+
+			It("leaves a mirror that exists alone, matching it without credentials", func() {
+				f := newFakeGitea(map[string]fakeResponse{
+					getWidgets:       inSync,
+					"GET " + mirrors: {http.StatusOK, []g.PushMirrorResponse{{RemoteAddress: "https://example.com/widgets"}}},
+				})
+				defer f.Close()
+
+				Expect(ensureRepo(ctx, f.client(), alice, mirrored())).To(Succeed())
+				Expect(f.writes()).To(BeEmpty())
+			})
+
+			It("returns the error when the mirror can't be created, so it is retried", func() {
+				f := newFakeGitea(map[string]fakeResponse{
+					getWidgets:       inSync,
+					"GET " + mirrors: {http.StatusOK, []g.PushMirrorResponse{}},
+					"POST " + mirrors: {http.StatusBadRequest, struct {
+						Message string `json:"message"`
+					}{"mirror refused"}},
+				})
+				defer f.Close()
+
+				Expect(ensureRepo(ctx, f.client(), alice, mirrored())).To(MatchError(ContainSubstring("mirror refused")))
+			})
 		})
 
 		It("leaves an up-to-date repo alone", func() {

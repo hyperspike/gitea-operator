@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -121,12 +122,26 @@ func ensureRepo(ctx context.Context, h *g.Client, owner repoOwner, repo *hyperv1
 	existing, resp, err := h.GetRepo(owner.name, name)
 	if err == nil {
 		opt, changed := repoEdits(existing, repo)
-		if !changed {
-			return nil
+		edit := func() error {
+			if !changed {
+				return nil
+			}
+			logger.Info("updating repo", owner.kind(), owner.name, "repo", name)
+			_, _, err := h.EditRepo(owner.name, name, opt)
+			return err
 		}
-		logger.Info("updating repo", owner.kind(), owner.name, "repo", name)
-		_, _, err = h.EditRepo(owner.name, name, opt)
-		return err
+		// An archived repository is read-only, so the push mirror is set up
+		// before archiving it, or after unarchiving it.
+		if repo.Spec.Archived {
+			if err := ensurePushMirror(h, owner, name, repo.Spec.Mirror); err != nil {
+				return err
+			}
+			return edit()
+		}
+		if err := edit(); err != nil {
+			return err
+		}
+		return ensurePushMirror(h, owner, name, repo.Spec.Mirror)
 	}
 	if resp == nil || resp.StatusCode != http.StatusNotFound {
 		return err
@@ -147,16 +162,8 @@ func ensureRepo(ctx context.Context, h *g.Client, owner repoOwner, repo *hyperv1
 	}); err != nil {
 		return err
 	}
-	if repo.Spec.Mirror != nil && repo.Spec.Mirror.RemoteURL != "" {
-		if _, _, err := h.PushMirrors(owner.name, name, g.CreatePushMirrorOption{
-			Interval:       repo.Spec.Mirror.Interval,
-			RemoteAddress:  repo.Spec.Mirror.RemoteURL,
-			SyncONCommit:   repo.Spec.Mirror.SyncOnCommit,
-			RemoteUsername: repo.Spec.Mirror.UserName,
-			RemotePassword: repo.Spec.Mirror.Password,
-		}); err != nil {
-			logger.Error(err, "failed to create push mirror")
-		}
+	if err := ensurePushMirror(h, owner, name, repo.Spec.Mirror); err != nil {
+		return err
 	}
 	// A repository can't be created archived; archive it once it exists, after
 	// the push mirror is set up.
@@ -164,6 +171,37 @@ func ensureRepo(ctx context.Context, h *g.Client, owner repoOwner, repo *hyperv1
 		if _, _, err := h.EditRepo(owner.name, name, g.EditRepoOption{Archived: ptrBool(true)}); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// ensurePushMirror adds the push mirror the spec asks for, unless the
+// repository already pushes to that remote. It runs on every reconcile, so a
+// mirror added to an existing Repo is set up, and one that failed to be
+// created is retried. Mirrors are matched by remote address, which the forge
+// returns without credentials. Mirrors the spec no longer lists are left
+// alone, since the forge doesn't record which ones the operator added.
+func ensurePushMirror(h *g.Client, owner repoOwner, name string, mirror *hyperv1.MirrorSpec) error {
+	if mirror == nil || mirror.RemoteURL == "" {
+		return nil
+	}
+	existing, _, err := h.ListPushMirrors(owner.name, name, g.ListOptions{})
+	if err != nil {
+		return fmt.Errorf("listing push mirrors: %w", err)
+	}
+	for _, m := range existing {
+		if sameRemote(m.RemoteAddress, mirror.RemoteURL) {
+			return nil
+		}
+	}
+	if _, _, err := h.PushMirrors(owner.name, name, g.CreatePushMirrorOption{
+		Interval:       mirror.Interval,
+		RemoteAddress:  mirror.RemoteURL,
+		SyncONCommit:   mirror.SyncOnCommit,
+		RemoteUsername: mirror.UserName,
+		RemotePassword: mirror.Password,
+	}); err != nil {
+		return fmt.Errorf("creating push mirror: %w", err)
 	}
 	return nil
 }

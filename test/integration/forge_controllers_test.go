@@ -463,6 +463,119 @@ var _ = Describe("Forge controllers", func() {
 				})
 			})
 
+			Describe("Repo settings", func() {
+				const (
+					gadgets      = "gadgets"
+					relics       = "relics"
+					mirrorTarget = "mirror-target"
+					renamedOrg   = "acme-renamed"
+				)
+				mirrorURL := "http://localhost:3000/" + forgeAdmin + "/" + mirrorTarget + ".git"
+				pushMirrors := func(owner, repo string) []*g.PushMirrorResponse {
+					GinkgoHelper()
+					mirrors, _, err := api.ListPushMirrors(owner, repo, g.ListOptions{})
+					Expect(err).NotTo(HaveOccurred())
+					return mirrors
+				}
+				mirrorSpec := func() *hyperv1.MirrorSpec {
+					return &hyperv1.MirrorSpec{
+						Enable: true, RemoteURL: mirrorURL, Interval: "8h0m0s",
+						UserName: forgeAdmin, Password: forgeAdminPW,
+					}
+				}
+
+				BeforeAll(func() {
+					_, _, err := api.CreateRepo(g.CreateRepoOption{Name: mirrorTarget})
+					Expect(err).NotTo(HaveOccurred())
+				})
+
+				It("names the forge repo from spec.name, which can't change", func() {
+					Expect(k8sClient.Create(ctx, &hyperv1.Repo{
+						ObjectMeta: metav1.ObjectMeta{Name: orgName + "-" + gadgets, Namespace: ns},
+						Spec:       hyperv1.RepoSpec{Name: gadgets, AutoInit: true, Org: &hyperv1.OrgRef{Name: orgName}},
+					})).To(Succeed())
+
+					mustReconcile(ctx, repos, key(orgName+"-"+gadgets))
+
+					_, _, err := api.GetRepo(orgName, gadgets)
+					Expect(err).NotTo(HaveOccurred())
+
+					repo := &hyperv1.Repo{}
+					Expect(k8sClient.Get(ctx, key(orgName+"-"+gadgets), repo)).To(Succeed())
+					repo.Spec.Name = "gizmos"
+					Expect(k8sClient.Update(ctx, repo)).To(MatchError(ContainSubstring("immutable")))
+				})
+
+				It("creates a repo archived", func() {
+					Expect(k8sClient.Create(ctx, &hyperv1.Repo{
+						ObjectMeta: metav1.ObjectMeta{Name: relics, Namespace: ns},
+						Spec:       hyperv1.RepoSpec{AutoInit: true, Archived: true, Org: &hyperv1.OrgRef{Name: orgName}},
+					})).To(Succeed())
+
+					mustReconcile(ctx, repos, key(relics))
+
+					r, _, err := api.GetRepo(orgName, relics)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(r.Archived).To(BeTrue())
+				})
+
+				It("sets up a push mirror on a new repo", func() {
+					Expect(k8sClient.Create(ctx, &hyperv1.Repo{
+						ObjectMeta: metav1.ObjectMeta{Name: "mirrored", Namespace: ns},
+						Spec: hyperv1.RepoSpec{
+							AutoInit: true, Org: &hyperv1.OrgRef{Name: orgName}, Mirror: mirrorSpec(),
+						},
+					})).To(Succeed())
+
+					mustReconcile(ctx, repos, key("mirrored"))
+
+					Expect(pushMirrors(orgName, "mirrored")).To(ConsistOf(
+						HaveField("RemoteAddress", ContainSubstring(mirrorTarget))))
+				})
+
+				It("adds a push mirror to an existing repo", func() {
+					repo := &hyperv1.Repo{}
+					Expect(k8sClient.Get(ctx, key(orgName+"-"+gadgets), repo)).To(Succeed())
+					repo.Spec.Mirror = mirrorSpec()
+					Expect(k8sClient.Update(ctx, repo)).To(Succeed())
+
+					mustReconcile(ctx, repos, key(orgName+"-"+gadgets))
+					mustReconcile(ctx, repos, key(orgName+"-"+gadgets))
+
+					Expect(pushMirrors(orgName, gadgets)).To(ConsistOf(
+						HaveField("RemoteAddress", ContainSubstring(mirrorTarget))), "one mirror, not one a reconcile")
+				})
+
+				It("creates repos in an org named by its spec.name", func() {
+					Expect(k8sClient.Create(ctx, &hyperv1.Org{
+						ObjectMeta: metav1.ObjectMeta{Name: "acme-k8s-name", Namespace: ns},
+						Spec:       hyperv1.OrgSpec{Name: renamedOrg, Instance: instance()},
+					})).To(Succeed())
+					mustReconcile(ctx, orgs, key("acme-k8s-name"))
+					Expect(k8sClient.Create(ctx, &hyperv1.Repo{
+						ObjectMeta: metav1.ObjectMeta{Name: "in-renamed", Namespace: ns},
+						Spec:       hyperv1.RepoSpec{Org: &hyperv1.OrgRef{Name: "acme-k8s-name"}},
+					})).To(Succeed())
+
+					mustReconcile(ctx, repos, key("in-renamed"))
+
+					_, _, err := api.GetOrg(renamedOrg)
+					Expect(err).NotTo(HaveOccurred())
+					_, _, err = api.GetRepo(renamedOrg, "in-renamed")
+					Expect(err).NotTo(HaveOccurred())
+				})
+
+				It("deletes these repos and the renamed org", func() {
+					for _, name := range []string{orgName + "-" + gadgets, relics, "mirrored", "in-renamed"} {
+						mustDelete(ctx, repos, &hyperv1.Repo{}, key(name))
+					}
+					mustDelete(ctx, orgs, &hyperv1.Org{}, key("acme-k8s-name"))
+					_, resp, err := api.GetOrg(renamedOrg)
+					Expect(err).To(HaveOccurred())
+					Expect(resp.StatusCode).To(Equal(http.StatusNotFound))
+				})
+			})
+
 			// The forge migrates from itself: a public repo of the admin's,
 			// cloned from inside the container.
 			Describe("MigrateRepo", func() {
