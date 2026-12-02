@@ -303,7 +303,16 @@ func (aws *AWSObjectClient) Auth(opts *ObjectOpts) error {
 	// to.
 	aws.region = cfg.Region
 
-	aws.svc = s3.NewFromConfig(cfg)
+	aws.svc = s3.NewFromConfig(cfg, func(o *s3.Options) {
+		// An endpoint set with AWS_ENDPOINT_URL is S3-compatible storage
+		// or an emulator, not AWS. Address buckets by path there: a
+		// virtual-hosted bucket is a subdomain of the endpoint's host,
+		// which only AWS's DNS resolves, and the bucket names carry the
+		// ingress host's dots.
+		if o.BaseEndpoint != nil {
+			o.UsePathStyle = true
+		}
+	})
 	aws.iam = iam.NewFromConfig(cfg)
 
 	return nil

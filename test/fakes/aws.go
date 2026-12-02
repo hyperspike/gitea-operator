@@ -1,5 +1,3 @@
-//go:build integration
-
 /*
 Copyright 2026.
 
@@ -16,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package integration
+package fakes
 
 import (
 	"bytes"
@@ -26,12 +24,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 
-	. "github.com/onsi/ginkgo/v2"
+	"github.com/onsi/ginkgo/v2"
 )
 
 const (
@@ -48,7 +47,7 @@ const (
 	s3UnversionedVersionID = "null"
 )
 
-// fakeAWS is an in-memory S3 and IAM, reached through AWS_ENDPOINT_URL like
+// AWS is an in-memory S3 and IAM, reached through AWS_ENDPOINT_URL like
 // any S3-compatible endpoint. It models the behaviour of the real services
 // that the AWS object client has to cope with and an emulator doesn't make
 // easy to reach:
@@ -61,16 +60,18 @@ const (
 //   - A user with keys or attached policies, an attached policy, a policy
 //     with non-default versions, or a bucket holding any object version or
 //     delete marker can't be deleted.
+//   - Bucket names are 3 to 63 lowercase letters, digits, dots and hyphens,
+//     and IAM user names at most 64 characters.
 //   - In a versioned bucket, deleting an object without a version ID adds a
 //     delete marker and keeps the object's versions.
 //   - us-east-1 is not a valid CreateBucket LocationConstraint; buckets there
 //     are created without one. Elsewhere, the constraint must match the
 //     region the request is signed for.
 //
-// failNext makes the next call of an action fail with a given error, for
+// FailNext makes the next call of an action fail with a given error, for
 // testing how the client handles it. Requests it doesn't implement get a 501
 // and are recorded, so a client change that needs a new call fails clearly.
-type fakeAWS struct {
+type AWS struct {
 	*httptest.Server
 
 	mu        sync.Mutex
@@ -140,8 +141,8 @@ type fakeAWSError struct {
 	message string
 }
 
-func newFakeAWS() *fakeAWS {
-	f := &fakeAWS{buckets: map[string]*fakeS3Bucket{}, failures: map[string]fakeAWSError{}}
+func NewAWS() *AWS {
+	f := &AWS{buckets: map[string]*fakeS3Bucket{}, failures: map[string]fakeAWSError{}}
 	for i := range 150 {
 		name := fmt.Sprintf("AWSManagedPolicy%03d", i)
 		p := &fakeIAMPolicy{name: name, arn: "arn:aws:iam::aws:policy/" + name, awsManaged: true}
@@ -152,16 +153,16 @@ func newFakeAWS() *fakeAWS {
 	return f
 }
 
-// failNext makes the next call of action ("CreateAccessKey", "DeleteBucket",
+// FailNext makes the next call of action ("CreateAccessKey", "DeleteBucket",
 // ...) fail with code and HTTP status.
-func (f *fakeAWS) failNext(action string, status int, code string) {
+func (f *AWS) FailNext(action string, status int, code string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.failures[action] = fakeAWSError{status, code, "injected by the test"}
 }
 
-// addUsers adds IAM users the operator didn't create, as in a shared account.
-func (f *fakeAWS) addUsers(n int) {
+// AddUsers adds IAM users the operator didn't create, as in a shared account.
+func (f *AWS) AddUsers(n int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for i := range n {
@@ -169,9 +170,9 @@ func (f *fakeAWS) addUsers(n int) {
 	}
 }
 
-// addObjects puts n objects in bucket. In a versioned bucket, adding objects
+// AddObjects puts n objects in bucket. In a versioned bucket, adding objects
 // that exist adds a new version of each.
-func (f *fakeAWS) addObjects(bucket string, n int) {
+func (f *AWS) AddObjects(bucket string, n int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	b := f.buckets[bucket]
@@ -181,31 +182,31 @@ func (f *fakeAWS) addObjects(bucket string, n int) {
 	b.sort()
 }
 
-// deleteObject deletes key from bucket as a DeleteObject without a version ID
+// DeleteObject deletes key from bucket as a DeleteObject without a version ID
 // would: a versioned bucket gets a delete marker.
-func (f *fakeAWS) deleteObject(bucket, key string) {
+func (f *AWS) DeleteObject(bucket, key string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.buckets[bucket].deleteLatest(key)
 }
 
-// enableVersioning turns on versioning for bucket.
-func (f *fakeAWS) enableVersioning(bucket string) {
+// EnableVersioning turns on versioning for bucket.
+func (f *AWS) EnableVersioning(bucket string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.buckets[bucket].versioned = true
 }
 
-// failDeleteKey sets whether DeleteObjects reports key in bucket as failed.
-func (f *fakeAWS) failDeleteKey(bucket, key string, fail bool) {
+// FailDeleteKey sets whether DeleteObjects reports key in bucket as failed.
+func (f *AWS) FailDeleteKey(bucket, key string, fail bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.buckets[bucket].failKeys[key] = fail
 }
 
-// objectEntries returns how many object versions and delete markers bucket
+// ObjectEntries returns how many object versions and delete markers bucket
 // holds.
-func (f *fakeAWS) objectEntries(bucket string) int {
+func (f *AWS) ObjectEntries(bucket string) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if b, ok := f.buckets[bucket]; ok {
@@ -214,7 +215,7 @@ func (f *fakeAWS) objectEntries(bucket string) int {
 	return 0
 }
 
-func (f *fakeAWS) bucketNames() []string {
+func (f *AWS) BucketNames() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	names := make([]string, 0, len(f.buckets))
@@ -225,7 +226,7 @@ func (f *fakeAWS) bucketNames() []string {
 	return names
 }
 
-func (f *fakeAWS) user(name string) *fakeIAMUser {
+func (f *AWS) user(name string) *fakeIAMUser {
 	for _, u := range f.users {
 		if u.name == name {
 			return u
@@ -234,9 +235,9 @@ func (f *fakeAWS) user(name string) *fakeIAMUser {
 	return nil
 }
 
-// userState returns how many access keys and attached policies a user has,
+// UserState returns how many access keys and attached policies a user has,
 // and whether it exists.
-func (f *fakeAWS) userState(name string) (keys, attached int, exists bool) {
+func (f *AWS) UserState(name string) (keys, attached int, exists bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	u := f.user(name)
@@ -246,8 +247,8 @@ func (f *fakeAWS) userState(name string) (keys, attached int, exists bool) {
 	return len(u.keys), len(u.attached), true
 }
 
-// localPolicies returns the names of the account's own policies.
-func (f *fakeAWS) localPolicies() []string {
+// LocalPolicies returns the names of the account's own policies.
+func (f *AWS) LocalPolicies() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var out []string
@@ -259,9 +260,9 @@ func (f *fakeAWS) localPolicies() []string {
 	return out
 }
 
-// policyDocument returns the default version's document of the account's
+// PolicyDocument returns the default version's document of the account's
 // policy named name, and how many versions the policy has.
-func (f *fakeAWS) policyDocument(name string) (string, int) {
+func (f *AWS) PolicyDocument(name string) (string, int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, p := range f.policies {
@@ -273,13 +274,13 @@ func (f *fakeAWS) policyDocument(name string) (string, int) {
 	return "", 0
 }
 
-func (f *fakeAWS) unhandledRequests() []string {
+func (f *AWS) UnhandledRequests() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]string(nil), f.unhandled...)
 }
 
-func (f *fakeAWS) serve(w http.ResponseWriter, r *http.Request) {
+func (f *AWS) serve(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -294,13 +295,13 @@ func (f *fakeAWS) serve(w http.ResponseWriter, r *http.Request) {
 	if !f.serveS3(w, r, body) {
 		route := r.Method + " " + r.URL.RequestURI()
 		f.unhandled = append(f.unhandled, route)
-		GinkgoWriter.Printf("fake AWS: unhandled %s\n", route)
+		ginkgo.GinkgoWriter.Printf("fake AWS: unhandled %s\n", route)
 		writeS3Error(w, fakeAWSError{http.StatusNotImplemented, "NotImplemented", "fake AWS does not implement " + route})
 	}
 }
 
 // takeFailure returns and clears an injected failure for action.
-func (f *fakeAWS) takeFailure(action string) (fakeAWSError, bool) {
+func (f *AWS) takeFailure(action string) (fakeAWSError, bool) {
 	e, ok := f.failures[action]
 	delete(f.failures, action)
 	return e, ok
@@ -310,7 +311,7 @@ func (f *fakeAWS) takeFailure(action string) (fakeAWSError, bool) {
 
 // serveS3 handles path-style and virtual-hosted requests for ListBuckets,
 // CreateBucket, DeleteBucket, ListObjectVersions and DeleteObjects.
-func (f *fakeAWS) serveS3(w http.ResponseWriter, r *http.Request, body []byte) bool {
+func (f *AWS) serveS3(w http.ResponseWriter, r *http.Request, body []byte) bool {
 	bucket, key := "", ""
 	path := strings.TrimPrefix(r.URL.Path, "/")
 	if host := strings.Split(r.Host, ":")[0]; strings.Count(host, ".") > 0 && !isIPv4(host) {
@@ -371,7 +372,7 @@ func (f *fakeAWS) serveS3(w http.ResponseWriter, r *http.Request, body []byte) b
 	return true
 }
 
-func (f *fakeAWS) listBuckets(w http.ResponseWriter) {
+func (f *AWS) listBuckets(w http.ResponseWriter) {
 	type b struct {
 		Name         string `xml:"Name"`
 		CreationDate string `xml:"CreationDate"`
@@ -395,7 +396,7 @@ func (f *fakeAWS) listBuckets(w http.ResponseWriter) {
 
 // createBucket creates bucket in region, the one the request was signed for.
 // body is the optional CreateBucketConfiguration.
-func (f *fakeAWS) createBucket(w http.ResponseWriter, bucket, region string, body []byte) {
+func (f *AWS) createBucket(w http.ResponseWriter, bucket, region string, body []byte) {
 	var cfg struct {
 		LocationConstraint string `xml:"LocationConstraint"`
 	}
@@ -408,6 +409,10 @@ func (f *fakeAWS) createBucket(w http.ResponseWriter, bucket, region string, bod
 	if cfg.LocationConstraint == "us-east-1" {
 		writeS3Error(w, fakeAWSError{http.StatusBadRequest, "InvalidLocationConstraint",
 			"The specified location-constraint is not valid"})
+		return
+	}
+	if !s3BucketNameRE.MatchString(bucket) || strings.Contains(bucket, "..") {
+		writeS3Error(w, fakeAWSError{http.StatusBadRequest, "InvalidBucketName", "The specified bucket is not valid."})
 		return
 	}
 	if region != "us-east-1" && cfg.LocationConstraint != region {
@@ -615,10 +620,15 @@ func policyXML(p *fakeIAMPolicy) iamPolicyXML {
 	}
 }
 
+var (
+	s3BucketNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
+	iamUserNameRE  = regexp.MustCompile(`^[\w+=,.@-]{1,64}$`)
+)
+
 var errNoSuchEntity = fakeAWSError{http.StatusNotFound, "NoSuchEntity", "the entity does not exist"}
 
 //nolint:gocyclo
-func (f *fakeAWS) serveIAM(w http.ResponseWriter, form url.Values) {
+func (f *AWS) serveIAM(w http.ResponseWriter, form url.Values) {
 	action := form.Get("Action")
 	if e, ok := f.takeFailure(action); ok {
 		writeIAMError(w, e)
@@ -639,6 +649,11 @@ func (f *fakeAWS) serveIAM(w http.ResponseWriter, form url.Values) {
 			Marker      string       `xml:"Marker,omitempty"`
 		}{users, marker != "", marker}
 	case "CreateUser":
+		if !iamUserNameRE.MatchString(userName) {
+			writeIAMError(w, fakeAWSError{http.StatusBadRequest, "ValidationError",
+				"userName must satisfy the constraint: length 1 to 64, [\\w+=,.@-]+"})
+			return
+		}
 		if f.user(userName) != nil {
 			writeIAMError(w, fakeAWSError{http.StatusConflict, "EntityAlreadyExists", "user " + userName + " already exists"})
 			return
@@ -783,7 +798,7 @@ func (f *fakeAWS) serveIAM(w http.ResponseWriter, form url.Values) {
 		u.keys = removeFunc(u.keys, func(k string) bool { return k == id })
 	default:
 		f.unhandled = append(f.unhandled, "IAM "+action)
-		GinkgoWriter.Printf("fake AWS: unhandled IAM %s\n", action)
+		ginkgo.GinkgoWriter.Printf("fake AWS: unhandled IAM %s\n", action)
 		writeIAMError(w, fakeAWSError{http.StatusNotImplemented, "NotImplemented", "fake IAM does not implement " + action})
 		return
 	}
@@ -840,7 +855,7 @@ func servePolicyVersion(p *fakeIAMPolicy, action string, form url.Values) (any, 
 	}
 }
 
-func (f *fakeAWS) policyByArn(arn string) *fakeIAMPolicy {
+func (f *AWS) policyByArn(arn string) *fakeIAMPolicy {
 	for _, p := range f.policies {
 		if p.arn == arn {
 			return p

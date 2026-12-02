@@ -1,5 +1,3 @@
-//go:build integration
-
 /*
 Copyright 2026.
 
@@ -16,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package integration
+package fakes
 
 import (
 	"encoding/json"
@@ -24,15 +22,16 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 
-	. "github.com/onsi/ginkgo/v2"
+	"github.com/onsi/ginkgo/v2"
 )
 
-// fakeGCP is an in-memory stand-in for the parts of Google Cloud the GCS
+// GCP is an in-memory stand-in for the parts of Google Cloud the GCS
 // object client uses: the GCE metadata server (project ID and number), the
 // Cloud Storage JSON API (buckets, bucket IAM policies, HMAC keys) and the IAM
 // API (service accounts). No emulator covers bucket IAM, HMAC keys or service
@@ -41,12 +40,14 @@ import (
 // Like GCP, it pages service account listings, 20 a page by default, and
 // object listings, 1000 a page, won't delete a bucket that holds any object
 // generation, allows ten HMAC keys a service account, and deletes only
-// inactive HMAC keys.
+// inactive HMAC keys. It holds names to GCP's rules: service account IDs of 6
+// to 30 characters, and bucket names of at most 63 characters without dots,
+// since a name with dots needs a domain the project has verified.
 //
 // Like GCP, it accepts a project by either its ID or its number. Requests it
 // doesn't implement get a 501 and are recorded in unhandled, so a client
 // change that needs a new endpoint fails clearly.
-type fakeGCP struct {
+type GCP struct {
 	*httptest.Server
 	projectID  string
 	projectNum string
@@ -65,6 +66,11 @@ const (
 	gcsMaxHMACKeys            = 10
 	hmacActive                = "ACTIVE"
 	hmacInactive              = "INACTIVE"
+)
+
+var (
+	gcsBucketNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{1,61}[a-z0-9]$`)
+	gcpAccountIDRE  = regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]$`)
 )
 
 // fakeGCPTime is the creation and update time of everything the fake makes;
@@ -101,8 +107,8 @@ type fakeGCSObject struct {
 	generation int64
 }
 
-func newFakeGCP(projectID, projectNum string) *fakeGCP {
-	f := &fakeGCP{
+func NewGCP(projectID, projectNum string) *GCP {
+	f := &GCP{
 		projectID:       projectID,
 		projectNum:      projectNum,
 		buckets:         map[string]*fakeBucket{},
@@ -113,12 +119,9 @@ func newFakeGCP(projectID, projectNum string) *fakeGCP {
 	return f
 }
 
-// metadataHost is the value for GCE_METADATA_HOST, which takes a host:port.
-func (f *fakeGCP) metadataHost() string { return strings.TrimPrefix(f.URL, "http://") }
+func (f *GCP) isProject(p string) bool { return p == f.projectID || p == f.projectNum }
 
-func (f *fakeGCP) isProject(p string) bool { return p == f.projectID || p == f.projectNum }
-
-func (f *fakeGCP) serve(w http.ResponseWriter, r *http.Request) {
+func (f *GCP) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	path := r.URL.EscapedPath()
@@ -137,11 +140,11 @@ func (f *fakeGCP) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	route := r.Method + " " + path
 	f.unhandled = append(f.unhandled, route)
-	GinkgoWriter.Printf("fake GCP: unhandled %s\n", route)
+	ginkgo.GinkgoWriter.Printf("fake GCP: unhandled %s\n", route)
 	writeGCPError(w, http.StatusNotImplemented, "fake GCP does not implement "+route)
 }
 
-func (f *fakeGCP) serveMetadata(w http.ResponseWriter, r *http.Request, path string) {
+func (f *GCP) serveMetadata(w http.ResponseWriter, r *http.Request, path string) {
 	if r.Header.Get("Metadata-Flavor") != "Google" {
 		http.Error(w, "missing Metadata-Flavor header", http.StatusForbidden)
 		return
@@ -161,13 +164,13 @@ func (f *fakeGCP) serveMetadata(w http.ResponseWriter, r *http.Request, path str
 
 // serveStorage handles b, b/{bucket}, b/{bucket}/iam, b/{bucket}/o,
 // b/{bucket}/o/{object} and projects/{project}/hmacKeys.
-func (f *fakeGCP) serveStorage(w http.ResponseWriter, r *http.Request, parts []string) bool {
+func (f *GCP) serveStorage(w http.ResponseWriter, r *http.Request, parts []string) bool {
 	switch {
 	case len(parts) == 3 && parts[0] == "b" && parts[2] == "o" && r.Method == http.MethodGet:
 		f.listObjects(w, r, parts[1])
 		return true
 	case len(parts) == 4 && parts[0] == "b" && parts[2] == "o" && r.Method == http.MethodDelete:
-		f.deleteObject(w, r, parts[1], parts[3])
+		f.serveDeleteObject(w, r, parts[1], parts[3])
 		return true
 	case len(parts) <= 2 && parts[0] == "b":
 		return f.serveBuckets(w, r, parts[1:])
@@ -188,7 +191,7 @@ func (f *fakeGCP) serveStorage(w http.ResponseWriter, r *http.Request, parts []s
 }
 
 // serveBuckets lists and creates buckets, or with a name, deletes one.
-func (f *fakeGCP) serveBuckets(w http.ResponseWriter, r *http.Request, name []string) bool {
+func (f *GCP) serveBuckets(w http.ResponseWriter, r *http.Request, name []string) bool {
 	switch {
 	case len(name) == 0 && r.Method == http.MethodGet:
 		if !f.isProject(r.URL.Query().Get("project")) {
@@ -213,6 +216,14 @@ func (f *fakeGCP) serveBuckets(w http.ResponseWriter, r *http.Request, name []st
 		}
 		if !f.isProject(r.URL.Query().Get("project")) {
 			writeGCPError(w, http.StatusForbidden, "unknown project")
+			return true
+		}
+		if strings.Contains(body.Name, ".") {
+			writeGCPError(w, http.StatusForbidden, "The bucket you tried to create requires domain ownership verification.")
+			return true
+		}
+		if !gcsBucketNameRE.MatchString(body.Name) {
+			writeGCPError(w, http.StatusBadRequest, "Invalid bucket name: '"+body.Name+"'")
 			return true
 		}
 		if _, ok := f.buckets[body.Name]; ok {
@@ -240,7 +251,7 @@ func (f *fakeGCP) serveBuckets(w http.ResponseWriter, r *http.Request, name []st
 }
 
 // serveBucketIAM gets or replaces a bucket's IAM policy.
-func (f *fakeGCP) serveBucketIAM(w http.ResponseWriter, r *http.Request, name string) bool {
+func (f *GCP) serveBucketIAM(w http.ResponseWriter, r *http.Request, name string) bool {
 	if r.Method != http.MethodGet && r.Method != http.MethodPut {
 		return false
 	}
@@ -274,7 +285,7 @@ func (f *fakeGCP) serveBucketIAM(w http.ResponseWriter, r *http.Request, name st
 // or else the latest of each, a page at a time. As with GCS, the page token
 // is a position (the last name and generation listed), not an offset, so a
 // listing carries on correctly while the client deletes what it has seen.
-func (f *fakeGCP) listObjects(w http.ResponseWriter, r *http.Request, bucket string) {
+func (f *GCP) listObjects(w http.ResponseWriter, r *http.Request, bucket string) {
 	b, ok := f.buckets[bucket]
 	if !ok {
 		writeGCPError(w, http.StatusNotFound, "no such bucket")
@@ -321,9 +332,9 @@ func (f *fakeGCP) listObjects(w http.ResponseWriter, r *http.Request, bucket str
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// deleteObject deletes one generation of an object, or its latest without a
+// serveDeleteObject deletes one generation of an object, or its latest without a
 // generation.
-func (f *fakeGCP) deleteObject(w http.ResponseWriter, r *http.Request, bucket, escapedName string) {
+func (f *GCP) serveDeleteObject(w http.ResponseWriter, r *http.Request, bucket, escapedName string) {
 	b, ok := f.buckets[bucket]
 	if !ok {
 		writeGCPError(w, http.StatusNotFound, "no such bucket")
@@ -345,9 +356,9 @@ func (f *fakeGCP) deleteObject(w http.ResponseWriter, r *http.Request, bucket, e
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// addObjects adds a generation of n objects to bucket; calling it again adds
+// AddObjects adds a generation of n objects to bucket; calling it again adds
 // noncurrent generations, as in a bucket with object versioning.
-func (f *fakeGCP) addObjects(bucket string, n int) {
+func (f *GCP) AddObjects(bucket string, n int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	b := f.buckets[bucket]
@@ -362,10 +373,10 @@ func (o fakeGCSObject) less(p fakeGCSObject) bool {
 	return o.name < p.name || (o.name == p.name && o.generation < p.generation)
 }
 
-// addServiceAccounts adds service accounts the operator didn't create, as in
+// AddServiceAccounts adds service accounts the operator didn't create, as in
 // a shared project. Their emails start "ext-", so they list before the
 // operator's "gitea-" accounts.
-func (f *fakeGCP) addServiceAccounts(n int) {
+func (f *GCP) AddServiceAccounts(n int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for i := range n {
@@ -398,7 +409,7 @@ func pageWindow(n int, pageToken, pageSize string, defaultSize int) (start, end 
 }
 
 // createHMACKey issues an HMAC key for an existing service account.
-func (f *fakeGCP) createHMACKey(w http.ResponseWriter, project, email string) {
+func (f *GCP) createHMACKey(w http.ResponseWriter, project, email string) {
 	if !f.isProject(project) {
 		writeGCPError(w, http.StatusForbidden, "unknown project")
 		return
@@ -422,7 +433,7 @@ func (f *fakeGCP) createHMACKey(w http.ResponseWriter, project, email string) {
 }
 
 // hmacKeysOf returns the access IDs of a service account's keys, sorted.
-func (f *fakeGCP) hmacKeysOf(email string) []string {
+func (f *GCP) hmacKeysOf(email string) []string {
 	var ids []string
 	for id, k := range f.hmacKeys {
 		if email == "" || k.email == email {
@@ -434,7 +445,7 @@ func (f *fakeGCP) hmacKeysOf(email string) []string {
 }
 
 // listHMACKeys lists the project's HMAC keys, or a service account's.
-func (f *fakeGCP) listHMACKeys(w http.ResponseWriter, project, email string) {
+func (f *GCP) listHMACKeys(w http.ResponseWriter, project, email string) {
 	if !f.isProject(project) {
 		writeGCPError(w, http.StatusForbidden, "unknown project")
 		return
@@ -448,7 +459,7 @@ func (f *fakeGCP) listHMACKeys(w http.ResponseWriter, project, email string) {
 
 // changeHMACKey updates a key's state, or deletes it. As in GCS, only an
 // inactive key can be deleted.
-func (f *fakeGCP) changeHMACKey(w http.ResponseWriter, r *http.Request, project, accessID string) {
+func (f *GCP) changeHMACKey(w http.ResponseWriter, r *http.Request, project, accessID string) {
 	key, ok := f.hmacKeys[accessID]
 	if !f.isProject(project) || !ok {
 		writeGCPError(w, http.StatusNotFound, "no such HMAC key")
@@ -475,9 +486,9 @@ func (f *fakeGCP) changeHMACKey(w http.ResponseWriter, r *http.Request, project,
 	writeJSON(w, http.StatusOK, key.metadata(f.projectID, accessID))
 }
 
-// hmacKeyCount returns how many HMAC keys a service account has, or with ""
+// HmacKeyCount returns how many HMAC keys a service account has, or with ""
 // the whole project.
-func (f *fakeGCP) hmacKeyCount(email string) int {
+func (f *GCP) HmacKeyCount(email string) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return len(f.hmacKeysOf(email))
@@ -485,7 +496,7 @@ func (f *fakeGCP) hmacKeyCount(email string) int {
 
 // serveIAM handles projects/{project}/serviceAccounts and
 // projects/{project}/serviceAccounts/{email}.
-func (f *fakeGCP) serveIAM(w http.ResponseWriter, r *http.Request, parts []string) bool {
+func (f *GCP) serveIAM(w http.ResponseWriter, r *http.Request, parts []string) bool {
 	if len(parts) < 2 || parts[1] != "serviceAccounts" {
 		return false
 	}
@@ -522,6 +533,11 @@ func (f *fakeGCP) serveIAM(w http.ResponseWriter, r *http.Request, parts []strin
 			writeGCPError(w, http.StatusBadRequest, "accountId required")
 			return true
 		}
+		if !gcpAccountIDRE.MatchString(body.AccountID) {
+			writeGCPError(w, http.StatusBadRequest,
+				"accountId must be 6 to 30 characters matching ^[a-z](?:[-a-z0-9]{4,28}[a-z0-9])$")
+			return true
+		}
 		email := body.AccountID + "@" + f.projectID + ".iam.gserviceaccount.com"
 		if _, ok := f.serviceAccounts[email]; ok {
 			writeGCPError(w, http.StatusConflict, "service account already exists")
@@ -549,8 +565,8 @@ func (f *fakeGCP) serveIAM(w http.ResponseWriter, r *http.Request, parts []strin
 	return true
 }
 
-// members returns the members bound to role on bucket.
-func (f *fakeGCP) members(bucket, role string) []string {
+// Members returns the members bound to role on bucket.
+func (f *GCP) Members(bucket, role string) []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if b, ok := f.buckets[bucket]; ok {
@@ -559,7 +575,19 @@ func (f *fakeGCP) members(bucket, role string) []string {
 	return nil
 }
 
-func (f *fakeGCP) serviceAccountEmails() []string {
+// BucketNames returns the names of the buckets, sorted.
+func (f *GCP) BucketNames() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	names := make([]string, 0, len(f.buckets))
+	for n := range f.buckets {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names
+}
+
+func (f *GCP) ServiceAccountEmails() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	out := make([]string, 0, len(f.serviceAccounts))
@@ -569,7 +597,7 @@ func (f *fakeGCP) serviceAccountEmails() []string {
 	return out
 }
 
-func (f *fakeGCP) unhandledRequests() []string {
+func (f *GCP) UnhandledRequests() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]string(nil), f.unhandled...)

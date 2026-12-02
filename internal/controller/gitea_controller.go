@@ -950,7 +950,7 @@ MINIO_ENDPOINT=` + endPoint + `
 MINIO_SECRET_ACCESS_KEY=` + secret + `
 MINIO_LOCATION=` + region + `
 MINIO_USE_SSL=true
-MINIO_BUCKET=gitea-operator-` + gitea.Name + "-" + gitea.Namespace + "-" + gitea.Spec.Ingress.Host
+MINIO_BUCKET=` + objectBucketName(gitea)
 	}
 	return storage
 }
@@ -1566,8 +1566,7 @@ func (r *GiteaReconciler) upsertObject(ctx context.Context, gitea *hyperv1.Gitea
 		logger.Error(err, "failed to list buckets")
 		return "", "", err
 	}
-	//bucketName := "gitea-operator-" + gitea.Name + "-" + gitea.Namespace + "-" + strings.Replace(gitea.Spec.Ingress.Host, ".", "_", -1)
-	bucketName := "gitea-operator-" + gitea.Name + "-" + gitea.Namespace + "-" + gitea.Spec.Ingress.Host
+	bucketName := objectBucketName(gitea)
 	found := false
 	for _, bucket := range buckets {
 		if bucket == bucketName {
@@ -1588,7 +1587,7 @@ func (r *GiteaReconciler) upsertObject(ctx context.Context, gitea *hyperv1.Gitea
 
 	logger.Info("creating object storage")
 
-	access, secret, err = objClient.Credentials("gitea-operator-"+gitea.Name+"-"+gitea.Namespace, bucketName)
+	access, secret, err = objClient.Credentials(objectUserName(gitea), bucketName)
 	if err != nil {
 		logger.Error(err, "failed to get credentials")
 		return "", "", err
@@ -1615,9 +1614,8 @@ func (r *GiteaReconciler) upsertObject(ctx context.Context, gitea *hyperv1.Gitea
 func (r *GiteaReconciler) deleteObject(ctx context.Context, gitea *hyperv1.Gitea) error {
 	logger := log.FromContext(ctx)
 
-	//bucketName := "gitea-operator-" + gitea.Name + "-" + gitea.Namespace + "-" + strings.Replace(gitea.Spec.Ingress.Host, ".", "_", -1)
-	bucketName := "gitea-operator-" + gitea.Name + "-" + gitea.Namespace + "-" + gitea.Spec.Ingress.Host
-	userName := "gitea-operator-" + gitea.Name + "-" + gitea.Namespace
+	bucketName := objectBucketName(gitea)
+	userName := objectUserName(gitea)
 
 	// The same region and endpoint as upsertObject: without them the AWS
 	// client has no region unless AWS_REGION is set, and the delete fails.

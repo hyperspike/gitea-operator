@@ -29,6 +29,7 @@ import (
 	"github.com/testcontainers/testcontainers-go/wait"
 
 	hclient "hyperspike.io/gitea-operator/internal/client"
+	"hyperspike.io/gitea-operator/test/fakes"
 )
 
 // The object storage clients provision the bucket and credentials Gitea's
@@ -54,10 +55,6 @@ var _ = Describe("Object storage clients", Ordered, func() {
 		Expect(err).NotTo(HaveOccurred())
 		endpoint, err = ctr.PortEndpoint(ctx, "5000/tcp", "http")
 		Expect(err).NotTo(HaveOccurred())
-		// The AWS SDK addresses buckets as <bucket>.<host> unless the host
-		// is an IP address, and *.localhost doesn't resolve everywhere
-		// (macOS, for one). The port is published on the loopback address.
-		endpoint = strings.Replace(endpoint, "://localhost:", "://127.0.0.1:", 1)
 	})
 
 	Context("minio", func() {
@@ -78,12 +75,12 @@ var _ = Describe("Object storage clients", Ordered, func() {
 		})
 	})
 
-	// The detailed S3 and IAM specs run against fakeAWS (aws_test.go). This
+	// The detailed S3 and IAM specs run against fakes.AWS (aws_test.go). This
 	// one runs the client's whole lifecycle against Moto, in the operator's
 	// default region, to check the fake's model against an emulator.
 	Context("s3", func() {
 		It("provisions and removes a bucket and its user in us-east-1", func() {
-			setAWSEnv(endpoint)
+			fakes.SetAWSEnv(endpoint)
 			obj, err := hclient.NewObjectClient(context.Background(),
 				&hclient.ObjectOpts{CloudProvider: "s3", Region: "us-east-1"})
 			Expect(err).NotTo(HaveOccurred())
@@ -102,14 +99,3 @@ var _ = Describe("Object storage clients", Ordered, func() {
 		})
 	})
 })
-
-// setAWSEnv points the AWS SDK's default config, which the s3 object client
-// loads, at endpoint with static test credentials, for the current spec or
-// container.
-func setAWSEnv(endpoint string) {
-	GinkgoT().Setenv("AWS_ENDPOINT_URL", endpoint)
-	GinkgoT().Setenv("AWS_ACCESS_KEY_ID", "test")
-	GinkgoT().Setenv("AWS_SECRET_ACCESS_KEY", "test")
-	GinkgoT().Setenv("AWS_CONFIG_FILE", "/dev/null")
-	GinkgoT().Setenv("AWS_SHARED_CREDENTIALS_FILE", "/dev/null")
-}
