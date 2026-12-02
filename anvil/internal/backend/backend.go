@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package backend defines the operations gitea-spoon performs against the
+// Package backend defines the operations anvil performs against the
 // forge (Gitea or Forgejo) database. Gitea and Forgejo have diverged since the
 // Forgejo hard fork, so each is implemented in its own Go module under
 // backends/ and linked into its own binary.

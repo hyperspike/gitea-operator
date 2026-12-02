@@ -12,7 +12,7 @@ endif
 
 GO := $(shell which go)
 
-# BACKENDS are the forges gitea-spoon is built for. Each lives in its own Go
+# BACKENDS are the forges anvil is built for. Each lives in its own Go
 # module under backends/ because Gitea and Forgejo pin incompatible dependencies.
 BACKENDS := gitea forgejo
 MODULES := . $(addprefix backends/,$(BACKENDS))
@@ -24,7 +24,7 @@ BACKEND ?= gitea
 FORGEJO_VERSION ?= v17.0.2
 FORGEJO_REPO ?= https://codeberg.org/forgejo/forgejo.git
 FORGEJO_SRC := backends/forgejo/.forgejo-src
-FORGEJO_STAMP := $(FORGEJO_SRC)/.spoon-$(FORGEJO_VERSION)
+FORGEJO_STAMP := $(FORGEJO_SRC)/.anvil-$(FORGEJO_VERSION)
 
 # CONTAINER_TOOL defines the container tool to be used for building images.
 # Be aware that the target commands are only tested with Docker which is
@@ -154,10 +154,10 @@ PLATFORMS ?= linux/arm64,linux/amd64,linux/s390x,linux/ppc64le
 docker-buildx: ## Build and push docker image for the manager for cross-platform support
 	# copy existing Dockerfile and insert --platform=${BUILDPLATFORM} into Dockerfile.cross, and preserve the original Dockerfile
 	sed -e '1 s/\(^FROM\)/FROM --platform=\$$\{BUILDPLATFORM\}/; t' -e ' 1,// s//FROM --platform=\$$\{BUILDPLATFORM\}/' Dockerfile > Dockerfile.cross
-	- $(CONTAINER_TOOL) buildx create --name gitea-spoon-builder
-	$(CONTAINER_TOOL) buildx use gitea-spoon-builder
+	- $(CONTAINER_TOOL) buildx create --name anvil-builder
+	$(CONTAINER_TOOL) buildx use anvil-builder
 	- $(CONTAINER_TOOL) buildx build --push --platform=$(PLATFORMS) --build-arg BACKEND=$(BACKEND) --tag ${IMG} -f Dockerfile.cross .
-	- $(CONTAINER_TOOL) buildx rm gitea-spoon-builder
+	- $(CONTAINER_TOOL) buildx rm anvil-builder
 	rm Dockerfile.cross
 
 .PHONY: build-installer
