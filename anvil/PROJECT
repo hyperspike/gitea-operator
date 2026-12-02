@@ -5,7 +5,7 @@
 domain: hyperspike.io
 layout:
 - go.kubebuilder.io/v4
-projectName: gitea-spoon
+projectName: anvil
 repo: hyperspike.io/gitea-operator/anvil
 resources:
 - controller: true

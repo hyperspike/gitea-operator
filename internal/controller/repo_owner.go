@@ -33,8 +33,8 @@ var (
 	errTwoRepoOwners = errors.New("repo cannot be created for both user and org")
 )
 
-// repoOwner is the Gitea account a repository lives under. The account name
-// matches the name of the User or Org resource that manages it.
+// repoOwner is the Gitea account a repository lives under: the User's name,
+// or the Org's Gitea name.
 type repoOwner struct {
 	name   string
 	isUser bool
@@ -68,7 +68,7 @@ func resolveRepoOwner(ctx context.Context, c client.Client, user *hyperv1.UserRe
 		if err := c.Get(ctx, types.NamespacedName{Name: org.Name, Namespace: refNamespace(org.Namespace, ns)}, o); err != nil {
 			return owner, nil, err
 		}
-		owner = repoOwner{name: o.Name}
+		owner = repoOwner{name: o.GiteaName()}
 		instance, instanceNS, provisioned = o.Spec.Instance, o.Namespace, o.Status.Provisioned
 	default:
 		u := &hyperv1.User{}

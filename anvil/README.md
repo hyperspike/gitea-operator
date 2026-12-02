@@ -15,7 +15,7 @@ Gitea-Spoon is a sidecar controller that manages Gitea Administrative tasks. It 
 ## Gitea and Forgejo
 
 Forgejo is a hard fork of Gitea and their databases have diverged, so
-gitea-spoon is built once per forge:
+anvil is built once per forge:
 
 | Backend | Go module                   | Image tag suffix | Binary            |
 |---------|-----------------------------|------------------|-------------------|
@@ -46,7 +46,7 @@ Build both with `make build`, or one with `make manager-gitea` /
 **Build and push your image to the location specified by `IMG`:**
 
 ```sh
-make docker-build docker-push IMG=<some-registry>/gitea-spoon:tag
+make docker-build docker-push IMG=<some-registry>/anvil:tag
 ```
 
 **NOTE:** This image ought to be published in the personal registry you specified.
@@ -62,7 +62,7 @@ make install
 **Deploy the Manager to the cluster with the image specified by `IMG`:**
 
 ```sh
-make deploy IMG=<some-registry>/gitea-spoon:tag
+make deploy IMG=<some-registry>/anvil:tag
 ```
 
 > **NOTE**: If you encounter RBAC errors, you may need to grant yourself cluster-admin
@@ -103,7 +103,7 @@ Following are the steps to build the installer and distribute this project to us
 1. Build the installer for the image built and published in the registry:
 
 ```sh
-make build-installer IMG=<some-registry>/gitea-spoon:tag
+make build-installer IMG=<some-registry>/anvil:tag
 ```
 
 NOTE: The makefile target mentioned above generates an 'install.yaml'
@@ -116,7 +116,7 @@ its dependencies.
 Users can just run kubectl apply -f <URL for YAML BUNDLE> to install the project, i.e.:
 
 ```sh
-kubectl apply -f https://raw.githubusercontent.com/<org>/gitea-spoon/<tag or branch>/dist/install.yaml
+kubectl apply -f https://raw.githubusercontent.com/<org>/gitea-operator/<tag or branch>/anvil/dist/install.yaml
 ```
 
 ## Contributing

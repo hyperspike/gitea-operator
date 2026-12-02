@@ -98,6 +98,11 @@ func (f *fakeGitea) writes() []fakeRequest {
 	return out
 }
 
+const (
+	getWidgets   = "GET /api/v1/repos/alice/widgets"
+	patchWidgets = "PATCH /api/v1/repos/alice/widgets"
+)
+
 var _ = Describe("Repo owner Gitea calls", func() {
 	ctx := context.Background()
 	alice := repoOwner{name: "alice", isUser: true}
@@ -160,7 +165,7 @@ var _ = Describe("Repo owner Gitea calls", func() {
 
 		It("leaves an up-to-date repo alone", func() {
 			f := newFakeGitea(map[string]fakeResponse{
-				"GET /api/v1/repos/alice/widgets": {http.StatusOK, g.Repository{Name: testRepoName, Description: "things", Private: true}},
+				getWidgets: {http.StatusOK, g.Repository{Name: testRepoName, Description: "things", Private: true}},
 			})
 			defer f.Close()
 
@@ -170,8 +175,8 @@ var _ = Describe("Repo owner Gitea calls", func() {
 
 		It("edits a repo whose description or visibility drifted", func() {
 			f := newFakeGitea(map[string]fakeResponse{
-				"GET /api/v1/repos/alice/widgets":   {http.StatusOK, g.Repository{Name: testRepoName, Description: "old"}},
-				"PATCH /api/v1/repos/alice/widgets": {http.StatusOK, g.Repository{Name: testRepoName}},
+				getWidgets:   {http.StatusOK, g.Repository{Name: testRepoName, Description: "old"}},
+				patchWidgets: {http.StatusOK, g.Repository{Name: testRepoName}},
 			})
 			defer f.Close()
 
@@ -179,14 +184,84 @@ var _ = Describe("Repo owner Gitea calls", func() {
 
 			w := f.writes()
 			Expect(w).To(HaveLen(1))
-			Expect(w[0].route).To(Equal("PATCH /api/v1/repos/alice/widgets"))
+			Expect(w[0].route).To(Equal(patchWidgets))
 			Expect(w[0].body).To(HaveKeyWithValue("description", "new"))
 			Expect(w[0].body).To(HaveKeyWithValue("private", true))
 		})
 
+		It("sends only the fields that drifted", func() {
+			f := newFakeGitea(map[string]fakeResponse{
+				getWidgets:   {http.StatusOK, g.Repository{Name: testRepoName, Description: "stale", Private: true}},
+				patchWidgets: {http.StatusOK, g.Repository{Name: testRepoName}},
+			})
+			defer f.Close()
+
+			Expect(ensureRepo(ctx, f.client(), alice, repo("new", true))).To(Succeed())
+
+			w := f.writes()
+			Expect(w).To(HaveLen(1))
+			Expect(setFields(w[0].body)).To(Equal(map[string]any{"description": "new"}))
+		})
+
+		It("archives and unarchives a repo", func() {
+			f := newFakeGitea(map[string]fakeResponse{
+				getWidgets:   {http.StatusOK, g.Repository{Name: testRepoName, Description: "things"}},
+				patchWidgets: {http.StatusOK, g.Repository{Name: testRepoName}},
+			})
+			defer f.Close()
+			r := repo("things", false)
+			r.Spec.Archived = true
+
+			Expect(ensureRepo(ctx, f.client(), alice, r)).To(Succeed())
+			Expect(f.writes()).To(HaveLen(1))
+			Expect(setFields(f.writes()[0].body)).To(Equal(map[string]any{"archived": true}))
+
+			f2 := newFakeGitea(map[string]fakeResponse{
+				getWidgets:   {http.StatusOK, g.Repository{Name: testRepoName, Description: "things", Archived: true}},
+				patchWidgets: {http.StatusOK, g.Repository{Name: testRepoName}},
+			})
+			defer f2.Close()
+			Expect(ensureRepo(ctx, f2.client(), alice, repo("things", false))).To(Succeed())
+			Expect(setFields(f2.writes()[0].body)).To(Equal(map[string]any{"archived": false}))
+		})
+
+		It("creates a repo archived by archiving it after creation", func() {
+			f := newFakeGitea(map[string]fakeResponse{
+				"POST /api/v1/admin/users/alice/repos": {http.StatusCreated, g.Repository{Name: testRepoName}},
+				patchWidgets:                           {http.StatusOK, g.Repository{Name: testRepoName}},
+			})
+			defer f.Close()
+			r := repo("", false)
+			r.Spec.Archived = true
+
+			Expect(ensureRepo(ctx, f.client(), alice, r)).To(Succeed())
+			w := f.writes()
+			Expect(w).To(HaveLen(2))
+			Expect(w[1].route).To(Equal(patchWidgets))
+			Expect(setFields(w[1].body)).To(Equal(map[string]any{"archived": true}))
+		})
+
+		It("uses spec.name as the repository's name in Gitea", func() {
+			f := newFakeGitea(map[string]fakeResponse{
+				"POST /api/v1/orgs/acme/repos": {http.StatusCreated, g.Repository{Name: "docs"}},
+			})
+			defer f.Close()
+			r := repo("", false)
+			r.Name = "acme-docs"
+			r.Spec.Name = "docs"
+
+			Expect(ensureRepo(ctx, f.client(), acme, r)).To(Succeed())
+			w := f.writes()
+			Expect(w).To(HaveLen(1))
+			Expect(w[0].body).To(HaveKeyWithValue("name", "docs"))
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			Expect(f.requests[0].route).To(Equal("GET /api/v1/repos/acme/docs"))
+		})
+
 		It("does not create a repo when the lookup fails for another reason", func() {
 			f := newFakeGitea(map[string]fakeResponse{
-				"GET /api/v1/repos/alice/widgets": {http.StatusInternalServerError, map[string]string{"message": "boom"}},
+				getWidgets: {http.StatusInternalServerError, map[string]string{"message": "boom"}},
 			})
 			defer f.Close()
 
@@ -214,3 +289,16 @@ var _ = Describe("Repo owner Gitea calls", func() {
 		})
 	})
 })
+
+// setFields drops the null fields the SDK sends on every edit, leaving the
+// ones the request actually sets.
+func setFields(body any) map[string]any {
+	out := map[string]any{}
+	m, _ := body.(map[string]any)
+	for k, v := range m {
+		if v != nil {
+			out[k] = v
+		}
+	}
+	return out
+}

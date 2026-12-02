@@ -82,6 +82,14 @@ spec:
               location:
                 description: The physical location of the org, if any
                 type: string
+              name:
+                description: |-
+                  Name is the organization's name in Gitea. It defaults to
+                  metadata.name; set it when the Gitea name isn't a valid Kubernetes name
+                  (for example, it has capital letters). It can't change after creation.
+                maxLength: 40
+                pattern: ^[a-zA-Z0-9_.-]+$
+                type: string
               teams:
                 description: users list to
                 items:
@@ -197,6 +205,11 @@ spec:
             - provisioned
             type: object
         type: object
+        x-kubernetes-validations:
+        - message: the Gitea name (spec.name, or metadata.name when unset) is immutable
+          rule: '(has(self.spec) && has(self.spec.name) && self.spec.name != ''''
+            ? self.spec.name : self.metadata.name) == (has(oldSelf.spec) && has(oldSelf.spec.name)
+            && oldSelf.spec.name != '''' ? oldSelf.spec.name : oldSelf.metadata.name)'
     served: true
     storage: true
     subresources:

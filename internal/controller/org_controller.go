@@ -128,10 +128,10 @@ func (r *OrgReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 		return ctrl.Result{}, err
 	}
 	if created {
-		r.Recorder.Eventf(org, nil, corev1.EventTypeNormal, "Created", "Create", "created org %s in Gitea", org.Name)
+		r.Recorder.Eventf(org, nil, corev1.EventTypeNormal, "Created", "Create", "created org %s in Gitea", org.GiteaName())
 	}
 	if updated {
-		r.Recorder.Eventf(org, nil, corev1.EventTypeNormal, "Updated", "Update", "updated org %s in Gitea", org.Name)
+		r.Recorder.Eventf(org, nil, corev1.EventTypeNormal, "Updated", "Update", "updated org %s in Gitea", org.GiteaName())
 	}
 	// Mark the org provisioned before touching teams, so repos owned by it
 	// can proceed even if a team is waiting on a missing user.
@@ -210,10 +210,10 @@ func (r *OrgReconciler) upsertOrg(org *hyperv1.Org, gitea *hyperv1.Gitea) (creat
 	vis := orgVisibility(org.Spec.Visibility)
 	website := org.Spec.Website
 	if website == "" && gitea.Spec.Ingress.Host != "" {
-		website = "https://" + gitea.Spec.Ingress.Host + "/" + org.Name
+		website = "https://" + gitea.Spec.Ingress.Host + "/" + org.GiteaName()
 	}
 	want := &g.Organization{
-		Name:        org.Name,
+		Name:        org.GiteaName(),
 		FullName:    org.Spec.FullName,
 		Description: org.Spec.Description,
 		Website:     website,
@@ -221,12 +221,12 @@ func (r *OrgReconciler) upsertOrg(org *hyperv1.Org, gitea *hyperv1.Gitea) (creat
 		Visibility:  string(vis),
 	}
 
-	existing, resp, err := r.h.GetOrg(org.Name)
+	existing, resp, err := r.h.GetOrg(org.GiteaName())
 	if err == nil {
 		if compare(want, existing) {
 			return false, false, nil
 		}
-		_, err = r.h.EditOrg(org.Name, g.EditOrgOption{
+		_, err = r.h.EditOrg(org.GiteaName(), g.EditOrgOption{
 			FullName:    org.Spec.FullName,
 			Description: org.Spec.Description,
 			Website:     website,
@@ -239,7 +239,7 @@ func (r *OrgReconciler) upsertOrg(org *hyperv1.Org, gitea *hyperv1.Gitea) (creat
 		return false, false, err
 	}
 	_, _, err = r.h.CreateOrg(g.CreateOrgOption{
-		Name:        org.Name,
+		Name:        org.GiteaName(),
 		FullName:    org.Spec.FullName,
 		Description: org.Spec.Description,
 		Website:     website,
@@ -280,7 +280,7 @@ func (r *OrgReconciler) listTeams(orgName string) ([]*g.Team, error) {
 // org to resolve (such as a member that doesn't exist yet); err is reserved
 // for failures worth retrying.
 func (r *OrgReconciler) reconcileTeams(ctx context.Context, org *hyperv1.Org) ([]string, error) {
-	teams, err := r.listTeams(org.Name)
+	teams, err := r.listTeams(org.GiteaName())
 	if err != nil {
 		return nil, err
 	}
@@ -352,7 +352,7 @@ func (r *OrgReconciler) upsertTeam(ctx context.Context, org *hyperv1.Org, team *
 	var id int64
 	switch {
 	case existing == nil:
-		t, _, err := r.h.CreateTeam(org.Name, g.CreateTeamOption{
+		t, _, err := r.h.CreateTeam(org.GiteaName(), g.CreateTeamOption{
 			Name:                    team.Name,
 			Description:             team.Description,
 			CanCreateOrgRepo:        team.CreateOrgRepo,
@@ -453,7 +453,7 @@ func (r *OrgReconciler) reconcileMembers(ctx context.Context, org *hyperv1.Org, 
 // deleteOrg deletes the org from Gitea, treating an already-missing org as
 // success.
 func (r *OrgReconciler) deleteOrg(org *hyperv1.Org) error {
-	resp, err := r.h.DeleteOrg(org.Name)
+	resp, err := r.h.DeleteOrg(org.GiteaName())
 	if err != nil && resp != nil && resp.StatusCode == http.StatusNotFound {
 		return nil
 	}
