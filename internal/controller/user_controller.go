@@ -134,7 +134,7 @@ func (r *UserReconciler) password(ctx context.Context, user *hyperv1.User) (stri
 			if err != nil {
 				return "", err
 			}
-			secret.Data[user.Spec.Password.Key] = []byte(pw)
+			secret.Data = map[string][]byte{user.Spec.Password.Key: []byte(pw)}
 			if err := r.Create(ctx, secret); err != nil {
 				return "", err
 			}

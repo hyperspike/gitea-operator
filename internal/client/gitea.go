@@ -29,6 +29,17 @@ type Client struct {
 	token      string
 }
 
+// ServiceURL returns the base URL the operator reaches a Gitea instance at:
+// its in-cluster Service. It is a variable so integration tests can point the
+// controllers at a forge running outside a cluster.
+var ServiceURL = func(git *hyperv1.Gitea) string {
+	scheme := "http://"
+	if git.Spec.TLS {
+		scheme = "https://"
+	}
+	return scheme + git.Name + "." + git.Namespace + ".svc"
+}
+
 func BuildFromOrg(ctx context.Context, r rclient.Client, instance *hyperv1.OrgRef, ns string) (*Client, *hyperv1.Gitea, *hyperv1.Org, error) {
 	logger := log.FromContext(ctx)
 	if instance == nil {
@@ -69,9 +80,8 @@ func Build(ctx context.Context, r rclient.Client, instance *hyperv1.InstanceType
 	}
 	var err error
 	c := Client{}
-	url := "http://" + git.Name + "." + git.Namespace + ".svc"
+	url := ServiceURL(git)
 	if git.Spec.TLS {
-		url = "https://" + git.Name + "." + git.Namespace + ".svc"
 		c.CA, err = getCACertificate(ctx, r, git)
 		if err != nil {
 			logger.Error(err, "failed to get ca certificate")
