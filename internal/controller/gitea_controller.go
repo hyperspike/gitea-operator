@@ -116,6 +116,18 @@ type GiteaReconciler struct {
 	// OperatorNamespace is the namespace this operator runs in. Gitea's
 	// NetworkPolicy admits it, since the operator calls Gitea's API.
 	OperatorNamespace string
+	// NewObjectClient builds the client that provisions a Gitea's object
+	// storage bucket and credentials. When nil, hclient.NewObjectClient is
+	// used; tests set it to return a mock.
+	NewObjectClient func(ctx context.Context, opts *hclient.ObjectOpts) (hclient.ObjectClient, error)
+}
+
+// objectClient builds the object storage client for opts.
+func (r *GiteaReconciler) objectClient(ctx context.Context, opts *hclient.ObjectOpts) (hclient.ObjectClient, error) {
+	if r.NewObjectClient != nil {
+		return r.NewObjectClient(ctx, opts)
+	}
+	return hclient.NewObjectClient(ctx, opts)
 }
 
 // +kubebuilder:rbac:groups=hyperspike.io,resources=gitea,verbs=get;list;watch;create;update;patch;delete
@@ -924,17 +936,7 @@ HOST=rediss+cluster://:` + password + "@" + gitea.Name + "-valkey." + gitea.Name
 func storageSvc(gitea *hyperv1.Gitea, access, secret string) string {
 	storage := `TYPE=local`
 	if gitea.Spec.ObjectStorage != nil {
-		region := gitea.Spec.ObjectStorage.Region
-		if region == "" && gitea.Spec.ObjectStorage.Type == GCS {
-			region = "auto"
-		}
-		if region == "" && gitea.Spec.ObjectStorage.Type == S3 {
-			if os.Getenv("AWS_REGION") != "" {
-				region = os.Getenv("AWS_REGION")
-			} else {
-				region = "us-east-1"
-			}
-		}
+		region := objectStorageRegion(gitea)
 		endPoint := gitea.Spec.ObjectStorage.Endpoint
 		if endPoint == "" && gitea.Spec.ObjectStorage.Type == GCS {
 			endPoint = "storage.googleapis.com"
@@ -1518,30 +1520,43 @@ func matchSecrets(base, match corev1.Secret) bool {
 	return true
 }
 
+// objectStorageRegion returns the object storage region: the spec's, or for
+// GCS "auto", and for S3 AWS_REGION or else us-east-1.
+func objectStorageRegion(gitea *hyperv1.Gitea) string {
+	region := gitea.Spec.ObjectStorage.Region
+	if region != "" {
+		return region
+	}
+	switch gitea.Spec.ObjectStorage.Type {
+	case GCS:
+		return "auto"
+	case S3:
+		if env := os.Getenv("AWS_REGION"); env != "" {
+			return env
+		}
+		return "us-east-1"
+	}
+	return ""
+}
+
+// objectStorageOpts returns the options the object storage client is built
+// with, so provisioning and cleanup reach the same place.
+func objectStorageOpts(gitea *hyperv1.Gitea) *hclient.ObjectOpts {
+	endpoint := gitea.Spec.ObjectStorage.Endpoint
+	if endpoint == "" && gitea.Spec.ObjectStorage.Type == GCS {
+		endpoint = "storage.googleapis.com"
+	}
+	return &hclient.ObjectOpts{
+		Endpoint:      endpoint,
+		CloudProvider: gitea.Spec.ObjectStorage.Type,
+		Region:        objectStorageRegion(gitea),
+	}
+}
+
 func (r *GiteaReconciler) upsertObject(ctx context.Context, gitea *hyperv1.Gitea) (string, string, error) {
 	logger := log.FromContext(ctx)
 
-	endPoint := gitea.Spec.ObjectStorage.Endpoint
-	if endPoint == "" && gitea.Spec.ObjectStorage.Type == GCS {
-		endPoint = "storage.googleapis.com"
-	}
-	region := gitea.Spec.ObjectStorage.Region
-	if region == "" && gitea.Spec.ObjectStorage.Type == GCS {
-		region = "auto"
-	}
-	if region == "" && gitea.Spec.ObjectStorage.Type == S3 {
-		if os.Getenv("AWS_REGION") != "" {
-			region = os.Getenv("AWS_REGION")
-		} else {
-			region = "us-east-1"
-		}
-	}
-
-	objClient, err := hclient.NewObjectClient(ctx, &hclient.ObjectOpts{
-		Endpoint:      endPoint,
-		CloudProvider: gitea.Spec.ObjectStorage.Type,
-		Region:        region,
-	})
+	objClient, err := r.objectClient(ctx, objectStorageOpts(gitea))
 	if err != nil {
 		logger.Error(err, "failed to create object client")
 		return "", "", err
@@ -1604,10 +1619,9 @@ func (r *GiteaReconciler) deleteObject(ctx context.Context, gitea *hyperv1.Gitea
 	bucketName := "gitea-operator-" + gitea.Name + "-" + gitea.Namespace + "-" + gitea.Spec.Ingress.Host
 	userName := "gitea-operator-" + gitea.Name + "-" + gitea.Namespace
 
-	objClient, err := hclient.NewObjectClient(ctx, &hclient.ObjectOpts{
-		Endpoint:      gitea.Spec.ObjectStorage.Endpoint,
-		CloudProvider: gitea.Spec.ObjectStorage.Type,
-	})
+	// The same region and endpoint as upsertObject: without them the AWS
+	// client has no region unless AWS_REGION is set, and the delete fails.
+	objClient, err := r.objectClient(ctx, objectStorageOpts(gitea))
 	if err != nil {
 		logger.Error(err, "failed to create object client")
 		return err

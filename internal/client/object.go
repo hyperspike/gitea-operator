@@ -17,6 +17,7 @@ import (
 	iamtypes "github.com/aws/aws-sdk-go-v2/service/iam/types"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/smithy-go"
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
@@ -237,16 +238,9 @@ func (aws *AWSObjectClient) Provider() string {
 func (aws *AWSObjectClient) Credentials(userName, bucketName string) (string, string, error) {
 	// Create User, and Policy in AWS
 	// Create a user
-	users, err := aws.iam.ListUsers(aws.ctx, &iam.ListUsersInput{})
+	found, err := aws.userExists(userName)
 	if err != nil {
 		return "", "", err
-	}
-	found := false
-	for _, user := range users.Users {
-		if *user.UserName == userName {
-			found = true
-			break
-		}
 	}
 	if !found {
 		_, err := aws.iam.CreateUser(aws.ctx, &iam.CreateUserInput{
@@ -274,18 +268,11 @@ func (aws *AWSObjectClient) Credentials(userName, bucketName string) (string, st
         }
     ]
 }`, bucketName, bucketName)
-	policies, err := aws.iam.ListPolicies(aws.ctx, &iam.ListPoliciesInput{})
+	policyArn, err := aws.localPolicyArn(userName)
 	if err != nil {
 		return "", "", err
 	}
-	found = false
-	for _, p := range policies.Policies {
-		if *p.PolicyName == userName {
-			found = true
-			break
-		}
-	}
-	if !found {
+	if policyArn == "" {
 		p, err := aws.iam.CreatePolicy(aws.ctx, &iam.CreatePolicyInput{
 			PolicyName:     &userName,
 			PolicyDocument: &policy,
@@ -312,19 +299,47 @@ func (aws *AWSObjectClient) Credentials(userName, bucketName string) (string, st
 	return *key.AccessKey.AccessKeyId, *key.AccessKey.SecretAccessKey, nil
 }
 
+// userExists reports whether the IAM user exists. ListUsers returns at most
+// 100 users a page by default, so every page is read.
+func (aws *AWSObjectClient) userExists(userName string) (bool, error) {
+	pages := iam.NewListUsersPaginator(aws.iam, &iam.ListUsersInput{})
+	for pages.HasMorePages() {
+		page, err := pages.NextPage(aws.ctx)
+		if err != nil {
+			return false, err
+		}
+		for _, u := range page.Users {
+			if u.UserName != nil && *u.UserName == userName {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+// localPolicyArn returns the ARN of the account's own policy named name, or
+// "" if there is none. It lists only the account's policies, not AWS managed
+// ones, and reads every page.
+func (aws *AWSObjectClient) localPolicyArn(name string) (string, error) {
+	pages := iam.NewListPoliciesPaginator(aws.iam, &iam.ListPoliciesInput{Scope: iamtypes.PolicyScopeTypeLocal})
+	for pages.HasMorePages() {
+		page, err := pages.NextPage(aws.ctx)
+		if err != nil {
+			return "", err
+		}
+		for _, p := range page.Policies {
+			if p.PolicyName != nil && *p.PolicyName == name && p.Arn != nil {
+				return *p.Arn, nil
+			}
+		}
+	}
+	return "", nil
+}
+
 func (aws *AWSObjectClient) DeleteUser(userName string) error {
-	ret, err := aws.iam.ListPolicies(aws.ctx, &iam.ListPoliciesInput{
-		Scope: iamtypes.PolicyScopeTypeLocal,
-	})
+	policyArn, err := aws.localPolicyArn(userName)
 	if err != nil {
 		return err
-	}
-	policyArn := ""
-	for _, p := range ret.Policies {
-		if *p.PolicyName == userName {
-			policyArn = *p.Arn
-			break
-		}
 	}
 	var awsErr *iamtypes.NoSuchEntityException
 	if policyArn != "" {
@@ -387,43 +402,55 @@ func (aws *AWSObjectClient) ListBuckets() ([]string, error) {
 
 func (aws *AWSObjectClient) CreateBucket(bucketName string) error {
 	// Create a bucket in AWS
-	_, err := aws.svc.CreateBucket(aws.ctx, &s3.CreateBucketInput{
-		Bucket: &bucketName,
-		CreateBucketConfiguration: &types.CreateBucketConfiguration{
+	input := &s3.CreateBucketInput{Bucket: &bucketName}
+	// us-east-1 is S3's default location and is rejected as a
+	// LocationConstraint; buckets there are created without one.
+	if aws.region != "" && aws.region != "us-east-1" {
+		input.CreateBucketConfiguration = &types.CreateBucketConfiguration{
 			LocationConstraint: types.BucketLocationConstraint(aws.region),
-		},
-	})
+		}
+	}
+	_, err := aws.svc.CreateBucket(aws.ctx, input)
 	if err != nil {
 		return err
 	}
 	return nil
 }
 
+// DeleteBucket empties the bucket and deletes it. A bucket that doesn't exist
+// is already deleted, so it isn't an error, as with DeleteUser.
 func (aws *AWSObjectClient) DeleteBucket(bucketName string) error {
-	// Delete all objects in the bucket
-	objects, err := aws.svc.ListObjectsV2(aws.ctx, &s3.ListObjectsV2Input{
-		Bucket: &bucketName,
-	})
-	if err != nil {
-		return err
-	}
-	for _, obj := range objects.Contents {
-		_, err := aws.svc.DeleteObject(aws.ctx, &s3.DeleteObjectInput{
-			Bucket: &bucketName,
-			Key:    obj.Key,
-		})
+	// ListObjectsV2 returns at most 1000 keys a page.
+	pages := s3.NewListObjectsV2Paginator(aws.svc, &s3.ListObjectsV2Input{Bucket: &bucketName})
+	for pages.HasMorePages() {
+		page, err := pages.NextPage(aws.ctx)
+		if isNoSuchBucket(err) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
+		for _, obj := range page.Contents {
+			if _, err := aws.svc.DeleteObject(aws.ctx, &s3.DeleteObjectInput{
+				Bucket: &bucketName,
+				Key:    obj.Key,
+			}); err != nil {
+				return err
+			}
+		}
 	}
-	// Delete a bucket in AWS
-	_, err = aws.svc.DeleteBucket(aws.ctx, &s3.DeleteBucketInput{
-		Bucket: &bucketName,
-	})
-	if err != nil {
-		return err
+	_, err := aws.svc.DeleteBucket(aws.ctx, &s3.DeleteBucketInput{Bucket: &bucketName})
+	if isNoSuchBucket(err) {
+		return nil
 	}
-	return nil
+	return err
+}
+
+// isNoSuchBucket reports whether err is S3's NoSuchBucket. Only some
+// operations model it as types.NoSuchBucket, so the error code is checked.
+func isNoSuchBucket(err error) bool {
+	var apiErr smithy.APIError
+	return errors.As(err, &apiErr) && apiErr.ErrorCode() == "NoSuchBucket"
 }
 
 type MinioObjectClient struct {

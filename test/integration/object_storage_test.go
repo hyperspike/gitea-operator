@@ -32,10 +32,11 @@ import (
 )
 
 // The object storage clients provision the bucket and credentials Gitea's
-// objectStorage uses. One Moto server stands in for AWS S3 and IAM, and for
-// the S3-compatible store the minio provider talks to: MinIO no longer
-// publishes container images, and that provider only uses the S3 bucket API.
-// GCS runs against an in-process fake; see gcs_test.go.
+// objectStorage uses. A Moto server stands in for the S3-compatible store the
+// minio provider talks to (MinIO no longer publishes container images, and
+// that provider only uses the S3 bucket API), and checks the s3 provider
+// end to end. The s3 and gcs providers are tested in detail against
+// in-process fakes; see aws_test.go and gcs_test.go.
 var _ = Describe("Object storage clients", Ordered, func() {
 	var endpoint string
 
@@ -73,49 +74,38 @@ var _ = Describe("Object storage clients", Ordered, func() {
 		})
 	})
 
-	Context("s3", Ordered, func() {
-		const region = "eu-west-1"
-		var obj hclient.ObjectClient
-
-		BeforeAll(func() {
-			// The AWS client loads the SDK's default config, so point it at
-			// Moto the way a user would point it at another endpoint.
-			GinkgoT().Setenv("AWS_ENDPOINT_URL", endpoint)
-			GinkgoT().Setenv("AWS_ACCESS_KEY_ID", "test")
-			GinkgoT().Setenv("AWS_SECRET_ACCESS_KEY", "test")
-			GinkgoT().Setenv("AWS_CONFIG_FILE", "/dev/null")
-			GinkgoT().Setenv("AWS_SHARED_CREDENTIALS_FILE", "/dev/null")
-
-			var err error
-			obj, err = hclient.NewObjectClient(context.Background(), &hclient.ObjectOpts{CloudProvider: "s3", Region: region})
+	// The detailed S3 and IAM specs run against fakeAWS (aws_test.go). This
+	// one runs the client's whole lifecycle against Moto, in the operator's
+	// default region, to check the fake's model against an emulator.
+	Context("s3", func() {
+		It("provisions and removes a bucket and its user in us-east-1", func() {
+			setAWSEnv(endpoint)
+			obj, err := hclient.NewObjectClient(context.Background(),
+				&hclient.ObjectOpts{CloudProvider: "s3", Region: "us-east-1"})
 			Expect(err).NotTo(HaveOccurred())
-		})
 
-		It("creates and lists a bucket", func() {
-			Expect(obj.Provider()).To(Equal("aws"))
-			Expect(obj.CreateBucket("gitea-it")).To(Succeed())
-			Expect(obj.ListBuckets()).To(ContainElement("gitea-it"))
-		})
-
-		It("issues credentials for a bucket user, and reuses the user", func() {
-			id, secret, err := obj.Credentials("gitea-it", "gitea-it")
+			Expect(obj.CreateBucket("gitea-moto")).To(Succeed())
+			Expect(obj.ListBuckets()).To(ContainElement("gitea-moto"))
+			id, secret, err := obj.Credentials("gitea-moto", "gitea-moto")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(id).NotTo(BeEmpty())
 			Expect(secret).NotTo(BeEmpty())
-
-			// A second call, as on a later reconcile, finds the user and
-			// policy instead of failing to create them again.
-			id2, _, err := obj.Credentials("gitea-it", "gitea-it")
+			_, _, err = obj.Credentials("gitea-moto", "gitea-moto")
 			Expect(err).NotTo(HaveOccurred())
-			Expect(id2).NotTo(BeEmpty())
-		})
-
-		It("deletes the user and the bucket", func() {
-			Expect(obj.DeleteUser("gitea-it")).To(Succeed())
-			// Deleting a user that is already gone is not an error.
-			Expect(obj.DeleteUser("gitea-it")).To(Succeed())
-			Expect(obj.DeleteBucket("gitea-it")).To(Succeed())
-			Expect(obj.ListBuckets()).NotTo(ContainElement("gitea-it"))
+			Expect(obj.DeleteUser("gitea-moto")).To(Succeed())
+			Expect(obj.DeleteBucket("gitea-moto")).To(Succeed())
+			Expect(obj.ListBuckets()).NotTo(ContainElement("gitea-moto"))
 		})
 	})
 })
+
+// setAWSEnv points the AWS SDK's default config, which the s3 object client
+// loads, at endpoint with static test credentials, for the current spec or
+// container.
+func setAWSEnv(endpoint string) {
+	GinkgoT().Setenv("AWS_ENDPOINT_URL", endpoint)
+	GinkgoT().Setenv("AWS_ACCESS_KEY_ID", "test")
+	GinkgoT().Setenv("AWS_SECRET_ACCESS_KEY", "test")
+	GinkgoT().Setenv("AWS_CONFIG_FILE", "/dev/null")
+	GinkgoT().Setenv("AWS_SHARED_CREDENTIALS_FILE", "/dev/null")
+}
