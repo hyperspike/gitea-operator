@@ -17,6 +17,9 @@ limitations under the License.
 package main
 
 import (
+	"os"
+	"strings"
+
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/rest"
 )
@@ -44,4 +47,20 @@ func servesGroup(dc discovery.ServerGroupsInterface, group string) (bool, error)
 		}
 	}
 	return false, nil
+}
+
+// serviceAccountNamespaceFile holds the namespace of the pod's service account.
+const serviceAccountNamespaceFile = "/var/run/secrets/kubernetes.io/serviceaccount/namespace"
+
+// operatorNamespace returns the namespace the operator runs in: POD_NAMESPACE,
+// then the service account's namespace. It is empty when running outside a
+// cluster.
+func operatorNamespace() string {
+	if ns := os.Getenv("POD_NAMESPACE"); ns != "" {
+		return ns
+	}
+	if b, err := os.ReadFile(serviceAccountNamespaceFile); err == nil {
+		return strings.TrimSpace(string(b))
+	}
+	return ""
 }

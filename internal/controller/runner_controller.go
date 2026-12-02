@@ -325,7 +325,10 @@ func runnerStatefulSet(runner *hyperv1.Runner, instanceUrl, instanceName string)
 			},
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{
-					Labels: labels(runner.Name),
+					// The role label tells runner pods apart from Gitea pods, which
+					// share the app.kubernetes.io labels; Gitea's NetworkPolicy
+					// admits it. It isn't in the selector, which is immutable.
+					Labels: runnerPodLabels(runner),
 				},
 				Spec: pod,
 			},
@@ -568,4 +571,11 @@ func (r *RunnerReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&hyperv1.Runner{}).
 		Complete(r)
+}
+
+// runnerPodLabels labels runner pods: the selector labels plus their role.
+func runnerPodLabels(runner *hyperv1.Runner) map[string]string {
+	l := labels(runner.Name)
+	l[roleLabel] = roleRunner
+	return l
 }
