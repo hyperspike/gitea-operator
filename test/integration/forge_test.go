@@ -137,6 +137,25 @@ func (f *forge) admin(ctx context.Context, args ...string) (string, error) {
 	return string(b), nil
 }
 
+// runScript runs script with bash in the forge container as the git user,
+// with env added to the container's environment, and returns its output.
+func (f *forge) runScript(ctx context.Context, script string, env ...string) (string, error) {
+	const path = "/tmp/run.sh"
+	if err := f.container.CopyToContainer(ctx, []byte(script), path, 0o755); err != nil {
+		return "", err
+	}
+	code, out, err := f.container.Exec(ctx, []string{"bash", path},
+		tcexec.Multiplexed(), tcexec.WithUser("git"), tcexec.WithEnv(env))
+	if err != nil {
+		return "", err
+	}
+	b, _ := io.ReadAll(out)
+	if code != 0 {
+		return string(b), fmt.Errorf("script exited %d", code)
+	}
+	return string(b), nil
+}
+
 func (f *forge) terminate(ctx context.Context) {
 	if f != nil && f.container != nil {
 		_ = f.container.Terminate(ctx)
