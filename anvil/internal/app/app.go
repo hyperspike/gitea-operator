@@ -29,6 +29,7 @@ import (
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
 
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -42,6 +43,7 @@ import (
 	"hyperspike.io/gitea-operator/anvil/internal/backend"
 	"hyperspike.io/gitea-operator/anvil/internal/controller"
 	"hyperspike.io/gitea-operator/anvil/internal/local"
+	"hyperspike.io/gitea-operator/anvil/internal/restart"
 	hyperv1 "hyperspike.io/gitea-operator/api/v1"
 	// +kubebuilder:scaffold:imports
 )
@@ -67,6 +69,9 @@ const (
 	// namespaceEnv is the pod's namespace, set by the operator through the
 	// downward API.
 	namespaceEnv = "POD_NAMESPACE"
+	// podNameEnv is this pod's name. anvil deletes the pod to restart the
+	// forge after changing a login source's provider settings.
+	podNameEnv = "POD_NAME"
 	// serviceAccountNamespace is the fallback when namespaceEnv is unset.
 	serviceAccountNamespace = "/var/run/secrets/kubernetes.io/serviceaccount/namespace"
 )
@@ -190,11 +195,23 @@ func Run(b backend.Backend) {
 		os.Exit(1)
 	}
 
+	var restarter controller.Restarter
+	if pod := os.Getenv(podNameEnv); pod != "" {
+		restarter = &restart.PodRestarter{
+			Client: mgr.GetClient(),
+			Pod:    types.NamespacedName{Name: pod, Namespace: namespace},
+			Delay:  restart.DefaultDelay,
+		}
+	} else {
+		setupLog.Info(podNameEnv + " is not set; restart the forge yourself after changing an Auth's provider settings")
+	}
+
 	if err = (&controller.AuthReconciler{
-		Client:   mgr.GetClient(),
-		Scheme:   mgr.GetScheme(),
-		Backend:  b,
-		Instance: instance,
+		Client:    mgr.GetClient(),
+		Scheme:    mgr.GetScheme(),
+		Backend:   b,
+		Instance:  instance,
+		Restarter: restarter,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "Auth")
 		os.Exit(1)

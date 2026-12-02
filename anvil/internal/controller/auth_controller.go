@@ -51,6 +51,15 @@ type AuthReconciler struct {
 	// Auth in the namespace, which is only safe with one instance per
 	// namespace.
 	Instance string
+	// Restarter restarts the forge after a login source's provider settings
+	// change, since the running forge keeps the settings it registered the
+	// provider with. Nil only logs that a restart is needed.
+	Restarter Restarter
+}
+
+// Restarter restarts the forge; reason names the login source that needs it.
+type Restarter interface {
+	Restart(reason string)
 }
 
 const authFinalizer = "auth.hyperspike.io/finalizer"
@@ -71,6 +80,7 @@ const (
 // +kubebuilder:rbac:groups=hyperspike.io,resources=auths/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=hyperspike.io,resources=auths/finalizers,verbs=update
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch
+// +kubebuilder:rbac:groups="",resources=pods,verbs=delete
 
 // Reconcile creates or updates the login source for an Auth, and deletes it
 // when the Auth is deleted. The source is identified by the Auth's name.
@@ -160,7 +170,7 @@ func (r *AuthReconciler) ensureSource(ctx context.Context, auth *hyperv1.Auth) (
 	if err := r.Backend.InitDB(ctx); err != nil {
 		return 0, reasonDatabaseError, err
 	}
-	id, changed, err := r.Backend.EnsureOAuth2Source(ctx, backend.OAuth2Source{
+	id, change, err := r.Backend.EnsureOAuth2Source(ctx, backend.OAuth2Source{
 		Name:             auth.Name,
 		Provider:         auth.Spec.Provider,
 		ClientID:         clientID,
@@ -178,8 +188,16 @@ func (r *AuthReconciler) ensureSource(ctx context.Context, auth *hyperv1.Auth) (
 		}
 		return id, reasonSyncFailed, err
 	}
-	if changed {
+	if change.Written {
 		logger.Info("Wrote login source", "name", auth.Name, "provider", auth.Spec.Provider, "id", id)
+	}
+	if change.NeedsRestart {
+		if r.Restarter != nil {
+			logger.Info("Restarting the forge to load the changed login source", "name", auth.Name)
+			r.Restarter.Restart(auth.Name)
+		} else {
+			logger.Info("The forge must restart to load the changed login source", "name", auth.Name)
+		}
 	}
 	return id, "", nil
 }
