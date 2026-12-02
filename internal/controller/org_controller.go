@@ -306,8 +306,22 @@ func teamMatches(existing *g.Team, team *hyperv1.Team, perm g.AccessMode) bool {
 	return existing.Description == team.Description &&
 		existing.CanCreateOrgRepo == team.CreateOrgRepo &&
 		existing.IncludesAllRepositories == team.IncludeAllRepos &&
-		existing.Permission == perm &&
+		permissionMatches(existing, perm) &&
 		unitsMatch(existing, team, perm)
+}
+
+// permissionMatches reports whether the team's permission is perm. Gitea
+// reports "none" as the permission of a team whose access is set per unit,
+// which is every non-admin team created through the API; its units, which
+// unitsMatch compares, then say what access it has. Forgejo reports the
+// permission. Comparing Gitea's "none" with the spec's permission would edit
+// the team on every reconcile.
+func permissionMatches(existing *g.Team, perm g.AccessMode) bool {
+	if existing.Permission == perm {
+		return true
+	}
+	return existing.Permission == g.AccessModeNone && len(existing.UnitsMap) > 0 &&
+		perm != g.AccessModeAdmin && perm != g.AccessModeOwner
 }
 
 // unitsMatch reports whether the team's per-unit access matches the spec.

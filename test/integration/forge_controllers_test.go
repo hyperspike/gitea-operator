@@ -62,6 +62,8 @@ var _ = Describe("Forge controllers", func() {
 				orgs  *controller.OrgReconciler
 				repos *controller.RepoReconciler
 				migr  *controller.MigrateRepoReconciler
+				// orgEvents records the Org reconciler's events.
+				orgEvents *events.FakeRecorder
 			)
 
 			BeforeAll(func() {
@@ -91,7 +93,8 @@ var _ = Describe("Forge controllers", func() {
 
 				scheme := k8sClient.Scheme()
 				users = &controller.UserReconciler{Client: k8sClient, Scheme: scheme}
-				orgs = &controller.OrgReconciler{Client: k8sClient, Scheme: scheme, Recorder: events.NewFakeRecorder(100)}
+				orgEvents = events.NewFakeRecorder(1000)
+				orgs = &controller.OrgReconciler{Client: k8sClient, Scheme: scheme, Recorder: orgEvents}
 				repos = &controller.RepoReconciler{Client: k8sClient, Scheme: scheme}
 				migr = &controller.MigrateRepoReconciler{Client: k8sClient, Scheme: scheme, Recorder: events.NewFakeRecorder(100)}
 			})
@@ -226,6 +229,176 @@ var _ = Describe("Forge controllers", func() {
 					Expect(meta.IsStatusConditionTrue(org.Status.Conditions, "Ready")).To(BeTrue())
 					Expect(meta.IsStatusConditionTrue(org.Status.Conditions, "TeamsSynced")).To(BeTrue(),
 						"conditions: %+v", org.Status.Conditions)
+				})
+			})
+
+			// Teams in the org created above, against the forge's own team
+			// API: alice is the declared member, bob a user the forge has.
+			Describe("Teams", func() {
+				const reviewers = "reviewers"
+
+				findTeam := func(name string) *g.Team {
+					GinkgoHelper()
+					teams, _, err := api.ListOrgTeams(orgName, g.ListTeamsOptions{})
+					Expect(err).NotTo(HaveOccurred())
+					for _, t := range teams {
+						if t.Name == name {
+							return t
+						}
+					}
+					return nil
+				}
+				members := func(team string) []string {
+					GinkgoHelper()
+					t := findTeam(team)
+					Expect(t).NotTo(BeNil(), "team %q", team)
+					users, _, err := api.ListTeamMembers(t.ID, g.ListTeamMembersOptions{})
+					Expect(err).NotTo(HaveOccurred())
+					names := make([]string, 0, len(users))
+					for _, u := range users {
+						names = append(names, u.UserName)
+					}
+					return names
+				}
+				updateOrg := func(mutate func(*hyperv1.Org)) {
+					GinkgoHelper()
+					org := &hyperv1.Org{}
+					Expect(k8sClient.Get(ctx, key(orgName), org)).To(Succeed())
+					mutate(org)
+					Expect(k8sClient.Update(ctx, org)).To(Succeed())
+					mustReconcile(ctx, orgs, key(orgName))
+				}
+				teamSpec := func(org *hyperv1.Org, name string) *hyperv1.Team {
+					for i := range org.Spec.Teams {
+						if org.Spec.Teams[i].Name == name {
+							return &org.Spec.Teams[i]
+						}
+					}
+					Fail("no team " + name + " in the spec")
+					return nil
+				}
+				teamsSynced := func() *metav1.Condition {
+					GinkgoHelper()
+					org := &hyperv1.Org{}
+					Expect(k8sClient.Get(ctx, key(orgName), org)).To(Succeed())
+					return meta.FindStatusCondition(org.Status.Conditions, "TeamsSynced")
+				}
+
+				It("leaves a team that matches the spec alone", func() {
+					// Drain what earlier reconciles recorded.
+					for len(orgEvents.Events) > 0 {
+						<-orgEvents.Events
+					}
+					mustReconcile(ctx, orgs, key(orgName))
+					var recorded []string
+					for len(orgEvents.Events) > 0 {
+						recorded = append(recorded, <-orgEvents.Events)
+					}
+					Expect(recorded).NotTo(ContainElement(ContainSubstring("TeamUpdated")))
+				})
+
+				It("brings a team edited in the forge back to the spec", func() {
+					t := findTeam(teamName)
+					desc := "edited in the forge"
+					_, err := api.EditTeam(t.ID, g.EditTeamOption{
+						Name: teamName, Description: &desc, Permission: g.AccessModeRead,
+						UnitsMap: map[string]string{"repo.code": "read"},
+					})
+					Expect(err).NotTo(HaveOccurred())
+
+					mustReconcile(ctx, orgs, key(orgName))
+
+					t = findTeam(teamName)
+					// Gitea reports "none" for a team whose access is set per
+					// unit, Forgejo the permission; the units are what count.
+					Expect(t.Permission).To(Or(Equal(g.AccessModeWrite), Equal(g.AccessModeNone)))
+					Expect(t.Description).To(BeEmpty())
+					Expect(t.UnitsMap).To(HaveKeyWithValue("repo.code", "write"))
+					Expect(t.UnitsMap).To(HaveKeyWithValue("repo.issues", "write"))
+				})
+
+				It("removes a member added in the forge, by default", func() {
+					_, err := api.AddTeamMember(findTeam(teamName).ID, "bob")
+					Expect(err).NotTo(HaveOccurred())
+
+					mustReconcile(ctx, orgs, key(orgName))
+
+					Expect(members(teamName)).To(ConsistOf(userName))
+				})
+
+				It("keeps a member added in the forge with the Additive policy", func() {
+					updateOrg(func(o *hyperv1.Org) { teamSpec(o, teamName).MemberPolicy = hyperv1.TeamMembersAdditive })
+					_, err := api.AddTeamMember(findTeam(teamName).ID, "bob")
+					Expect(err).NotTo(HaveOccurred())
+
+					mustReconcile(ctx, orgs, key(orgName))
+
+					Expect(members(teamName)).To(ConsistOf(userName, "bob"))
+				})
+
+				It("leaves membership alone with the Ignore policy", func() {
+					updateOrg(func(o *hyperv1.Org) { teamSpec(o, teamName).MemberPolicy = hyperv1.TeamMembersIgnore })
+					_, err := api.RemoveTeamMember(findTeam(teamName).ID, userName)
+					Expect(err).NotTo(HaveOccurred())
+
+					mustReconcile(ctx, orgs, key(orgName))
+
+					Expect(members(teamName)).To(ConsistOf("bob"))
+
+					By("going back to Exact")
+					updateOrg(func(o *hyperv1.Org) { teamSpec(o, teamName).MemberPolicy = hyperv1.TeamMembersExact })
+					Expect(members(teamName)).To(ConsistOf(userName))
+				})
+
+				It("sets per-unit access from unitsMap", func() {
+					updateOrg(func(o *hyperv1.Org) {
+						o.Spec.Teams = append(o.Spec.Teams, hyperv1.Team{
+							Name:       reviewers,
+							Permission: "read",
+							UnitsMap: map[string]hyperv1.TeamUnitAccess{
+								"repo.code":  "read",
+								"repo.pulls": "write",
+							},
+						})
+					})
+
+					t := findTeam(reviewers)
+					Expect(t).NotTo(BeNil())
+					Expect(t.UnitsMap).To(HaveKeyWithValue("repo.code", "read"))
+					Expect(t.UnitsMap).To(HaveKeyWithValue("repo.pulls", "write"))
+					Expect(t.UnitsMap).NotTo(HaveKeyWithValue("repo.wiki", Or(Equal("read"), Equal("write"))))
+					Expect(teamsSynced()).To(HaveField("Status", metav1.ConditionTrue))
+				})
+
+				It("reports a team with an unknown unit and leaves it unchanged", func() {
+					updateOrg(func(o *hyperv1.Org) {
+						teamSpec(o, reviewers).UnitsMap["repo.bogus"] = "read"
+						teamSpec(o, reviewers).UnitsMap["repo.code"] = "write"
+					})
+
+					Expect(teamsSynced()).To(And(
+						HaveField("Status", metav1.ConditionFalse),
+						HaveField("Reason", "UnknownUnit"),
+					))
+					Expect(findTeam(reviewers).UnitsMap).To(HaveKeyWithValue("repo.code", "read"))
+
+					updateOrg(func(o *hyperv1.Org) { delete(teamSpec(o, reviewers).UnitsMap, "repo.bogus") })
+					Expect(teamsSynced()).To(HaveField("Status", metav1.ConditionTrue))
+					Expect(findTeam(reviewers).UnitsMap).To(HaveKeyWithValue("repo.code", "write"))
+				})
+
+				It("removes a team the spec doesn't declare, but never Owners", func() {
+					_, _, err := api.CreateTeam(orgName, g.CreateTeamOption{
+						Name: "rogue", Permission: g.AccessModeRead, Units: []g.RepoUnitType{g.RepoUnitCode},
+					})
+					Expect(err).NotTo(HaveOccurred())
+
+					mustReconcile(ctx, orgs, key(orgName))
+
+					Expect(findTeam("rogue")).To(BeNil())
+					Expect(findTeam("Owners")).NotTo(BeNil())
+					Expect(findTeam(teamName)).NotTo(BeNil())
+					Expect(findTeam(reviewers)).NotTo(BeNil())
 				})
 			})
 
