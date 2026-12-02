@@ -19,7 +19,10 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"net/http"
+	"strings"
 	"time"
 
 	hyperspikeClient "hyperspike.io/gitea-operator/internal/client"
@@ -122,14 +125,11 @@ func (r *RunnerReconciler) registrationToken(ctx context.Context, instance *hype
 		// the Gitea instance is not ready yet
 		return "", "", false, "", nil
 	}
-	instanceUrl := "http://" + git.Name + "." + git.Namespace + ".svc"
-	if git.Spec.TLS {
-		instanceUrl = "https://" + git.Name + "." + git.Namespace + ".svc"
-	}
+	instanceUrl := hyperspikeClient.ServiceURL(git)
 	url := instanceUrl + "/api/v1/orgs/" + org.GiteaName() + "/actions/runners/registration-token"
-	resp, err := hclient.GetJSON(url)
+	resp, err := requestRegistrationToken(hclient, url)
 	if err != nil {
-		logger.Error(err, "failed posting to url "+url)
+		logger.Error(err, "failed requesting a registration token from "+url)
 		return "", "", false, "", err
 	}
 	defer func() {
@@ -142,6 +142,13 @@ func (r *RunnerReconciler) registrationToken(ctx context.Context, instance *hype
 		logger.Error(err, "failed reading body from url "+url)
 		return "", "", false, "", err
 	}
+	// An error response, such as Actions being disabled on the instance,
+	// has no token; returning it says why, where an empty token would only
+	// requeue.
+	if resp.StatusCode != http.StatusOK {
+		return "", "", false, "", fmt.Errorf("getting a runner registration token from %s: %s: %s",
+			url, resp.Status, strings.TrimSpace(string(body)))
+	}
 	var tresp tokenRunner
 	err = json.Unmarshal(body, &tresp)
 	if err != nil {
@@ -153,6 +160,23 @@ func (r *RunnerReconciler) registrationToken(ctx context.Context, instance *hype
 		return "", "", false, "", nil
 	}
 	return tresp.Token, instanceUrl, git.Spec.TLS, git.Name, nil
+}
+
+// requestRegistrationToken asks the forge for a runner registration token.
+// Gitea creates one with POST, and its GET, deprecated, no longer works in
+// 1.26: the path matches the runner-by-ID route and answers 404. Forgejo
+// serves GET. So POST is tried first, and GET when the forge doesn't route
+// the POST.
+func requestRegistrationToken(h *hyperspikeClient.Client, url string) (*http.Response, error) {
+	resp, err := h.Post(url, "application/json", nil)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusNotFound && resp.StatusCode != http.StatusMethodNotAllowed {
+		return resp, nil
+	}
+	_ = resp.Body.Close()
+	return h.GetJSON(url)
 }
 
 type tokenRunner struct {

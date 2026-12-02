@@ -16,6 +16,10 @@ limitations under the License.
 
 package controller
 
+// ConfigureGiteaScript returns the configure-gitea init container's script,
+// for tests that run it against a real forge.
+func ConfigureGiteaScript() string { return configureGiteaScript }
+
 // configureGiteaScript runs in the configure-gitea init container. It
 // migrates the database and creates the admin account from the <name>-admin
 // Secret, or resets its password to the Secret's on every start.

@@ -226,10 +226,28 @@ func migrateRepo(ctx context.Context, h *g.Client, owner repoOwner, repo *hyperv
 		Mirror:      repo.Spec.Mirror,
 		AuthToken:   token,
 	}); err != nil {
-		return res, err
+		return res, errors.Join(err, removeFailedMigration(h, owner, repo.Name))
 	}
 	res.migrated = true
 	return res, nil
+}
+
+// removeFailedMigration deletes the empty repo a failed migration leaves
+// behind in Gitea and Forgejo. Left there, the next reconcile would find it
+// and report the repo as migrated. It didn't exist before the migration was
+// attempted, so nothing else is lost, and the next reconcile migrates again.
+func removeFailedMigration(h *g.Client, owner repoOwner, name string) error {
+	_, resp, err := h.GetRepo(owner.name, name)
+	if resp != nil && resp.StatusCode == http.StatusNotFound {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("checking for a repo left by the failed migration: %w", err)
+	}
+	if _, err := h.DeleteRepo(owner.name, name); err != nil {
+		return fmt.Errorf("deleting the repo left by the failed migration: %w", err)
+	}
+	return nil
 }
 
 func syncMigratedRepo(ctx context.Context, h *g.Client, owner repoOwner, repo *hyperv1.MigrateRepo, existing *g.Repository) (migrateResult, error) {
@@ -242,8 +260,9 @@ func syncMigratedRepo(ctx context.Context, h *g.Client, owner repoOwner, repo *h
 	}
 
 	opt := g.EditRepoOption{}
-	// Gitea fills in the source repo's description when none is given, so an
-	// empty spec.description means "leave it alone" rather than "clear it".
+	// Migrating from a service's API (github, gitea, ...) fills in the source
+	// repo's description when none is given, so an empty spec.description
+	// means "leave it alone" rather than "clear it".
 	if repo.Spec.Description != "" && existing.Description != repo.Spec.Description {
 		opt.Description = &repo.Spec.Description
 	}

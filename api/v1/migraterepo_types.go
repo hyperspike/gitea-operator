@@ -29,7 +29,10 @@ import (
 type MigrateRepoSpec struct {
 	User *UserRef `json:"user,omitempty"`
 	Org  *OrgRef  `json:"org,omitempty"`
-	// URL is the source URL of the repository to migrate.
+	// URL is the source URL of the repository to migrate. Both forges refuse
+	// a source on a local or private network, such as an in-cluster Service,
+	// unless [migrations] ALLOW_LOCALNETWORKS is set, and Forgejo refuses
+	// http:// and git:// sources unless [migrations] ALLOW_UNENCRYPTED is.
 	URL string `json:"url"`
 	// Description is the description of the repository.
 	Description string `json:"description,omitempty"`

@@ -160,6 +160,42 @@ var _ = Describe("Team member policy and units", func() {
 		Expect(routes(f2)).To(Equal([]string{editTeam}))
 	})
 
+	// Gitea reports "none" as the permission of a team whose access is set
+	// per unit; Forgejo reports the permission.
+	It("compares Gitea's per-unit teams by their units, not their reported permission", func() {
+		team := hyperspikeiov1.Team{Name: devs, Permission: teamWrite}
+		matching := &g.Team{ID: 7, Name: devs, Permission: g.AccessModeNone,
+			UnitsMap: map[string]string{unitCode: teamWrite, unitWiki: teamWrite}}
+		f := newFakeGitea(map[string]fakeResponse{search: teams(matching), listMem: users()})
+		defer f.Close()
+		_, err := reconciler(f).reconcileTeams(ctx, org(team), nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(f.writes()).To(BeEmpty())
+
+		drifted := &g.Team{ID: 7, Name: devs, Permission: g.AccessModeNone,
+			UnitsMap: map[string]string{unitCode: teamRead, unitWiki: teamWrite}}
+		f2 := newFakeGitea(map[string]fakeResponse{search: teams(drifted), editTeam: {http.StatusOK, inGitea}, listMem: users()})
+		defer f2.Close()
+		_, err = reconciler(f2).reconcileTeams(ctx, org(team), nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(routes(f2)).To(Equal([]string{editTeam}))
+
+		// "none" with no units, or for an admin team, is still a drift.
+		noUnits := &g.Team{ID: 7, Name: devs, Permission: g.AccessModeNone}
+		f3 := newFakeGitea(map[string]fakeResponse{search: teams(noUnits), editTeam: {http.StatusOK, inGitea}, listMem: users()})
+		defer f3.Close()
+		_, err = reconciler(f3).reconcileTeams(ctx, org(team), nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(routes(f3)).To(Equal([]string{editTeam}))
+
+		admin := hyperspikeiov1.Team{Name: devs, Permission: "admin"}
+		f4 := newFakeGitea(map[string]fakeResponse{search: teams(matching), editTeam: {http.StatusOK, inGitea}, listMem: users()})
+		defer f4.Close()
+		_, err = reconciler(f4).reconcileTeams(ctx, org(admin), nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(routes(f4)).To(Equal([]string{editTeam}))
+	})
+
 	It("skips and reports a team with an unknown unit", func() {
 		f := newFakeGitea(map[string]fakeResponse{search: teams(inGitea)})
 		defer f.Close()

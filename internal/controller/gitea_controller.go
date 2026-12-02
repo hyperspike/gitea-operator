@@ -116,6 +116,18 @@ type GiteaReconciler struct {
 	// OperatorNamespace is the namespace this operator runs in. Gitea's
 	// NetworkPolicy admits it, since the operator calls Gitea's API.
 	OperatorNamespace string
+	// NewObjectClient builds the client that provisions a Gitea's object
+	// storage bucket and credentials. When nil, hclient.NewObjectClient is
+	// used; tests set it to return a mock.
+	NewObjectClient func(ctx context.Context, opts *hclient.ObjectOpts) (hclient.ObjectClient, error)
+}
+
+// objectClient builds the object storage client for opts.
+func (r *GiteaReconciler) objectClient(ctx context.Context, opts *hclient.ObjectOpts) (hclient.ObjectClient, error) {
+	if r.NewObjectClient != nil {
+		return r.NewObjectClient(ctx, opts)
+	}
+	return hclient.NewObjectClient(ctx, opts)
 }
 
 // +kubebuilder:rbac:groups=hyperspike.io,resources=gitea,verbs=get;list;watch;create;update;patch;delete
@@ -179,6 +191,12 @@ func (r *GiteaReconciler) setCondition(ctx context.Context, gitea *hyperv1.Gitea
 //nolint:unparam,gocyclo
 func (r *GiteaReconciler) reconcileGitea(ctx context.Context, gitea *hyperv1.Gitea) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
+	// Deletion is handled before anything is provisioned: a Gitea being
+	// deleted mustn't recreate its database or bucket, and its cleanup
+	// mustn't wait for a database that may be down or already deleted.
+	if gitea.GetDeletionTimestamp() != nil {
+		return ctrl.Result{}, r.finalizeGitea(ctx, gitea)
+	}
 	if gitea.Spec.Postgres.Provider == Cnpg {
 		if err := r.upsertCNPG(ctx, gitea); err != nil {
 			return ctrl.Result{}, err
@@ -247,20 +265,6 @@ func (r *GiteaReconciler) reconcileGitea(ctx context.Context, gitea *hyperv1.Git
 		access, secret, err = r.upsertObject(ctx, gitea)
 		if err != nil {
 			return ctrl.Result{}, err
-		}
-		isGiteaMarkedToBeDeleted := gitea.GetDeletionTimestamp() != nil
-		if isGiteaMarkedToBeDeleted {
-			if controllerutil.ContainsFinalizer(gitea, objectFinalizer) {
-				if err := r.deleteObject(ctx, gitea); err != nil {
-					return ctrl.Result{}, err
-				}
-				controllerutil.RemoveFinalizer(gitea, objectFinalizer)
-				err := r.Update(ctx, gitea)
-				if err != nil {
-					return ctrl.Result{}, err
-				}
-			}
-			return ctrl.Result{}, nil
 		}
 	}
 
@@ -924,17 +928,7 @@ HOST=rediss+cluster://:` + password + "@" + gitea.Name + "-valkey." + gitea.Name
 func storageSvc(gitea *hyperv1.Gitea, access, secret string) string {
 	storage := `TYPE=local`
 	if gitea.Spec.ObjectStorage != nil {
-		region := gitea.Spec.ObjectStorage.Region
-		if region == "" && gitea.Spec.ObjectStorage.Type == GCS {
-			region = "auto"
-		}
-		if region == "" && gitea.Spec.ObjectStorage.Type == S3 {
-			if os.Getenv("AWS_REGION") != "" {
-				region = os.Getenv("AWS_REGION")
-			} else {
-				region = "us-east-1"
-			}
-		}
+		region := objectStorageRegion(gitea)
 		endPoint := gitea.Spec.ObjectStorage.Endpoint
 		if endPoint == "" && gitea.Spec.ObjectStorage.Type == GCS {
 			endPoint = "storage.googleapis.com"
@@ -948,7 +942,7 @@ MINIO_ENDPOINT=` + endPoint + `
 MINIO_SECRET_ACCESS_KEY=` + secret + `
 MINIO_LOCATION=` + region + `
 MINIO_USE_SSL=true
-MINIO_BUCKET=gitea-operator-` + gitea.Name + "-" + gitea.Namespace + "-" + gitea.Spec.Ingress.Host
+MINIO_BUCKET=` + objectBucketName(gitea)
 	}
 	return storage
 }
@@ -1518,30 +1512,43 @@ func matchSecrets(base, match corev1.Secret) bool {
 	return true
 }
 
+// objectStorageRegion returns the object storage region: the spec's, or for
+// GCS "auto", and for S3 AWS_REGION or else us-east-1.
+func objectStorageRegion(gitea *hyperv1.Gitea) string {
+	region := gitea.Spec.ObjectStorage.Region
+	if region != "" {
+		return region
+	}
+	switch gitea.Spec.ObjectStorage.Type {
+	case GCS:
+		return "auto"
+	case S3:
+		if env := os.Getenv("AWS_REGION"); env != "" {
+			return env
+		}
+		return "us-east-1"
+	}
+	return ""
+}
+
+// objectStorageOpts returns the options the object storage client is built
+// with, so provisioning and cleanup reach the same place.
+func objectStorageOpts(gitea *hyperv1.Gitea) *hclient.ObjectOpts {
+	endpoint := gitea.Spec.ObjectStorage.Endpoint
+	if endpoint == "" && gitea.Spec.ObjectStorage.Type == GCS {
+		endpoint = "storage.googleapis.com"
+	}
+	return &hclient.ObjectOpts{
+		Endpoint:      endpoint,
+		CloudProvider: gitea.Spec.ObjectStorage.Type,
+		Region:        objectStorageRegion(gitea),
+	}
+}
+
 func (r *GiteaReconciler) upsertObject(ctx context.Context, gitea *hyperv1.Gitea) (string, string, error) {
 	logger := log.FromContext(ctx)
 
-	endPoint := gitea.Spec.ObjectStorage.Endpoint
-	if endPoint == "" && gitea.Spec.ObjectStorage.Type == GCS {
-		endPoint = "storage.googleapis.com"
-	}
-	region := gitea.Spec.ObjectStorage.Region
-	if region == "" && gitea.Spec.ObjectStorage.Type == GCS {
-		region = "auto"
-	}
-	if region == "" && gitea.Spec.ObjectStorage.Type == S3 {
-		if os.Getenv("AWS_REGION") != "" {
-			region = os.Getenv("AWS_REGION")
-		} else {
-			region = "us-east-1"
-		}
-	}
-
-	objClient, err := hclient.NewObjectClient(ctx, &hclient.ObjectOpts{
-		Endpoint:      endPoint,
-		CloudProvider: gitea.Spec.ObjectStorage.Type,
-		Region:        region,
-	})
+	objClient, err := r.objectClient(ctx, objectStorageOpts(gitea))
 	if err != nil {
 		logger.Error(err, "failed to create object client")
 		return "", "", err
@@ -1551,8 +1558,7 @@ func (r *GiteaReconciler) upsertObject(ctx context.Context, gitea *hyperv1.Gitea
 		logger.Error(err, "failed to list buckets")
 		return "", "", err
 	}
-	//bucketName := "gitea-operator-" + gitea.Name + "-" + gitea.Namespace + "-" + strings.Replace(gitea.Spec.Ingress.Host, ".", "_", -1)
-	bucketName := "gitea-operator-" + gitea.Name + "-" + gitea.Namespace + "-" + gitea.Spec.Ingress.Host
+	bucketName := objectBucketName(gitea)
 	found := false
 	for _, bucket := range buckets {
 		if bucket == bucketName {
@@ -1573,7 +1579,7 @@ func (r *GiteaReconciler) upsertObject(ctx context.Context, gitea *hyperv1.Gitea
 
 	logger.Info("creating object storage")
 
-	access, secret, err = objClient.Credentials("gitea-operator-"+gitea.Name+"-"+gitea.Namespace, bucketName)
+	access, secret, err = objClient.Credentials(objectUserName(gitea), bucketName)
 	if err != nil {
 		logger.Error(err, "failed to get credentials")
 		return "", "", err
@@ -1597,17 +1603,38 @@ func (r *GiteaReconciler) upsertObject(ctx context.Context, gitea *hyperv1.Gitea
 	return access, secret, nil
 }
 
+// finalizeGitea runs the cleanup a Gitea being deleted holds a finalizer
+// for: its object storage user and bucket. A failed cleanup keeps the
+// finalizer, so it is retried, and is reported as an event. Without
+// spec.objectStorage there is nothing to say which provider holds the
+// bucket, so the finalizer is released with a warning.
+func (r *GiteaReconciler) finalizeGitea(ctx context.Context, gitea *hyperv1.Gitea) error {
+	if !controllerutil.ContainsFinalizer(gitea, objectFinalizer) {
+		return nil
+	}
+	if gitea.Spec.ObjectStorage != nil {
+		if err := r.deleteObject(ctx, gitea); err != nil {
+			r.Recorder.Eventf(gitea, nil, corev1.EventTypeWarning, "ObjectStorageCleanupFailed", "Delete",
+				"Failed to delete the object storage bucket or user: %v", err)
+			return err
+		}
+	} else {
+		r.Recorder.Eventf(gitea, nil, corev1.EventTypeWarning, "ObjectStorageNotCleanedUp", "Delete",
+			"spec.objectStorage was removed, so its bucket and user, if any, were left in place")
+	}
+	controllerutil.RemoveFinalizer(gitea, objectFinalizer)
+	return r.Update(ctx, gitea)
+}
+
 func (r *GiteaReconciler) deleteObject(ctx context.Context, gitea *hyperv1.Gitea) error {
 	logger := log.FromContext(ctx)
 
-	//bucketName := "gitea-operator-" + gitea.Name + "-" + gitea.Namespace + "-" + strings.Replace(gitea.Spec.Ingress.Host, ".", "_", -1)
-	bucketName := "gitea-operator-" + gitea.Name + "-" + gitea.Namespace + "-" + gitea.Spec.Ingress.Host
-	userName := "gitea-operator-" + gitea.Name + "-" + gitea.Namespace
+	bucketName := objectBucketName(gitea)
+	userName := objectUserName(gitea)
 
-	objClient, err := hclient.NewObjectClient(ctx, &hclient.ObjectOpts{
-		Endpoint:      gitea.Spec.ObjectStorage.Endpoint,
-		CloudProvider: gitea.Spec.ObjectStorage.Type,
-	})
+	// The same region and endpoint as upsertObject: without them the AWS
+	// client has no region unless AWS_REGION is set, and the delete fails.
+	objClient, err := r.objectClient(ctx, objectStorageOpts(gitea))
 	if err != nil {
 		logger.Error(err, "failed to create object client")
 		return err
