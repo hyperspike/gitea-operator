@@ -119,6 +119,10 @@ $(addprefix manager-,$(BACKENDS)): manager-%: manifests generate fmt vet ## Buil
 		-installsuffix cgo \
 		-o $(CURDIR)/$@ .
 
+.PHONY: check-forgejo
+check-forgejo: forgejo-src ## Check the Forgejo backend matches the Forgejo the sample deploys, and Forgejo's go.mod replaces.
+	hack/check-forgejo.sh $(FORGEJO_VERSION) $(FORGEJO_SRC) backends/forgejo/go.mod ../gitea.yaml
+
 .PHONY: forgejo-src
 forgejo-src: $(FORGEJO_STAMP) ## Fetch the pinned Forgejo source the forgejo backend builds against.
 $(FORGEJO_STAMP):
