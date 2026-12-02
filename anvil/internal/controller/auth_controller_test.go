@@ -17,17 +17,22 @@ package controller
 
 import (
 	"context"
+	"fmt"
+	"slices"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"hyperspike.io/gitea-operator/anvil/internal/backend"
 	hyperv1 "hyperspike.io/gitea-operator/api/v1"
@@ -37,83 +42,283 @@ const (
 	testNamespace  = "default"
 	testAuthName   = "keycloak"
 	testSecretName = "oidc"
+	testInstance   = "git"
+	scopeOpenID    = "openid"
+	scopeEmail     = "email"
+	groupClaim     = "groups"
 )
 
-// fakeBackend records the calls the reconciler makes.
+type fakeSource struct {
+	id    int64
+	oauth bool
+	src   backend.OAuth2Source
+}
+
+// fakeBackend keeps login sources by name, like the forge does.
 type fakeBackend struct {
-	created []backend.OAuth2Source
-	deleted []int64
+	nextID  int64
+	sources map[string]*fakeSource
+	writes  int
+	deleted []string
+}
+
+func newFakeBackend() *fakeBackend {
+	return &fakeBackend{nextID: 1, sources: map[string]*fakeSource{}}
 }
 
 func (*fakeBackend) Name() string                                          { return "fake" }
 func (*fakeBackend) InitDB(context.Context) error                          { return nil }
 func (*fakeBackend) SetUserPassword(context.Context, string, string) error { return nil }
-func (f *fakeBackend) CreateOAuth2Source(_ context.Context, src backend.OAuth2Source) error {
-	f.created = append(f.created, src)
+
+func (f *fakeBackend) EnsureOAuth2Source(_ context.Context, src backend.OAuth2Source) (int64, bool, error) {
+	s, ok := f.sources[src.Name]
+	if !ok {
+		s = &fakeSource{id: f.nextID, oauth: true, src: src}
+		f.nextID++
+		f.sources[src.Name] = s
+		f.writes++
+		return s.id, true, nil
+	}
+	if !s.oauth {
+		return s.id, false, fmt.Errorf("%w: %q", backend.ErrNotOAuth2, src.Name)
+	}
+	if equalSource(s.src, src) {
+		return s.id, false, nil
+	}
+	s.src = src
+	f.writes++
+	return s.id, true, nil
+}
+
+func (f *fakeBackend) DeleteOAuth2Source(_ context.Context, name string) error {
+	if s, ok := f.sources[name]; ok && s.oauth {
+		delete(f.sources, name)
+		f.deleted = append(f.deleted, name)
+	}
 	return nil
 }
-func (f *fakeBackend) DeleteOAuth2Source(_ context.Context, id int64) error {
-	f.deleted = append(f.deleted, id)
-	return nil
+
+func equalSource(a, b backend.OAuth2Source) bool {
+	return a.Name == b.Name && a.Provider == b.Provider && a.ClientID == b.ClientID &&
+		a.ClientSecret == b.ClientSecret && slices.Equal(a.Scopes, b.Scopes) &&
+		a.AutoDiscoveryURL == b.AutoDiscoveryURL && a.GroupClaimName == b.GroupClaimName
+}
+
+func newSecret() *corev1.Secret {
+	return &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: testSecretName, Namespace: testNamespace},
+		Data:       map[string][]byte{"id": []byte("client-id"), "secret": []byte("client-secret")},
+	}
+}
+
+func newAuth(name, instance string) *hyperv1.Auth {
+	return &hyperv1.Auth{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: testNamespace},
+		Spec: hyperv1.AuthSpec{
+			Provider: "openidConnect",
+			ClientID: corev1.SecretKeySelector{
+				LocalObjectReference: corev1.LocalObjectReference{Name: testSecretName}, Key: "id",
+			},
+			ClientSecret: corev1.SecretKeySelector{
+				LocalObjectReference: corev1.LocalObjectReference{Name: testSecretName}, Key: "secret",
+			},
+			AutoDiscoveryURL: "https://idp.example/.well-known/openid-configuration",
+			Scopes:           []string{scopeOpenID, scopeEmail},
+			GroupClaimName:   groupClaim,
+			Instance:         hyperv1.InstanceType{Name: instance},
+		},
+	}
+}
+
+func newReconciler(fb *fakeBackend, objs ...client.Object) (*AuthReconciler, client.Client) {
+	s := runtime.NewScheme()
+	Expect(clientgoscheme.AddToScheme(s)).To(Succeed())
+	Expect(hyperv1.AddToScheme(s)).To(Succeed())
+	c := fake.NewClientBuilder().WithScheme(s).WithObjects(objs...).
+		WithStatusSubresource(&hyperv1.Auth{}).Build()
+	return &AuthReconciler{Client: c, Scheme: s, Backend: fb, Instance: testInstance}, c
+}
+
+func reqFor(name string) ctrl.Request {
+	return ctrl.Request{NamespacedName: types.NamespacedName{Name: name, Namespace: testNamespace}}
+}
+
+func getAuth(ctx context.Context, c client.Client) *hyperv1.Auth {
+	var got hyperv1.Auth
+	Expect(c.Get(ctx, reqFor(testAuthName).NamespacedName, &got)).To(Succeed())
+	return &got
+}
+
+func readyCondition(a *hyperv1.Auth) *metav1.Condition {
+	return meta.FindStatusCondition(a.Status.Conditions, conditionReady)
 }
 
 var _ = Describe("Auth Controller", func() {
-	Context("When reconciling a resource", func() {
-		It("creates the OAuth2 source through the backend, then deletes it on removal", func() {
-			ctx := context.Background()
-			s := runtime.NewScheme()
-			Expect(clientgoscheme.AddToScheme(s)).To(Succeed())
-			Expect(hyperv1.AddToScheme(s)).To(Succeed())
+	var ctx context.Context
 
-			secret := &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{Name: testSecretName, Namespace: testNamespace},
-				Data:       map[string][]byte{"id": []byte("client-id"), "secret": []byte("client-secret")},
-			}
-			auth := &hyperv1.Auth{
-				ObjectMeta: metav1.ObjectMeta{Name: testAuthName, Namespace: testNamespace},
-				Spec: hyperv1.AuthSpec{
-					Provider: "openidConnect",
-					ClientID: corev1.SecretKeySelector{
-						LocalObjectReference: corev1.LocalObjectReference{Name: testSecretName}, Key: "id",
-					},
-					ClientSecret: corev1.SecretKeySelector{
-						LocalObjectReference: corev1.LocalObjectReference{Name: testSecretName}, Key: "secret",
-					},
-					AutoDiscoveryURL: "https://idp.example/.well-known/openid-configuration",
-					Scopes:           []string{"openid", "email"},
-					GroupClaimName:   "groups",
-				},
-			}
-			c := fake.NewClientBuilder().WithScheme(s).WithObjects(secret, auth).Build()
-			fb := &fakeBackend{}
-			r := &AuthReconciler{Client: c, Scheme: s, Backend: fb}
-			req := ctrl.Request{NamespacedName: types.NamespacedName{Name: testAuthName, Namespace: testNamespace}}
+	BeforeEach(func() {
+		ctx = context.Background()
+	})
 
-			_, err := r.Reconcile(ctx, req)
+	It("creates the source, reports status, and doesn't rewrite it when nothing changed", func() {
+		fb := newFakeBackend()
+		r, c := newReconciler(fb, newSecret(), newAuth(testAuthName, testInstance))
+
+		_, err := r.Reconcile(ctx, reqFor(testAuthName))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(fb.sources).To(HaveKey(testAuthName))
+		Expect(fb.sources[testAuthName].src).To(Equal(backend.OAuth2Source{
+			Name:             testAuthName,
+			Provider:         "openidConnect",
+			ClientID:         "client-id",
+			ClientSecret:     "client-secret",
+			Scopes:           []string{scopeOpenID, scopeEmail},
+			AutoDiscoveryURL: "https://idp.example/.well-known/openid-configuration",
+			GroupClaimName:   groupClaim,
+		}))
+
+		got := getAuth(ctx, c)
+		Expect(got.Finalizers).To(ContainElement(authFinalizer))
+		Expect(got.Status.SourceID).To(Equal(int64(1)))
+		cond := readyCondition(got)
+		Expect(cond).NotTo(BeNil())
+		Expect(cond.Status).To(Equal(metav1.ConditionTrue))
+		Expect(cond.Reason).To(Equal(reasonSynced))
+		rv := got.ResourceVersion
+
+		_, err = r.Reconcile(ctx, reqFor(testAuthName))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(fb.writes).To(Equal(1))
+		Expect(getAuth(ctx, c).ResourceVersion).To(Equal(rv))
+	})
+
+	It("updates the source when the spec changes", func() {
+		fb := newFakeBackend()
+		r, c := newReconciler(fb, newSecret(), newAuth(testAuthName, testInstance))
+		_, err := r.Reconcile(ctx, reqFor(testAuthName))
+		Expect(err).NotTo(HaveOccurred())
+
+		got := getAuth(ctx, c)
+		got.Spec.Scopes = []string{scopeOpenID, scopeEmail, groupClaim}
+		got.Spec.GroupClaimName = "roles"
+		Expect(c.Update(ctx, got)).To(Succeed())
+
+		_, err = r.Reconcile(ctx, reqFor(testAuthName))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(fb.writes).To(Equal(2))
+		Expect(fb.sources[testAuthName].src.Scopes).To(Equal([]string{scopeOpenID, scopeEmail, groupClaim}))
+		Expect(fb.sources[testAuthName].src.GroupClaimName).To(Equal("roles"))
+		Expect(fb.sources[testAuthName].id).To(Equal(int64(1)))
+	})
+
+	It("applies a rotated client secret", func() {
+		fb := newFakeBackend()
+		secret := newSecret()
+		r, c := newReconciler(fb, secret, newAuth(testAuthName, testInstance),
+			newAuth("other-instance", "elsewhere"))
+		_, err := r.Reconcile(ctx, reqFor(testAuthName))
+		Expect(err).NotTo(HaveOccurred())
+
+		Expect(r.authsForSecret(ctx, secret)).To(ConsistOf(reconcile.Request{
+			NamespacedName: reqFor(testAuthName).NamespacedName,
+		}))
+		unrelated := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "unrelated", Namespace: testNamespace}}
+		Expect(r.authsForSecret(ctx, unrelated)).To(BeEmpty())
+
+		Expect(c.Get(ctx, client.ObjectKeyFromObject(secret), secret)).To(Succeed())
+		secret.Data["secret"] = []byte("rotated")
+		Expect(c.Update(ctx, secret)).To(Succeed())
+
+		_, err = r.Reconcile(ctx, reqFor(testAuthName))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(fb.sources[testAuthName].src.ClientSecret).To(Equal("rotated"))
+	})
+
+	It("ignores Auths for another instance", func() {
+		fb := newFakeBackend()
+		r, c := newReconciler(fb, newSecret(), newAuth(testAuthName, "elsewhere"))
+
+		_, err := r.Reconcile(ctx, reqFor(testAuthName))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(fb.sources).To(BeEmpty())
+		got := getAuth(ctx, c)
+		Expect(got.Finalizers).To(BeEmpty())
+		Expect(got.Status.Conditions).To(BeEmpty())
+	})
+
+	It("ignores Auths whose instance is in another namespace", func() {
+		fb := newFakeBackend()
+		auth := newAuth(testAuthName, testInstance)
+		auth.Spec.Instance.Namespace = "elsewhere"
+		r, _ := newReconciler(fb, newSecret(), auth)
+
+		_, err := r.Reconcile(ctx, reqFor(testAuthName))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(fb.sources).To(BeEmpty())
+	})
+
+	It("deletes only its own source, by name, then removes the finalizer", func() {
+		fb := newFakeBackend()
+		r, c := newReconciler(fb, newSecret(), newAuth("first", testInstance), newAuth(testAuthName, testInstance))
+		for _, n := range []string{"first", testAuthName} {
+			_, err := r.Reconcile(ctx, reqFor(n))
 			Expect(err).NotTo(HaveOccurred())
-			Expect(fb.created).To(Equal([]backend.OAuth2Source{{
-				Name:             testAuthName,
-				Provider:         "openidConnect",
-				ClientID:         "client-id",
-				ClientSecret:     "client-secret",
-				Scopes:           []string{"openid", "email"},
-				AutoDiscoveryURL: "https://idp.example/.well-known/openid-configuration",
-				GroupClaimName:   "groups",
-			}}))
+		}
+		Expect(fb.sources["first"].id).To(Equal(int64(1)))
 
-			var got hyperv1.Auth
-			Expect(c.Get(ctx, req.NamespacedName, &got)).To(Succeed())
-			Expect(got.Finalizers).To(ContainElement(authFinalizer))
+		Expect(c.Delete(ctx, getAuth(ctx, c))).To(Succeed())
+		_, err := r.Reconcile(ctx, reqFor(testAuthName))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(fb.deleted).To(Equal([]string{testAuthName}))
+		Expect(fb.sources).To(HaveKey("first"))
 
-			// A second reconcile must not create the source again.
-			_, err = r.Reconcile(ctx, req)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(fb.created).To(HaveLen(1))
+		var gone hyperv1.Auth
+		err = c.Get(ctx, reqFor(testAuthName).NamespacedName, &gone)
+		Expect(client.IgnoreNotFound(err)).To(Succeed())
+		Expect(err).To(HaveOccurred())
+	})
 
-			Expect(c.Delete(ctx, &got)).To(Succeed())
-			_, err = r.Reconcile(ctx, req)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(fb.deleted).To(Equal([]int64{1}))
-		})
+	It("removes the finalizer when the source is already gone", func() {
+		fb := newFakeBackend()
+		r, c := newReconciler(fb, newSecret(), newAuth(testAuthName, testInstance))
+		_, err := r.Reconcile(ctx, reqFor(testAuthName))
+		Expect(err).NotTo(HaveOccurred())
+		delete(fb.sources, testAuthName)
+
+		Expect(c.Delete(ctx, getAuth(ctx, c))).To(Succeed())
+		_, err = r.Reconcile(ctx, reqFor(testAuthName))
+		Expect(err).NotTo(HaveOccurred())
+		var gone hyperv1.Auth
+		Expect(c.Get(ctx, reqFor(testAuthName).NamespacedName, &gone)).NotTo(Succeed())
+	})
+
+	It("reports a missing Secret on the Ready condition", func() {
+		fb := newFakeBackend()
+		r, c := newReconciler(fb, newAuth(testAuthName, testInstance))
+
+		_, err := r.Reconcile(ctx, reqFor(testAuthName))
+		Expect(err).To(HaveOccurred())
+		cond := readyCondition(getAuth(ctx, c))
+		Expect(cond).NotTo(BeNil())
+		Expect(cond.Status).To(Equal(metav1.ConditionFalse))
+		Expect(cond.Reason).To(Equal(reasonSecretError))
+		Expect(fb.sources).To(BeEmpty())
+	})
+
+	It("refuses to take over a login source that isn't OAuth2", func() {
+		fb := newFakeBackend()
+		fb.sources[testAuthName] = &fakeSource{id: 7, oauth: false}
+		r, c := newReconciler(fb, newSecret(), newAuth(testAuthName, testInstance))
+
+		_, err := r.Reconcile(ctx, reqFor(testAuthName))
+		Expect(err).To(HaveOccurred())
+		cond := readyCondition(getAuth(ctx, c))
+		Expect(cond.Reason).To(Equal(reasonSourceConflict))
+
+		// Deleting the Auth leaves the other source alone.
+		Expect(c.Delete(ctx, getAuth(ctx, c))).To(Succeed())
+		_, err = r.Reconcile(ctx, reqFor(testAuthName))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(fb.sources).To(HaveKey(testAuthName))
 	})
 })

@@ -20,12 +20,16 @@ limitations under the License.
 // backends/ and linked into its own binary.
 package backend
 
-import "context"
+import (
+	"context"
+	"errors"
+)
 
 // ConfigPath is the app.ini location shared by the Gitea and Forgejo images.
 const ConfigPath = "/data/gitea/conf/app.ini"
 
-// OAuth2Source describes an OAuth2 login source to create.
+// OAuth2Source describes the OAuth2 login source an Auth manages. Name
+// identifies the source in the forge.
 type OAuth2Source struct {
 	Name             string
 	Provider         string
@@ -44,8 +48,17 @@ type Backend interface {
 	InitDB(ctx context.Context) error
 	// SetUserPassword sets a user's password and clears must_change_password.
 	SetUserPassword(ctx context.Context, username, password string) error
-	// CreateOAuth2Source adds an active OAuth2 login source.
-	CreateOAuth2Source(ctx context.Context, src OAuth2Source) error
-	// DeleteOAuth2Source deletes the login source with the given ID.
-	DeleteOAuth2Source(ctx context.Context, id int64) error
+	// EnsureOAuth2Source creates an active OAuth2 login source named
+	// src.Name, or updates the existing one when the fields it manages
+	// differ. Fields it doesn't manage (e.g. an icon URL set in the web UI)
+	// are kept. It returns the source's ID and whether anything was written.
+	// A source with that name that isn't OAuth2 is an error.
+	EnsureOAuth2Source(ctx context.Context, src OAuth2Source) (id int64, changed bool, err error)
+	// DeleteOAuth2Source deletes the login source with the given name. A
+	// missing source is not an error.
+	DeleteOAuth2Source(ctx context.Context, name string) error
 }
+
+// ErrNotOAuth2 is returned by EnsureOAuth2Source when a login source with the
+// requested name exists but isn't an OAuth2 source.
+var ErrNotOAuth2 = errors.New("login source exists and is not an OAuth2 source")

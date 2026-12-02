@@ -16,6 +16,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	model "forgejo.org/models/auth"
 	"forgejo.org/models/db"
@@ -64,26 +65,80 @@ func (backend) SetUserPassword(ctx context.Context, username, password string) e
 	return nil
 }
 
-func (backend) CreateOAuth2Source(ctx context.Context, src spoon.OAuth2Source) error {
-	return model.CreateSource(ctx, &model.Source{
-		Type:     model.OAuth2,
-		Name:     src.Name,
-		IsActive: true,
-		Cfg: &oauth2.Source{
-			Provider:                      src.Provider,
-			ClientID:                      src.ClientID,
-			ClientSecret:                  src.ClientSecret,
-			Scopes:                        src.Scopes,
-			OpenIDConnectAutoDiscoveryURL: src.AutoDiscoveryURL,
-			GroupClaimName:                src.GroupClaimName,
-		},
-	})
+func (backend) EnsureOAuth2Source(ctx context.Context, src spoon.OAuth2Source) (int64, bool, error) {
+	existing, has, err := getSourceByName(ctx, src.Name)
+	if err != nil {
+		return 0, false, fmt.Errorf("unable to look up login source %q: %w", src.Name, err)
+	}
+	if !has {
+		cfg := &oauth2.Source{}
+		applyOAuth2Source(cfg, src)
+		source := &model.Source{
+			Type:     model.OAuth2,
+			Name:     src.Name,
+			IsActive: true,
+			Cfg:      cfg,
+		}
+		if err := model.CreateSource(ctx, source); err != nil {
+			return 0, false, err
+		}
+		return source.ID, true, nil
+	}
+
+	cfg, ok := existing.Cfg.(*oauth2.Source)
+	if !existing.IsOAuth2() || !ok {
+		return existing.ID, false, fmt.Errorf("%w: %q", spoon.ErrNotOAuth2, src.Name)
+	}
+	if existing.IsActive && oauth2SourceMatches(cfg, src) {
+		return existing.ID, false, nil
+	}
+	applyOAuth2Source(cfg, src)
+	existing.IsActive = true
+	if err := model.UpdateSource(ctx, existing); err != nil {
+		return existing.ID, false, err
+	}
+	return existing.ID, true, nil
 }
 
-func (backend) DeleteOAuth2Source(ctx context.Context, id int64) error {
-	source, err := model.GetSourceByID(ctx, id)
+func (backend) DeleteOAuth2Source(ctx context.Context, name string) error {
+	existing, has, err := getSourceByName(ctx, name)
 	if err != nil {
-		return err
+		return fmt.Errorf("unable to look up login source %q: %w", name, err)
 	}
-	return service.DeleteSource(ctx, source)
+	// A source of another type with this name was never created by the Auth,
+	// so leave it alone.
+	if !has || !existing.IsOAuth2() {
+		return nil
+	}
+	return service.DeleteSource(ctx, existing)
+}
+
+// getSourceByName loads the login source with the given name. Names are
+// unique: CreateSource and UpdateSource both reject duplicates.
+func getSourceByName(ctx context.Context, name string) (*model.Source, bool, error) {
+	source := new(model.Source)
+	has, err := db.GetEngine(ctx).Where("name=?", name).Get(source)
+	if err != nil || !has {
+		return nil, false, err
+	}
+	return source, true, nil
+}
+
+// applyOAuth2Source sets the fields an Auth manages, keeping the rest.
+func applyOAuth2Source(cfg *oauth2.Source, src spoon.OAuth2Source) {
+	cfg.Provider = src.Provider
+	cfg.ClientID = src.ClientID
+	cfg.ClientSecret = src.ClientSecret
+	cfg.Scopes = slices.Clone(src.Scopes)
+	cfg.OpenIDConnectAutoDiscoveryURL = src.AutoDiscoveryURL
+	cfg.GroupClaimName = src.GroupClaimName
+}
+
+func oauth2SourceMatches(cfg *oauth2.Source, src spoon.OAuth2Source) bool {
+	return cfg.Provider == src.Provider &&
+		cfg.ClientID == src.ClientID &&
+		cfg.ClientSecret == src.ClientSecret &&
+		slices.Equal(cfg.Scopes, src.Scopes) &&
+		cfg.OpenIDConnectAutoDiscoveryURL == src.AutoDiscoveryURL &&
+		cfg.GroupClaimName == src.GroupClaimName
 }
