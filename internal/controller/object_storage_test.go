@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -179,7 +180,11 @@ var _ = Describe("Gitea object storage", func() {
 			Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(20),
 			NewObjectClient: mock.factory,
 		}
-		GinkgoT().Setenv("AWS_REGION", "")
+		// Unset, as in a pod without it, not just empty.
+		if region, ok := os.LookupEnv("AWS_REGION"); ok {
+			DeferCleanup(os.Setenv, "AWS_REGION", region)
+		}
+		Expect(os.Unsetenv("AWS_REGION")).To(Succeed())
 	})
 
 	It("creates the bucket, issues credentials and stores them in <name>-object", func() {

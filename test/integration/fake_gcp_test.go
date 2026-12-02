@@ -25,6 +25,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -36,6 +37,10 @@ import (
 // Cloud Storage JSON API (buckets, bucket IAM policies, HMAC keys) and the IAM
 // API (service accounts). No emulator covers bucket IAM, HMAC keys or service
 // accounts, so this is a fake rather than a container.
+//
+// Like GCP, it pages service account listings, 20 a page by default, and
+// object listings, 1000 a page, and won't delete a bucket that holds any
+// object generation.
 //
 // Like GCP, it accepts a project by either its ID or its number. Requests it
 // doesn't implement get a 501 and are recorded in unhandled, so a client
@@ -52,6 +57,11 @@ type fakeGCP struct {
 	unhandled       []string
 }
 
+const (
+	gcpServiceAccountPageSize = 20
+	gcsObjectPageSize         = 1000
+)
+
 // fakeGCPTime is the creation and update time of everything the fake makes;
 // the storage client parses these.
 const fakeGCPTime = "2026-01-01T00:00:00Z"
@@ -59,6 +69,13 @@ const fakeGCPTime = "2026-01-01T00:00:00Z"
 type fakeBucket struct {
 	bindings map[string][]string // role -> members
 	etag     int
+	objects  []fakeGCSObject // every generation, sorted by name then generation
+	genSeq   int64
+}
+
+type fakeGCSObject struct {
+	name       string
+	generation int64
 }
 
 func newFakeGCP(projectID, projectNum string) *fakeGCP {
@@ -119,10 +136,16 @@ func (f *fakeGCP) serveMetadata(w http.ResponseWriter, r *http.Request, path str
 	}
 }
 
-// serveStorage handles b, b/{bucket}, b/{bucket}/iam and
-// projects/{project}/hmacKeys.
+// serveStorage handles b, b/{bucket}, b/{bucket}/iam, b/{bucket}/o,
+// b/{bucket}/o/{object} and projects/{project}/hmacKeys.
 func (f *fakeGCP) serveStorage(w http.ResponseWriter, r *http.Request, parts []string) bool {
 	switch {
+	case len(parts) == 3 && parts[0] == "b" && parts[2] == "o" && r.Method == http.MethodGet:
+		f.listObjects(w, r, parts[1])
+		return true
+	case len(parts) == 4 && parts[0] == "b" && parts[2] == "o" && r.Method == http.MethodDelete:
+		f.deleteObject(w, r, parts[1], parts[3])
+		return true
 	case len(parts) <= 2 && parts[0] == "b":
 		return f.serveBuckets(w, r, parts[1:])
 	case len(parts) == 3 && parts[0] == "b" && parts[2] == "iam":
@@ -169,8 +192,13 @@ func (f *fakeGCP) serveBuckets(w http.ResponseWriter, r *http.Request, name []st
 		f.buckets[body.Name] = &fakeBucket{bindings: map[string][]string{}, etag: 1}
 		writeJSON(w, http.StatusOK, bucketJSON(body.Name))
 	case len(name) == 1 && r.Method == http.MethodDelete:
-		if _, ok := f.buckets[name[0]]; !ok {
+		b, ok := f.buckets[name[0]]
+		if !ok {
 			writeGCPError(w, http.StatusNotFound, "no such bucket")
+			return true
+		}
+		if len(b.objects) > 0 {
+			writeGCPError(w, http.StatusConflict, "the bucket you tried to delete is not empty")
 			return true
 		}
 		delete(f.buckets, name[0])
@@ -210,6 +238,133 @@ func (f *fakeGCP) serveBucketIAM(w http.ResponseWriter, r *http.Request, name st
 	}
 	writeJSON(w, http.StatusOK, b.policyJSON(name))
 	return true
+}
+
+// listObjects lists a bucket's objects, every generation with versions=true
+// or else the latest of each, a page at a time. As with GCS, the page token
+// is a position (the last name and generation listed), not an offset, so a
+// listing carries on correctly while the client deletes what it has seen.
+func (f *fakeGCP) listObjects(w http.ResponseWriter, r *http.Request, bucket string) {
+	b, ok := f.buckets[bucket]
+	if !ok {
+		writeGCPError(w, http.StatusNotFound, "no such bucket")
+		return
+	}
+	q := r.URL.Query()
+	versions, _ := strconv.ParseBool(q.Get("versions"))
+	var objs []fakeGCSObject
+	for i, o := range b.objects {
+		latest := i+1 == len(b.objects) || b.objects[i+1].name != o.name
+		if latest || versions {
+			objs = append(objs, o)
+		}
+	}
+	start := 0
+	if tok := q.Get("pageToken"); tok != "" {
+		name, gen, _ := strings.Cut(tok, "\n")
+		after := fakeGCSObject{name, 0}
+		after.generation, _ = strconv.ParseInt(gen, 10, 64)
+		start = sort.Search(len(objs), func(i int) bool { return after.less(objs[i]) })
+	}
+	size := gcsObjectPageSize
+	if n, err := strconv.Atoi(q.Get("maxResults")); err == nil && n > 0 {
+		size = n
+	}
+	end := min(start+size, len(objs))
+	next := ""
+	if end < len(objs) {
+		last := objs[end-1]
+		next = last.name + "\n" + strconv.FormatInt(last.generation, 10)
+	}
+	items := make([]map[string]any, 0, end-start)
+	for _, o := range objs[start:end] {
+		items = append(items, map[string]any{
+			"kind": "storage#object", "bucket": bucket, "name": o.name,
+			"generation": strconv.FormatInt(o.generation, 10), "size": "1",
+			"timeCreated": fakeGCPTime, "updated": fakeGCPTime,
+		})
+	}
+	resp := map[string]any{"kind": "storage#objects", "items": items}
+	if next != "" {
+		resp["nextPageToken"] = next
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// deleteObject deletes one generation of an object, or its latest without a
+// generation.
+func (f *fakeGCP) deleteObject(w http.ResponseWriter, r *http.Request, bucket, escapedName string) {
+	b, ok := f.buckets[bucket]
+	if !ok {
+		writeGCPError(w, http.StatusNotFound, "no such bucket")
+		return
+	}
+	name, _ := url.PathUnescape(escapedName)
+	gen, _ := strconv.ParseInt(r.URL.Query().Get("generation"), 10, 64)
+	idx := -1
+	for i, o := range b.objects {
+		if o.name == name && (gen == 0 || o.generation == gen) {
+			idx = i
+		}
+	}
+	if idx < 0 {
+		writeGCPError(w, http.StatusNotFound, "no such object")
+		return
+	}
+	b.objects = append(b.objects[:idx], b.objects[idx+1:]...)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// addObjects adds a generation of n objects to bucket; calling it again adds
+// noncurrent generations, as in a bucket with object versioning.
+func (f *fakeGCP) addObjects(bucket string, n int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	b := f.buckets[bucket]
+	for i := range n {
+		b.genSeq++
+		b.objects = append(b.objects, fakeGCSObject{fmt.Sprintf("obj/%05d", i), b.genSeq})
+	}
+	sort.Slice(b.objects, func(i, j int) bool { return b.objects[i].less(b.objects[j]) })
+}
+
+func (o fakeGCSObject) less(p fakeGCSObject) bool {
+	return o.name < p.name || (o.name == p.name && o.generation < p.generation)
+}
+
+// addServiceAccounts adds service accounts the operator didn't create, as in
+// a shared project. Their emails start "ext-", so they list before the
+// operator's "gitea-" accounts.
+func (f *fakeGCP) addServiceAccounts(n int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := range n {
+		email := fmt.Sprintf("ext-sa-%03d@%s.iam.gserviceaccount.com", i, f.projectID)
+		f.serviceAccounts[email] = map[string]any{
+			"name":        "projects/" + f.projectID + "/serviceAccounts/" + email,
+			"projectId":   f.projectID,
+			"email":       email,
+			"displayName": fmt.Sprintf("ext-sa-%03d", i),
+		}
+	}
+}
+
+// pageWindow returns the [start, end) window of n items for a list call with
+// pageToken and pageSize, and the token for the next page, or "" on the last.
+// Tokens are offsets, which is enough for service accounts, as the client
+// doesn't change them while it pages.
+func pageWindow(n int, pageToken, pageSize string, defaultSize int) (start, end int, next string) {
+	start, _ = strconv.Atoi(pageToken)
+	size := defaultSize
+	if s, err := strconv.Atoi(pageSize); err == nil && s > 0 {
+		size = s
+	}
+	start = min(start, n)
+	end = min(start+size, n)
+	if end < n {
+		next = strconv.Itoa(end)
+	}
+	return start, end, next
 }
 
 // createHMACKey issues an HMAC key for an existing service account.
@@ -256,11 +411,17 @@ func (f *fakeGCP) serveIAM(w http.ResponseWriter, r *http.Request, parts []strin
 			emails = append(emails, e)
 		}
 		sort.Strings(emails)
-		accounts := make([]map[string]any, 0, len(emails))
-		for _, e := range emails {
+		q := r.URL.Query()
+		start, end, next := pageWindow(len(emails), q.Get("pageToken"), q.Get("pageSize"), gcpServiceAccountPageSize)
+		accounts := make([]map[string]any, 0, end-start)
+		for _, e := range emails[start:end] {
 			accounts = append(accounts, f.serviceAccounts[e])
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"accounts": accounts})
+		resp := map[string]any{"accounts": accounts}
+		if next != "" {
+			resp["nextPageToken"] = next
+		}
+		writeJSON(w, http.StatusOK, resp)
 	case len(parts) == 2 && r.Method == http.MethodPost:
 		var body struct {
 			AccountID      string `json:"accountId"`

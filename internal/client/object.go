@@ -2,16 +2,22 @@ package client
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/url"
+	"reflect"
 
 	"cloud.google.com/go/compute/metadata"
 	gcpiam "cloud.google.com/go/iam"
 	"cloud.google.com/go/storage"
+	"google.golang.org/api/googleapi"
 	giam "google.golang.org/api/iam/v1"
 	"google.golang.org/api/iterator"
 	"google.golang.org/api/option"
 
+	awssdk "github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 	iamtypes "github.com/aws/aws-sdk-go-v2/service/iam/types"
@@ -116,21 +122,36 @@ func (gcp *GCPObjectClient) Provider() string {
 	return "gcp"
 }
 
+// errFound stops a paged listing once the item sought is found.
+var errFound = errors.New("found")
+
+// serviceAccount returns the project's service account whose display name is
+// userName, or nil if there is none. ServiceAccounts.List returns 20 accounts
+// a page by default, so every page is read.
+func (gcp *GCPObjectClient) serviceAccount(userName string) (*giam.ServiceAccount, error) {
+	var found *giam.ServiceAccount
+	err := gcp.iam.Projects.ServiceAccounts.List("projects/"+gcp.projectNum).Pages(gcp.ctx,
+		func(resp *giam.ListServiceAccountsResponse) error {
+			for _, sa := range resp.Accounts {
+				if sa.DisplayName == userName {
+					found = sa
+					return errFound
+				}
+			}
+			return nil
+		})
+	if err != nil && !errors.Is(err, errFound) {
+		return nil, err
+	}
+	return found, nil
+}
+
 func (gcp *GCPObjectClient) Credentials(userName, bucketName string) (string, string, error) {
-	found := false
-	resp, err := gcp.iam.Projects.ServiceAccounts.List("projects/" + gcp.projectNum).Do()
+	serviceAccount, err := gcp.serviceAccount(userName)
 	if err != nil {
 		return "", "", err
 	}
-	var serviceAccount *giam.ServiceAccount
-	for _, sa := range resp.Accounts {
-		if sa.DisplayName == userName {
-			found = true
-			serviceAccount = sa
-			break
-		}
-	}
-	if !found {
+	if serviceAccount == nil {
 		// Create a service account
 		serviceAccount, err = gcp.iam.Projects.ServiceAccounts.Create("projects/"+gcp.projectID, &giam.CreateServiceAccountRequest{
 			AccountId: userName,
@@ -164,21 +185,12 @@ func (gcp *GCPObjectClient) Credentials(userName, bucketName string) (string, st
 }
 
 func (gcp *GCPObjectClient) DeleteUser(userName string) error {
-	// Delete a user in GCP
-	resp, err := gcp.iam.Projects.ServiceAccounts.List("projects/" + gcp.projectNum).Do()
-	if err != nil {
+	sa, err := gcp.serviceAccount(userName)
+	if err != nil || sa == nil {
 		return err
 	}
-	for _, sa := range resp.Accounts {
-		if sa.DisplayName == userName {
-			_, err := gcp.iam.Projects.ServiceAccounts.Delete("projects/" + gcp.projectID + "/serviceAccounts/" + sa.Email).Do()
-			if err != nil {
-				return err
-			}
-			break
-		}
-	}
-	return nil
+	_, err = gcp.iam.Projects.ServiceAccounts.Delete("projects/" + gcp.projectID + "/serviceAccounts/" + sa.Email).Do()
+	return err
 }
 
 func (gcp *GCPObjectClient) ListBuckets() ([]string, error) {
@@ -203,9 +215,41 @@ func (gcp *GCPObjectClient) CreateBucket(bucketName string) error {
 	return gcp.client.Bucket(bucketName).Create(gcp.ctx, gcp.projectID, nil)
 }
 
+// DeleteBucket deletes every object in the bucket, including noncurrent
+// versions, which GCS requires before it deletes a bucket, then the bucket. A
+// bucket that doesn't exist is already deleted, so it isn't an error.
 func (gcp *GCPObjectClient) DeleteBucket(bucketName string) error {
-	// Delete a bucket in GCP
-	return gcp.client.Bucket(bucketName).Delete(gcp.ctx)
+	bucket := gcp.client.Bucket(bucketName)
+	it := bucket.Objects(gcp.ctx, &storage.Query{Versions: true})
+	for {
+		attrs, err := it.Next()
+		if errors.Is(err, iterator.Done) {
+			break
+		}
+		if isGCSNotFound(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		err = bucket.Object(attrs.Name).Generation(attrs.Generation).Delete(gcp.ctx)
+		if err != nil && !errors.Is(err, storage.ErrObjectNotExist) {
+			return err
+		}
+	}
+	if err := bucket.Delete(gcp.ctx); err != nil && !isGCSNotFound(err) {
+		return err
+	}
+	return nil
+}
+
+// isGCSNotFound reports whether err means the bucket doesn't exist. Object
+// listings return storage.ErrBucketNotExist; a bucket delete returns the API's
+// 404.
+func isGCSNotFound(err error) bool {
+	var apiErr *googleapi.Error
+	return errors.Is(err, storage.ErrBucketNotExist) ||
+		(errors.As(err, &apiErr) && apiErr.Code == http.StatusNotFound)
 }
 
 type AWSObjectClient struct {
@@ -222,9 +266,11 @@ func (aws *AWSObjectClient) Auth(opts *ObjectOpts) error {
 	if err != nil {
 		return err
 	}
-	aws.region = opts.Region
+	// The region the SDK resolved: opts.Region, or if that is empty,
+	// AWS_REGION or the shared config. CreateBucket needs the one requests go
+	// to.
+	aws.region = cfg.Region
 
-	// Using the Config value, create the DynamoDB client
 	aws.svc = s3.NewFromConfig(cfg)
 	aws.iam = iam.NewFromConfig(cfg)
 
@@ -235,9 +281,12 @@ func (aws *AWSObjectClient) Provider() string {
 	return "aws"
 }
 
+// Credentials makes sure userName exists with a policy granting it the
+// bucket, and returns a new access key for it. It is called when the
+// operator has no stored key for the user, so the user's existing keys are
+// unused: they are deleted first, which also keeps the user under IAM's limit
+// of two keys.
 func (aws *AWSObjectClient) Credentials(userName, bucketName string) (string, string, error) {
-	// Create User, and Policy in AWS
-	// Create a user
 	found, err := aws.userExists(userName)
 	if err != nil {
 		return "", "", err
@@ -250,8 +299,52 @@ func (aws *AWSObjectClient) Credentials(userName, bucketName string) (string, st
 			return "", "", err
 		}
 	}
-	// Create a policy
-	policy := fmt.Sprintf(`{
+	policy := bucketPolicy(bucketName)
+	existing, err := aws.localPolicy(userName)
+	if err != nil {
+		return "", "", err
+	}
+	var policyArn string
+	if existing == nil {
+		p, err := aws.iam.CreatePolicy(aws.ctx, &iam.CreatePolicyInput{
+			PolicyName:     &userName,
+			PolicyDocument: &policy,
+		})
+		if err != nil {
+			return "", "", err
+		}
+		policyArn = *p.Policy.Arn
+	} else {
+		policyArn = *existing.Arn
+		if err := aws.updatePolicy(existing, policy); err != nil {
+			return "", "", err
+		}
+	}
+	// Attaching is idempotent, and an existing policy may have been left
+	// detached by an interrupted DeleteUser.
+	_, err = aws.iam.AttachUserPolicy(aws.ctx, &iam.AttachUserPolicyInput{
+		PolicyArn: &policyArn,
+		UserName:  &userName,
+	})
+	if err != nil {
+		return "", "", err
+	}
+	if err := aws.deleteAccessKeys(userName); err != nil {
+		return "", "", err
+	}
+	key, err := aws.iam.CreateAccessKey(aws.ctx, &iam.CreateAccessKeyInput{
+		UserName: &userName,
+	})
+	if err != nil {
+		return "", "", err
+	}
+	return *key.AccessKey.AccessKeyId, *key.AccessKey.SecretAccessKey, nil
+}
+
+// bucketPolicy is the IAM policy document granting access to bucketName and
+// its objects.
+func bucketPolicy(bucketName string) string {
+	return fmt.Sprintf(`{
     "Version": "2012-10-17",
     "Statement": [
         {
@@ -268,35 +361,89 @@ func (aws *AWSObjectClient) Credentials(userName, bucketName string) (string, st
         }
     ]
 }`, bucketName, bucketName)
-	policyArn, err := aws.localPolicyArn(userName)
-	if err != nil {
-		return "", "", err
-	}
-	if policyArn == "" {
-		p, err := aws.iam.CreatePolicy(aws.ctx, &iam.CreatePolicyInput{
-			PolicyName:     &userName,
-			PolicyDocument: &policy,
-		})
-		if err != nil {
-			return "", "", err
-		}
-		// Attach the role to the user
-		_, err = aws.iam.AttachUserPolicy(aws.ctx, &iam.AttachUserPolicyInput{
-			PolicyArn: p.Policy.Arn,
-			UserName:  &userName,
-		})
-		if err != nil {
-			return "", "", err
-		}
-	}
-	// Create access key for the user
-	key, err := aws.iam.CreateAccessKey(aws.ctx, &iam.CreateAccessKeyInput{
-		UserName: &userName,
+}
+
+// updatePolicy makes document the default version of policy, unless it
+// already is. IAM keeps at most five versions of a policy, so the old
+// non-default versions are deleted first.
+func (aws *AWSObjectClient) updatePolicy(policy *iamtypes.Policy, document string) error {
+	current, err := aws.iam.GetPolicyVersion(aws.ctx, &iam.GetPolicyVersionInput{
+		PolicyArn: policy.Arn,
+		VersionId: policy.DefaultVersionId,
 	})
 	if err != nil {
-		return "", "", err
+		return err
 	}
-	return *key.AccessKey.AccessKeyId, *key.AccessKey.SecretAccessKey, nil
+	if current.PolicyVersion != nil && current.PolicyVersion.Document != nil &&
+		samePolicyDocument(*current.PolicyVersion.Document, document) {
+		return nil
+	}
+	if err := aws.deletePolicyVersions(*policy.Arn); err != nil {
+		return err
+	}
+	_, err = aws.iam.CreatePolicyVersion(aws.ctx, &iam.CreatePolicyVersionInput{
+		PolicyArn:      policy.Arn,
+		PolicyDocument: &document,
+		SetAsDefault:   true,
+	})
+	return err
+}
+
+// samePolicyDocument reports whether two policy documents are the same JSON.
+// IAM returns documents URL-encoded.
+func samePolicyDocument(stored, want string) bool {
+	if decoded, err := url.QueryUnescape(stored); err == nil {
+		stored = decoded
+	}
+	var a, b any
+	if json.Unmarshal([]byte(stored), &a) != nil || json.Unmarshal([]byte(want), &b) != nil {
+		return false
+	}
+	return reflect.DeepEqual(a, b)
+}
+
+// deletePolicyVersions deletes every version of the policy except the
+// default, which IAM requires before it deletes a policy.
+func (aws *AWSObjectClient) deletePolicyVersions(policyArn string) error {
+	pages := iam.NewListPolicyVersionsPaginator(aws.iam, &iam.ListPolicyVersionsInput{PolicyArn: &policyArn})
+	for pages.HasMorePages() {
+		page, err := pages.NextPage(aws.ctx)
+		if err != nil {
+			return err
+		}
+		for _, v := range page.Versions {
+			if v.IsDefaultVersion {
+				continue
+			}
+			if _, err := aws.iam.DeletePolicyVersion(aws.ctx, &iam.DeletePolicyVersionInput{
+				PolicyArn: &policyArn,
+				VersionId: v.VersionId,
+			}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// deleteAccessKeys deletes all of the user's access keys.
+func (aws *AWSObjectClient) deleteAccessKeys(userName string) error {
+	pages := iam.NewListAccessKeysPaginator(aws.iam, &iam.ListAccessKeysInput{UserName: &userName})
+	for pages.HasMorePages() {
+		page, err := pages.NextPage(aws.ctx)
+		if err != nil {
+			return err
+		}
+		for _, key := range page.AccessKeyMetadata {
+			if _, err := aws.iam.DeleteAccessKey(aws.ctx, &iam.DeleteAccessKeyInput{
+				AccessKeyId: key.AccessKeyId,
+				UserName:    &userName,
+			}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // userExists reports whether the IAM user exists. ListUsers returns at most
@@ -317,67 +464,52 @@ func (aws *AWSObjectClient) userExists(userName string) (bool, error) {
 	return false, nil
 }
 
-// localPolicyArn returns the ARN of the account's own policy named name, or
-// "" if there is none. It lists only the account's policies, not AWS managed
-// ones, and reads every page.
-func (aws *AWSObjectClient) localPolicyArn(name string) (string, error) {
+// localPolicy returns the account's own policy named name, or nil if there is
+// none. It lists only the account's policies, not AWS managed ones, and reads
+// every page.
+func (aws *AWSObjectClient) localPolicy(name string) (*iamtypes.Policy, error) {
 	pages := iam.NewListPoliciesPaginator(aws.iam, &iam.ListPoliciesInput{Scope: iamtypes.PolicyScopeTypeLocal})
 	for pages.HasMorePages() {
 		page, err := pages.NextPage(aws.ctx)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		for _, p := range page.Policies {
 			if p.PolicyName != nil && *p.PolicyName == name && p.Arn != nil {
-				return *p.Arn, nil
+				return &p, nil
 			}
 		}
 	}
-	return "", nil
+	return nil, nil
 }
 
 func (aws *AWSObjectClient) DeleteUser(userName string) error {
-	policyArn, err := aws.localPolicyArn(userName)
+	policy, err := aws.localPolicy(userName)
 	if err != nil {
 		return err
 	}
 	var awsErr *iamtypes.NoSuchEntityException
-	if policyArn != "" {
+	if policy != nil {
 		_, err = aws.iam.DetachUserPolicy(aws.ctx, &iam.DetachUserPolicyInput{
-			PolicyArn: &policyArn,
+			PolicyArn: policy.Arn,
 			UserName:  &userName,
 		})
 		if err != nil && !errors.As(err, &awsErr) {
 			return err
 		}
-		// Delete the policy
+		if err := aws.deletePolicyVersions(*policy.Arn); err != nil && !errors.As(err, &awsErr) {
+			return err
+		}
 		_, err = aws.iam.DeletePolicy(aws.ctx, &iam.DeletePolicyInput{
-			PolicyArn: &policyArn,
+			PolicyArn: policy.Arn,
 		})
 		if err != nil && !errors.As(err, &awsErr) {
 			return err
 		}
 	}
-	// List all access keys
-	keys, err := aws.iam.ListAccessKeys(aws.ctx, &iam.ListAccessKeysInput{
-		UserName: &userName,
-	})
-	if err != nil && !errors.As(err, &awsErr) {
+	if err := aws.deleteAccessKeys(userName); err != nil && !errors.As(err, &awsErr) {
 		return err
 	}
-	// Delete the access key
-	if keys != nil && keys.AccessKeyMetadata != nil {
-		for _, key := range keys.AccessKeyMetadata {
-			_, err = aws.iam.DeleteAccessKey(aws.ctx, &iam.DeleteAccessKeyInput{
-				AccessKeyId: key.AccessKeyId,
-				UserName:    &userName,
-			})
-			if err != nil {
-				return err
-			}
-		}
-	}
-	// Delete a user in AWS
 	_, err = aws.iam.DeleteUser(aws.ctx, &iam.DeleteUserInput{
 		UserName: &userName,
 	})
@@ -417,11 +549,15 @@ func (aws *AWSObjectClient) CreateBucket(bucketName string) error {
 	return nil
 }
 
-// DeleteBucket empties the bucket and deletes it. A bucket that doesn't exist
-// is already deleted, so it isn't an error, as with DeleteUser.
+// DeleteBucket empties the bucket and deletes it. It deletes every object
+// version and delete marker, so that a versioned bucket is emptied too; an
+// unversioned bucket lists each object once, with the version ID "null". A
+// bucket that doesn't exist is already deleted, so it isn't an error, as with
+// DeleteUser.
 func (aws *AWSObjectClient) DeleteBucket(bucketName string) error {
-	// ListObjectsV2 returns at most 1000 keys a page.
-	pages := s3.NewListObjectsV2Paginator(aws.svc, &s3.ListObjectsV2Input{Bucket: &bucketName})
+	// ListObjectVersions returns at most 1000 entries a page, and
+	// DeleteObjects takes at most 1000 keys.
+	pages := s3.NewListObjectVersionsPaginator(aws.svc, &s3.ListObjectVersionsInput{Bucket: &bucketName})
 	for pages.HasMorePages() {
 		page, err := pages.NextPage(aws.ctx)
 		if isNoSuchBucket(err) {
@@ -430,13 +566,15 @@ func (aws *AWSObjectClient) DeleteBucket(bucketName string) error {
 		if err != nil {
 			return err
 		}
-		for _, obj := range page.Contents {
-			if _, err := aws.svc.DeleteObject(aws.ctx, &s3.DeleteObjectInput{
-				Bucket: &bucketName,
-				Key:    obj.Key,
-			}); err != nil {
-				return err
-			}
+		ids := make([]types.ObjectIdentifier, 0, len(page.Versions)+len(page.DeleteMarkers))
+		for _, v := range page.Versions {
+			ids = append(ids, types.ObjectIdentifier{Key: v.Key, VersionId: v.VersionId})
+		}
+		for _, m := range page.DeleteMarkers {
+			ids = append(ids, types.ObjectIdentifier{Key: m.Key, VersionId: m.VersionId})
+		}
+		if err := aws.deleteObjects(bucketName, ids); err != nil {
+			return err
 		}
 	}
 	_, err := aws.svc.DeleteBucket(aws.ctx, &s3.DeleteBucketInput{Bucket: &bucketName})
@@ -444,6 +582,27 @@ func (aws *AWSObjectClient) DeleteBucket(bucketName string) error {
 		return nil
 	}
 	return err
+}
+
+// deleteObjects deletes up to 1000 object versions in one request.
+// DeleteObjects reports per-key failures in its response, not as an error.
+func (aws *AWSObjectClient) deleteObjects(bucketName string, ids []types.ObjectIdentifier) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	out, err := aws.svc.DeleteObjects(aws.ctx, &s3.DeleteObjectsInput{
+		Bucket: &bucketName,
+		Delete: &types.Delete{Objects: ids, Quiet: awssdk.Bool(true)},
+	})
+	if err != nil {
+		return err
+	}
+	if len(out.Errors) > 0 {
+		e := out.Errors[0]
+		return fmt.Errorf("deleting %s from bucket %s: %s: %s (%d failed)",
+			awssdk.ToString(e.Key), bucketName, awssdk.ToString(e.Code), awssdk.ToString(e.Message), len(out.Errors))
+	}
+	return nil
 }
 
 // isNoSuchBucket reports whether err is S3's NoSuchBucket. Only some

@@ -54,6 +54,10 @@ var _ = Describe("Object storage clients", Ordered, func() {
 		Expect(err).NotTo(HaveOccurred())
 		endpoint, err = ctr.PortEndpoint(ctx, "5000/tcp", "http")
 		Expect(err).NotTo(HaveOccurred())
+		// The AWS SDK addresses buckets as <bucket>.<host> unless the host
+		// is an IP address, and *.localhost doesn't resolve everywhere
+		// (macOS, for one). The port is published on the loopback address.
+		endpoint = strings.Replace(endpoint, "://localhost:", "://127.0.0.1:", 1)
 	})
 
 	Context("minio", func() {

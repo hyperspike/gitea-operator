@@ -83,19 +83,54 @@ var _ = Describe("Object storage clients", func() {
 			Expect(fake.localPolicies()).To(ConsistOf(user))
 		})
 
-		It("reuses the user and policy when they are past the first page of results", func() {
-			_, _, err := client("us-east-1").Credentials(user, bucket)
-			Expect(err).NotTo(HaveOccurred())
+		It("creates a bucket in the region from AWS_REGION when none is given", func() {
+			GinkgoT().Setenv("AWS_REGION", "eu-central-1")
+			Expect(client("").CreateBucket("gitea-aws-env")).To(Succeed())
+			Expect(fake.bucketNames()).To(ContainElement("gitea-aws-env"))
+		})
+
+		It("reuses the user and policy past the first page of results, replacing the old key", func() {
+			// More calls than IAM's two keys a user: each replaces the last.
+			for range 3 {
+				_, _, err := client("us-east-1").Credentials(user, bucket)
+				Expect(err).NotTo(HaveOccurred())
+			}
 			Expect(fake.localPolicies()).To(ConsistOf(user))
 			keys, attached, _ := fake.userState(user)
-			Expect(keys).To(Equal(2))
+			Expect(keys).To(Equal(1))
 			Expect(attached).To(Equal(1))
+			_, versions := fake.policyDocument(user)
+			Expect(versions).To(Equal(1), "an unchanged policy gets no new version")
+		})
+
+		It("updates the policy when the bucket changes, keeping its versions under IAM's limit", func() {
+			for _, b := range []string{"gitea-aws-eu", "gitea-aws-env", "gitea-aws-eu", bucket} {
+				_, _, err := client("us-east-1").Credentials(user, b)
+				Expect(err).NotTo(HaveOccurred())
+				doc, versions := fake.policyDocument(user)
+				Expect(doc).To(ContainSubstring("arn:aws:s3:::" + b + "/*"))
+				Expect(versions).To(BeNumerically("<=", 2))
+			}
 		})
 
 		It("returns the error when an access key can't be created", func() {
 			fake.failNext("CreateAccessKey", http.StatusForbidden, "AccessDenied")
 			_, _, err := client("us-east-1").Credentials(user, bucket)
 			Expect(err).To(MatchError(ContainSubstring("AccessDenied")))
+		})
+
+		It("reattaches a policy that an interrupted DeleteUser left detached", func() {
+			fake.failNext("DeletePolicy", http.StatusForbidden, "AccessDenied")
+			Expect(client("us-east-1").DeleteUser(user)).To(MatchError(ContainSubstring("AccessDenied")))
+			_, attached, _ := fake.userState(user)
+			Expect(attached).To(Equal(0))
+			Expect(fake.localPolicies()).To(ConsistOf(user))
+
+			_, _, err := client("us-east-1").Credentials(user, bucket)
+			Expect(err).NotTo(HaveOccurred())
+			keys, attached, _ := fake.userState(user)
+			Expect(attached).To(Equal(1))
+			Expect(keys).To(Equal(1))
 		})
 
 		It("returns errors other than a missing entity from DeleteUser", func() {
@@ -109,6 +144,8 @@ var _ = Describe("Object storage clients", func() {
 			_, _, exists := fake.userState(user)
 			Expect(exists).To(BeFalse())
 			Expect(fake.localPolicies()).To(BeEmpty())
+			_, _, others := fake.userState("other-user-000")
+			Expect(others).To(BeTrue(), "only the operator's user is deleted")
 			// Deleting a user that is already gone is not an error.
 			Expect(obj.DeleteUser(user)).To(Succeed())
 		})
@@ -122,6 +159,36 @@ var _ = Describe("Object storage clients", func() {
 
 		It("treats a bucket that is already gone as deleted", func() {
 			Expect(client("us-east-1").DeleteBucket(bucket)).To(Succeed())
+		})
+
+		It("empties a versioned bucket of every version and delete marker", func() {
+			const versioned = "gitea-aws-versioned"
+			obj := client("us-east-1")
+			Expect(obj.CreateBucket(versioned)).To(Succeed())
+			fake.enableVersioning(versioned)
+			fake.addObjects(versioned, 1500)
+			fake.addObjects(versioned, 1500)
+			fake.deleteObject(versioned, "obj/00042")
+			Expect(fake.objectEntries(versioned)).To(Equal(3001))
+
+			Expect(obj.DeleteBucket(versioned)).To(Succeed())
+			Expect(fake.bucketNames()).NotTo(ContainElement(versioned))
+		})
+
+		It("returns the keys DeleteObjects couldn't delete, and keeps the bucket", func() {
+			const stuck = "gitea-aws-stuck"
+			obj := client("us-east-1")
+			Expect(obj.CreateBucket(stuck)).To(Succeed())
+			fake.addObjects(stuck, 10)
+			fake.failDeleteKey(stuck, "obj/00003", true)
+
+			Expect(obj.DeleteBucket(stuck)).To(MatchError(And(
+				ContainSubstring("obj/00003"), ContainSubstring("AccessDenied"))))
+			Expect(fake.bucketNames()).To(ContainElement(stuck))
+			Expect(fake.objectEntries(stuck)).To(Equal(1))
+
+			fake.failDeleteKey(stuck, "obj/00003", false)
+			Expect(obj.DeleteBucket(stuck)).To(Succeed())
 		})
 	})
 })

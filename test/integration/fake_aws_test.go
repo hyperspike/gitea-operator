@@ -41,9 +41,11 @@ const (
 	s3XMLNS        = "http://s3.amazonaws.com/doc/2006-03-01/"
 
 	// Page sizes and limits of the real services.
-	iamDefaultMaxItems = 100
-	s3MaxKeys          = 1000
-	iamMaxAccessKeys   = 2
+	iamDefaultMaxItems     = 100
+	s3MaxKeys              = 1000
+	iamMaxAccessKeys       = 2
+	iamMaxPolicyVersions   = 5
+	s3UnversionedVersionID = "null"
 )
 
 // fakeAWS is an in-memory S3 and IAM, reached through AWS_ENDPOINT_URL like
@@ -52,14 +54,18 @@ const (
 // easy to reach:
 //
 //   - IAM lists return at most 100 items a page by default, and S3 object
-//     listings 1000, with a marker or continuation token for the rest.
+//     version listings 1000, with a marker for the rest.
 //   - ListPolicies without a scope lists AWS managed policies as well as the
 //     account's own; the fake holds 150 of them.
-//   - A user can hold at most two access keys.
-//   - A user with keys or attached policies, an attached policy, or a
-//     non-empty bucket can't be deleted.
+//   - A user can hold at most two access keys, and a policy five versions.
+//   - A user with keys or attached policies, an attached policy, a policy
+//     with non-default versions, or a bucket holding any object version or
+//     delete marker can't be deleted.
+//   - In a versioned bucket, deleting an object without a version ID adds a
+//     delete marker and keeps the object's versions.
 //   - us-east-1 is not a valid CreateBucket LocationConstraint; buckets there
-//     are created without one.
+//     are created without one. Elsewhere, the constraint must match the
+//     region the request is signed for.
 //
 // failNext makes the next call of an action fail with a given error, for
 // testing how the client handles it. Requests it doesn't implement get a 501
@@ -68,7 +74,7 @@ type fakeAWS struct {
 	*httptest.Server
 
 	mu        sync.Mutex
-	buckets   map[string]map[string]bool // bucket -> object keys
+	buckets   map[string]*fakeS3Bucket
 	users     []*fakeIAMUser
 	policies  []*fakeIAMPolicy
 	keyCount  int
@@ -83,9 +89,49 @@ type fakeIAMUser struct {
 }
 
 type fakeIAMPolicy struct {
-	name, arn, document string
-	awsManaged          bool
-	attachments         int
+	name, arn      string
+	awsManaged     bool
+	attachments    int
+	versions       []fakePolicyVersion
+	defaultVersion string
+	versionSeq     int
+}
+
+type fakePolicyVersion struct{ id, document string }
+
+// addVersion adds a policy version, the default if it is the first or
+// setDefault is true.
+func (p *fakeIAMPolicy) addVersion(document string, setDefault bool) fakePolicyVersion {
+	p.versionSeq++
+	v := fakePolicyVersion{fmt.Sprintf("v%d", p.versionSeq), document}
+	p.versions = append(p.versions, v)
+	if setDefault || len(p.versions) == 1 {
+		p.defaultVersion = v.id
+	}
+	return v
+}
+
+func (p *fakeIAMPolicy) version(id string) (fakePolicyVersion, bool) {
+	for _, v := range p.versions {
+		if v.id == id {
+			return v, true
+		}
+	}
+	return fakePolicyVersion{}, false
+}
+
+// fakeS3Bucket holds every object version and delete marker in a bucket,
+// sorted by key and version ID, the order ListObjectVersions pages through.
+type fakeS3Bucket struct {
+	versioned  bool
+	entries    []fakeS3Entry
+	versionSeq int
+	failKeys   map[string]bool // keys DeleteObjects reports as failed
+}
+
+type fakeS3Entry struct {
+	key, versionID string
+	deleteMarker   bool
 }
 
 type fakeAWSError struct {
@@ -95,12 +141,12 @@ type fakeAWSError struct {
 }
 
 func newFakeAWS() *fakeAWS {
-	f := &fakeAWS{buckets: map[string]map[string]bool{}, failures: map[string]fakeAWSError{}}
+	f := &fakeAWS{buckets: map[string]*fakeS3Bucket{}, failures: map[string]fakeAWSError{}}
 	for i := range 150 {
 		name := fmt.Sprintf("AWSManagedPolicy%03d", i)
-		f.policies = append(f.policies, &fakeIAMPolicy{
-			name: name, arn: "arn:aws:iam::aws:policy/" + name, awsManaged: true,
-		})
+		p := &fakeIAMPolicy{name: name, arn: "arn:aws:iam::aws:policy/" + name, awsManaged: true}
+		p.addVersion("{}", true)
+		f.policies = append(f.policies, p)
 	}
 	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
 	return f
@@ -123,13 +169,49 @@ func (f *fakeAWS) addUsers(n int) {
 	}
 }
 
-// addObjects puts n objects in bucket.
+// addObjects puts n objects in bucket. In a versioned bucket, adding objects
+// that exist adds a new version of each.
 func (f *fakeAWS) addObjects(bucket string, n int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	b := f.buckets[bucket]
 	for i := range n {
-		f.buckets[bucket][fmt.Sprintf("obj/%05d", i)] = true
+		b.put(fmt.Sprintf("obj/%05d", i), false)
 	}
+	b.sort()
+}
+
+// deleteObject deletes key from bucket as a DeleteObject without a version ID
+// would: a versioned bucket gets a delete marker.
+func (f *fakeAWS) deleteObject(bucket, key string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.buckets[bucket].deleteLatest(key)
+}
+
+// enableVersioning turns on versioning for bucket.
+func (f *fakeAWS) enableVersioning(bucket string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.buckets[bucket].versioned = true
+}
+
+// failDeleteKey sets whether DeleteObjects reports key in bucket as failed.
+func (f *fakeAWS) failDeleteKey(bucket, key string, fail bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.buckets[bucket].failKeys[key] = fail
+}
+
+// objectEntries returns how many object versions and delete markers bucket
+// holds.
+func (f *fakeAWS) objectEntries(bucket string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if b, ok := f.buckets[bucket]; ok {
+		return len(b.entries)
+	}
+	return 0
 }
 
 func (f *fakeAWS) bucketNames() []string {
@@ -177,6 +259,20 @@ func (f *fakeAWS) localPolicies() []string {
 	return out
 }
 
+// policyDocument returns the default version's document of the account's
+// policy named name, and how many versions the policy has.
+func (f *fakeAWS) policyDocument(name string) (string, int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, p := range f.policies {
+		if !p.awsManaged && p.name == name {
+			v, _ := p.version(p.defaultVersion)
+			return v.document, len(p.versions)
+		}
+	}
+	return "", 0
+}
+
 func (f *fakeAWS) unhandledRequests() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -213,7 +309,7 @@ func (f *fakeAWS) takeFailure(action string) (fakeAWSError, bool) {
 // --- S3 ---
 
 // serveS3 handles path-style and virtual-hosted requests for ListBuckets,
-// CreateBucket, DeleteBucket, ListObjectsV2 and DeleteObject.
+// CreateBucket, DeleteBucket, ListObjectVersions and DeleteObjects.
 func (f *fakeAWS) serveS3(w http.ResponseWriter, r *http.Request, body []byte) bool {
 	bucket, key := "", ""
 	path := strings.TrimPrefix(r.URL.Path, "/")
@@ -230,6 +326,7 @@ func (f *fakeAWS) serveS3(w http.ResponseWriter, r *http.Request, body []byte) b
 	}
 
 	var action string
+	query := r.URL.Query()
 	switch {
 	case bucket == "" && r.Method == http.MethodGet:
 		action = "ListBuckets"
@@ -237,10 +334,10 @@ func (f *fakeAWS) serveS3(w http.ResponseWriter, r *http.Request, body []byte) b
 		action = "CreateBucket"
 	case key == "" && r.Method == http.MethodDelete:
 		action = "DeleteBucket"
-	case key == "" && r.Method == http.MethodGet && r.URL.Query().Get("list-type") == "2":
-		action = "ListObjectsV2"
-	case key != "" && r.Method == http.MethodDelete:
-		action = "DeleteObject"
+	case key == "" && r.Method == http.MethodGet && query.Has("versions"):
+		action = "ListObjectVersions"
+	case key == "" && r.Method == http.MethodPost && query.Has("delete"):
+		action = "DeleteObjects"
 	default:
 		return false
 	}
@@ -249,29 +346,27 @@ func (f *fakeAWS) serveS3(w http.ResponseWriter, r *http.Request, body []byte) b
 		return true
 	}
 
+	b, exists := f.buckets[bucket]
+	if !exists && action != "ListBuckets" && action != "CreateBucket" {
+		writeS3Error(w, fakeAWSError{http.StatusNotFound, "NoSuchBucket", "no such bucket"})
+		return true
+	}
 	switch action {
 	case "ListBuckets":
 		f.listBuckets(w)
 	case "CreateBucket":
-		f.createBucket(w, bucket, body)
+		f.createBucket(w, bucket, signingRegion(r), body)
 	case "DeleteBucket":
-		objs, ok := f.buckets[bucket]
-		switch {
-		case !ok:
-			writeS3Error(w, fakeAWSError{http.StatusNotFound, "NoSuchBucket", "no such bucket"})
-		case len(objs) > 0:
+		if len(b.entries) > 0 {
 			writeS3Error(w, fakeAWSError{http.StatusConflict, "BucketNotEmpty", "the bucket is not empty"})
-		default:
-			delete(f.buckets, bucket)
-			w.WriteHeader(http.StatusNoContent)
+			return true
 		}
-	case "ListObjectsV2":
-		f.listObjects(w, r, bucket)
-	case "DeleteObject":
-		if objs, ok := f.buckets[bucket]; ok {
-			delete(objs, key)
-		}
+		delete(f.buckets, bucket)
 		w.WriteHeader(http.StatusNoContent)
+	case "ListObjectVersions":
+		b.listVersions(w, bucket, query)
+	case "DeleteObjects":
+		b.deleteObjects(w, body)
 	}
 	return true
 }
@@ -298,8 +393,9 @@ func (f *fakeAWS) listBuckets(w http.ResponseWriter) {
 	writeXML(w, http.StatusOK, out)
 }
 
-// createBucket creates bucket. body is the optional CreateBucketConfiguration.
-func (f *fakeAWS) createBucket(w http.ResponseWriter, bucket string, body []byte) {
+// createBucket creates bucket in region, the one the request was signed for.
+// body is the optional CreateBucketConfiguration.
+func (f *fakeAWS) createBucket(w http.ResponseWriter, bucket, region string, body []byte) {
 	var cfg struct {
 		LocationConstraint string `xml:"LocationConstraint"`
 	}
@@ -314,55 +410,155 @@ func (f *fakeAWS) createBucket(w http.ResponseWriter, bucket string, body []byte
 			"The specified location-constraint is not valid"})
 		return
 	}
+	if region != "us-east-1" && cfg.LocationConstraint != region {
+		writeS3Error(w, fakeAWSError{http.StatusBadRequest, "IllegalLocationConstraintException",
+			"The location constraint is incompatible for the region specific endpoint this request was sent to"})
+		return
+	}
 	if _, ok := f.buckets[bucket]; ok {
 		writeS3Error(w, fakeAWSError{http.StatusConflict, "BucketAlreadyOwnedByYou", "bucket exists"})
 		return
 	}
-	f.buckets[bucket] = map[string]bool{}
+	f.buckets[bucket] = &fakeS3Bucket{failKeys: map[string]bool{}}
 	w.Header().Set("Location", "/"+bucket)
 	w.WriteHeader(http.StatusOK)
 }
 
-func (f *fakeAWS) listObjects(w http.ResponseWriter, r *http.Request, bucket string) {
-	objs, ok := f.buckets[bucket]
-	if !ok {
-		writeS3Error(w, fakeAWSError{http.StatusNotFound, "NoSuchBucket", "no such bucket"})
-		return
+// put adds an object version, or a delete marker. An unversioned bucket
+// holds one version of a key, with the ID "null", which a put replaces.
+// Callers sort the bucket afterwards.
+func (b *fakeS3Bucket) put(key string, deleteMarker bool) {
+	id := s3UnversionedVersionID
+	if b.versioned {
+		b.versionSeq++
+		id = fmt.Sprintf("v%08d", b.versionSeq)
+	} else {
+		b.entries = removeFunc(b.entries, func(e fakeS3Entry) bool { return e.key == key })
+		if deleteMarker {
+			return
+		}
 	}
-	keys := make([]string, 0, len(objs))
-	for k := range objs {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	start := 0
-	if tok := r.URL.Query().Get("continuation-token"); tok != "" {
-		start = sort.SearchStrings(keys, tok)
-	}
-	end := min(start+s3MaxKeys, len(keys))
+	b.entries = append(b.entries, fakeS3Entry{key, id, deleteMarker})
+}
 
-	type obj struct {
+// deleteLatest deletes key without a version ID.
+func (b *fakeS3Bucket) deleteLatest(key string) {
+	b.put(key, true)
+	b.sort()
+}
+
+// deleteVersion permanently deletes one version or delete marker.
+func (b *fakeS3Bucket) deleteVersion(key, id string) {
+	b.entries = removeFunc(b.entries, func(e fakeS3Entry) bool { return e.key == key && e.versionID == id })
+}
+
+func (b *fakeS3Bucket) sort() {
+	sort.Slice(b.entries, func(i, j int) bool { return b.entries[i].less(b.entries[j]) })
+}
+
+func (e fakeS3Entry) less(o fakeS3Entry) bool {
+	return e.key < o.key || (e.key == o.key && e.versionID < o.versionID)
+}
+
+// listVersions pages through the bucket's versions and delete markers. The
+// key and version ID markers are compared, not looked up, so a listing
+// carries on correctly while the client deletes what it has seen.
+func (b *fakeS3Bucket) listVersions(w http.ResponseWriter, bucket string, query url.Values) {
+	marker := fakeS3Entry{key: query.Get("key-marker"), versionID: query.Get("version-id-marker")}
+	start := 0
+	if marker.key != "" {
+		if marker.versionID == "" {
+			// After every version of the marker key.
+			marker.versionID = "\xff"
+		}
+		start = sort.Search(len(b.entries), func(i int) bool { return marker.less(b.entries[i]) })
+	}
+	end := min(start+s3MaxKeys, len(b.entries))
+
+	type version struct {
 		Key          string `xml:"Key"`
+		VersionID    string `xml:"VersionId"`
+		IsLatest     bool   `xml:"IsLatest"`
 		LastModified string `xml:"LastModified"`
-		Size         int    `xml:"Size"`
+		Size         int    `xml:"Size,omitempty"`
 	}
 	var out struct {
-		XMLName               xml.Name `xml:"ListBucketResult"`
-		XMLNS                 string   `xml:"xmlns,attr"`
-		Name                  string   `xml:"Name"`
-		KeyCount              int      `xml:"KeyCount"`
-		MaxKeys               int      `xml:"MaxKeys"`
-		IsTruncated           bool     `xml:"IsTruncated"`
-		NextContinuationToken string   `xml:"NextContinuationToken,omitempty"`
-		Contents              []obj    `xml:"Contents"`
+		XMLName             xml.Name  `xml:"ListVersionsResult"`
+		XMLNS               string    `xml:"xmlns,attr"`
+		Name                string    `xml:"Name"`
+		MaxKeys             int       `xml:"MaxKeys"`
+		IsTruncated         bool      `xml:"IsTruncated"`
+		NextKeyMarker       string    `xml:"NextKeyMarker,omitempty"`
+		NextVersionIDMarker string    `xml:"NextVersionIdMarker,omitempty"`
+		Versions            []version `xml:"Version"`
+		DeleteMarkers       []version `xml:"DeleteMarker"`
 	}
 	out.XMLNS, out.Name, out.MaxKeys = s3XMLNS, bucket, s3MaxKeys
-	for _, k := range keys[start:end] {
-		out.Contents = append(out.Contents, obj{k, fakeAWSTime, 1})
+	for i, e := range b.entries[start:end] {
+		latest := start+i+1 == len(b.entries) || b.entries[start+i+1].key != e.key
+		v := version{Key: e.key, VersionID: e.versionID, IsLatest: latest, LastModified: fakeAWSTime}
+		if e.deleteMarker {
+			out.DeleteMarkers = append(out.DeleteMarkers, v)
+		} else {
+			v.Size = 1
+			out.Versions = append(out.Versions, v)
+		}
 	}
-	out.KeyCount = len(out.Contents)
-	if end < len(keys) {
+	if end < len(b.entries) {
+		last := b.entries[end-1]
 		out.IsTruncated = true
-		out.NextContinuationToken = keys[end]
+		out.NextKeyMarker, out.NextVersionIDMarker = last.key, last.versionID
+	}
+	writeXML(w, http.StatusOK, out)
+}
+
+// deleteObjects handles a DeleteObjects request: up to 1000 keys, each with
+// an optional version ID. Failures are reported per key in the response.
+func (b *fakeS3Bucket) deleteObjects(w http.ResponseWriter, body []byte) {
+	var req struct {
+		Quiet   bool `xml:"Quiet"`
+		Objects []struct {
+			Key       string `xml:"Key"`
+			VersionID string `xml:"VersionId"`
+		} `xml:"Object"`
+	}
+	if err := xml.Unmarshal(body, &req); err != nil {
+		writeS3Error(w, fakeAWSError{http.StatusBadRequest, "MalformedXML", err.Error()})
+		return
+	}
+	if len(req.Objects) > s3MaxKeys {
+		writeS3Error(w, fakeAWSError{http.StatusBadRequest, "MalformedXML", "more than 1000 keys"})
+		return
+	}
+	type deleted struct {
+		Key       string `xml:"Key"`
+		VersionID string `xml:"VersionId,omitempty"`
+	}
+	type failed struct {
+		Key     string `xml:"Key"`
+		Code    string `xml:"Code"`
+		Message string `xml:"Message"`
+	}
+	var out struct {
+		XMLName xml.Name  `xml:"DeleteResult"`
+		XMLNS   string    `xml:"xmlns,attr"`
+		Deleted []deleted `xml:"Deleted"`
+		Errors  []failed  `xml:"Error"`
+	}
+	out.XMLNS = s3XMLNS
+	for _, o := range req.Objects {
+		if b.failKeys[o.Key] {
+			out.Errors = append(out.Errors, failed{o.Key, "AccessDenied", "injected by the test"})
+			continue
+		}
+		if o.VersionID == "" {
+			b.deleteLatest(o.Key)
+		} else {
+			b.deleteVersion(o.Key, o.VersionID)
+		}
+		if !req.Quiet {
+			out.Deleted = append(out.Deleted, deleted{o.Key, o.VersionID})
+		}
 	}
 	writeXML(w, http.StatusOK, out)
 }
@@ -389,6 +585,13 @@ type iamPolicyXML struct {
 	UpdateDate       string `xml:"UpdateDate"`
 }
 
+type iamPolicyVersionXML struct {
+	Document         string `xml:"Document,omitempty"`
+	VersionID        string `xml:"VersionId"`
+	IsDefaultVersion bool   `xml:"IsDefaultVersion"`
+	CreateDate       string `xml:"CreateDate"`
+}
+
 type iamKeyXML struct {
 	UserName        string `xml:"UserName"`
 	AccessKeyID     string `xml:"AccessKeyId"`
@@ -407,7 +610,7 @@ func userXML(name string) iamUserXML {
 func policyXML(p *fakeIAMPolicy) iamPolicyXML {
 	return iamPolicyXML{
 		PolicyName: p.name, PolicyID: "ANPA" + strings.ToUpper(p.name), Arn: p.arn, Path: "/",
-		DefaultVersionID: "v1", AttachmentCount: p.attachments, IsAttachable: true,
+		DefaultVersionID: p.defaultVersion, AttachmentCount: p.attachments, IsAttachable: true,
 		CreateDate: fakeAWSTime, UpdateDate: fakeAWSTime,
 	}
 }
@@ -488,10 +691,8 @@ func (f *fakeAWS) serveIAM(w http.ResponseWriter, form url.Values) {
 				return
 			}
 		}
-		p := &fakeIAMPolicy{
-			name: name, arn: "arn:aws:iam::" + fakeAWSAccount + ":policy/" + name,
-			document: form.Get("PolicyDocument"),
-		}
+		p := &fakeIAMPolicy{name: name, arn: "arn:aws:iam::" + fakeAWSAccount + ":policy/" + name}
+		p.addVersion(form.Get("PolicyDocument"), true)
 		f.policies = append(f.policies, p)
 		result = struct {
 			Policy iamPolicyXML `xml:"Policy"`
@@ -503,11 +704,24 @@ func (f *fakeAWS) serveIAM(w http.ResponseWriter, form url.Values) {
 			writeIAMError(w, errNoSuchEntity)
 			return
 		}
-		if p.attachments > 0 {
-			writeIAMError(w, fakeAWSError{http.StatusConflict, "DeleteConflict", "policy is attached"})
+		if p.attachments > 0 || len(p.versions) > 1 {
+			writeIAMError(w, fakeAWSError{http.StatusConflict, "DeleteConflict",
+				"policy is attached or has non-default versions"})
 			return
 		}
 		f.policies = removeFunc(f.policies, func(x *fakeIAMPolicy) bool { return x == p })
+	case "GetPolicyVersion", "ListPolicyVersions", "CreatePolicyVersion", "DeletePolicyVersion":
+		p := f.policyByArn(form.Get("PolicyArn"))
+		if p == nil {
+			writeIAMError(w, errNoSuchEntity)
+			return
+		}
+		var e *fakeAWSError
+		result, e = servePolicyVersion(p, action, form)
+		if e != nil {
+			writeIAMError(w, *e)
+			return
+		}
 	case "AttachUserPolicy", "DetachUserPolicy":
 		u, p := f.user(userName), f.policyByArn(form.Get("PolicyArn"))
 		if u == nil || p == nil {
@@ -576,6 +790,56 @@ func (f *fakeAWS) serveIAM(w http.ResponseWriter, form url.Values) {
 	writeIAMResponse(w, action, result)
 }
 
+// servePolicyVersion handles the policy version actions on p. As IAM does,
+// GetPolicyVersion returns the document URL-encoded.
+func servePolicyVersion(p *fakeIAMPolicy, action string, form url.Values) (any, *fakeAWSError) {
+	xmlVersion := func(v fakePolicyVersion, document bool) iamPolicyVersionXML {
+		out := iamPolicyVersionXML{VersionID: v.id, IsDefaultVersion: v.id == p.defaultVersion, CreateDate: fakeAWSTime}
+		if document {
+			out.Document = strings.ReplaceAll(url.QueryEscape(v.document), "+", "%20")
+		}
+		return out
+	}
+	switch action {
+	case "GetPolicyVersion":
+		v, ok := p.version(form.Get("VersionId"))
+		if !ok {
+			return nil, &errNoSuchEntity
+		}
+		return struct {
+			PolicyVersion iamPolicyVersionXML `xml:"PolicyVersion"`
+		}{xmlVersion(v, true)}, nil
+	case "ListPolicyVersions":
+		var versions []iamPolicyVersionXML
+		for _, v := range p.versions {
+			versions = append(versions, xmlVersion(v, false))
+		}
+		return struct {
+			Versions    []iamPolicyVersionXML `xml:"Versions>member"`
+			IsTruncated bool                  `xml:"IsTruncated"`
+		}{versions, false}, nil
+	case "CreatePolicyVersion":
+		if len(p.versions) >= iamMaxPolicyVersions {
+			return nil, &fakeAWSError{http.StatusConflict, "LimitExceeded", "cannot exceed quota for PolicyVersionsPerPolicy: 5"}
+		}
+		setDefault, _ := strconv.ParseBool(form.Get("SetAsDefault"))
+		v := p.addVersion(form.Get("PolicyDocument"), setDefault)
+		return struct {
+			PolicyVersion iamPolicyVersionXML `xml:"PolicyVersion"`
+		}{xmlVersion(v, false)}, nil
+	default: // DeletePolicyVersion
+		id := form.Get("VersionId")
+		if _, ok := p.version(id); !ok {
+			return nil, &errNoSuchEntity
+		}
+		if id == p.defaultVersion {
+			return nil, &fakeAWSError{http.StatusConflict, "DeleteConflict", "cannot delete the default version"}
+		}
+		p.versions = removeFunc(p.versions, func(v fakePolicyVersion) bool { return v.id == id })
+		return nil, nil
+	}
+}
+
 func (f *fakeAWS) policyByArn(arn string) *fakeIAMPolicy {
 	for _, p := range f.policies {
 		if p.arn == arn {
@@ -610,6 +874,20 @@ func removeFunc[T any](s []T, drop func(T) bool) []T {
 		}
 	}
 	return out
+}
+
+// signingRegion returns the region in a SigV4 Authorization header's
+// credential scope: Credential=<key>/<date>/<region>/<service>/aws4_request.
+func signingRegion(r *http.Request) string {
+	_, cred, ok := strings.Cut(r.Header.Get("Authorization"), "Credential=")
+	if !ok {
+		return ""
+	}
+	scope := strings.Split(strings.SplitN(cred, ",", 2)[0], "/")
+	if len(scope) < 3 {
+		return ""
+	}
+	return scope[2]
 }
 
 func isIPv4(host string) bool {

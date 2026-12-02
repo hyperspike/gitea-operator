@@ -46,10 +46,14 @@ var _ = Describe("Object storage clients", func() {
 			fake *fakeGCP
 			obj  hclient.ObjectClient
 		)
+		// A shared project: the operator's service account lands past the
+		// first page of ServiceAccounts.List.
+		const otherAccounts = 30
 
 		BeforeAll(func() {
 			fake = newFakeGCP(projectID, projectNum)
 			DeferCleanup(fake.Close)
+			fake.addServiceAccounts(otherAccounts)
 
 			GinkgoT().Setenv("GCE_METADATA_HOST", fake.metadataHost())
 			GinkgoT().Setenv("STORAGE_EMULATOR_HOST", fake.URL)
@@ -81,26 +85,36 @@ var _ = Describe("Object storage clients", func() {
 			Expect(id).NotTo(BeEmpty())
 			Expect(secret).NotTo(BeEmpty())
 
-			Expect(fake.serviceAccountEmails()).To(ConsistOf(saEmail))
+			Expect(fake.serviceAccountEmails()).To(ContainElement(saEmail))
+			Expect(fake.serviceAccountEmails()).To(HaveLen(otherAccounts + 1))
 			Expect(fake.members(bucket, objAdmin)).To(ConsistOf("serviceAccount:" + saEmail))
 		})
 
-		It("reuses the service account on a later call", func() {
+		It("reuses the service account on a later call, past the first page of results", func() {
 			id, _, err := obj.Credentials(user, bucket)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(id).NotTo(BeEmpty())
-			Expect(fake.serviceAccountEmails()).To(ConsistOf(saEmail))
+			Expect(fake.serviceAccountEmails()).To(HaveLen(otherAccounts + 1))
 			Expect(fake.members(bucket, objAdmin)).To(ConsistOf("serviceAccount:" + saEmail))
 		})
 
-		It("deletes the service account and the bucket", func() {
+		It("deletes the service account", func() {
 			Expect(obj.DeleteUser(user)).To(Succeed())
-			Expect(fake.serviceAccountEmails()).To(BeEmpty())
+			Expect(fake.serviceAccountEmails()).NotTo(ContainElement(saEmail))
+			Expect(fake.serviceAccountEmails()).To(HaveLen(otherAccounts))
 			// Deleting a user that is already gone is not an error.
 			Expect(obj.DeleteUser(user)).To(Succeed())
+		})
 
+		It("deletes a bucket holding more objects than one listing returns, with noncurrent generations", func() {
+			fake.addObjects(bucket, 1200)
+			fake.addObjects(bucket, 1200)
 			Expect(obj.DeleteBucket(bucket)).To(Succeed())
 			Expect(obj.ListBuckets()).NotTo(ContainElement(bucket))
+		})
+
+		It("treats a bucket that is already gone as deleted", func() {
+			Expect(obj.DeleteBucket(bucket)).To(Succeed())
 		})
 	})
 })
