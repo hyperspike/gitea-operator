@@ -40,7 +40,7 @@ import (
 // secretRefsField indexes resources by the names of the user-owned Secrets
 // their spec references. References are namespace-local, so a lookup pairs it
 // with the Secret's namespace.
-const secretRefsField = ".spec.secretRefs"
+const secretRefsField = ".spec.secretRefs" // #nosec G101 -- an index name, not a credential
 
 // secretNames returns the distinct Secret names refs point at.
 func secretNames(refs ...*corev1.SecretKeySelector) []string {
