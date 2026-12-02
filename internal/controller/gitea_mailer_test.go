@@ -130,9 +130,8 @@ FORCE_TRUST_SERVER_CERT=true`))
 
 		It("is a no-op without spec.smtp", func() {
 			Expect(k8sClient.Get(ctx, key, gitea)).To(Succeed())
-			sections, pending, err := r.mailerConfig(ctx, gitea)
+			sections, err := r.mailerConfig(ctx, gitea)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(pending).To(BeFalse())
 			Expect(sections).To(BeEmpty())
 			Expect(mailerCondition()).To(BeNil())
 		})
@@ -141,20 +140,35 @@ FORCE_TRUST_SERVER_CERT=true`))
 			createSecret(map[string]string{"user": "bot", "password": "s3cret"})
 			withSMTP(authenticated)
 
-			sections, pending, err := r.mailerConfig(ctx, gitea)
+			sections, err := r.mailerConfig(ctx, gitea)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(pending).To(BeFalse())
 			Expect(sections["mailer"]).To(ContainSubstring("USER=bot\nPASSWD=s3cret"))
 			Expect(sections["service"]).To(Equal("ENABLE_NOTIFY_MAIL=true"))
 			Expect(mailerCondition().Status).To(Equal(metav1.ConditionTrue))
 		})
 
+		It("picks up a rotated password", func() {
+			createSecret(map[string]string{"user": "bot", "password": "old"})
+			withSMTP(authenticated)
+			sections, err := r.mailerConfig(ctx, gitea)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(sections["mailer"]).To(ContainSubstring("PASSWD=old"))
+
+			secret := &corev1.Secret{}
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: name + "-smtp", Namespace: DEFAULT}, secret)).To(Succeed())
+			secret.Data["password"] = []byte("new")
+			Expect(k8sClient.Update(ctx, secret)).To(Succeed())
+
+			sections, err = r.mailerConfig(ctx, gitea)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(sections["mailer"]).To(ContainSubstring("PASSWD=new"))
+		})
+
 		It("leaves mail off and reports a missing secret instead of failing", func() {
 			withSMTP(authenticated)
 
-			sections, pending, err := r.mailerConfig(ctx, gitea)
+			sections, err := r.mailerConfig(ctx, gitea)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(pending).To(BeTrue())
 			Expect(sections).To(BeEmpty())
 			cond := mailerCondition()
 			Expect(cond.Status).To(Equal(metav1.ConditionFalse))
@@ -167,20 +181,19 @@ FORCE_TRUST_SERVER_CERT=true`))
 			createSecret(map[string]string{"user": "bot", "password": "line\nbreak"})
 			withSMTP(authenticated)
 
-			_, pending, err := r.mailerConfig(ctx, gitea)
+			_, err := r.mailerConfig(ctx, gitea)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(pending).To(BeTrue())
 			Expect(mailerCondition().Message).To(ContainSubstring("password contains a line break"))
 		})
 
 		It("clears its condition when spec.smtp is removed", func() {
 			withSMTP(&hyperspikeiov1.SMTPSpec{Host: "relay", From: testFrom})
-			_, _, err := r.mailerConfig(ctx, gitea)
+			_, err := r.mailerConfig(ctx, gitea)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(mailerCondition()).NotTo(BeNil())
 
 			withSMTP(nil)
-			_, _, err = r.mailerConfig(ctx, gitea)
+			_, err = r.mailerConfig(ctx, gitea)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(mailerCondition()).To(BeNil())
 		})

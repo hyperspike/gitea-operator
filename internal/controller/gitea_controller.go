@@ -422,7 +422,7 @@ echo '==== END GITEA CONFIGURATION ===='`,
 		inlineConfig["storage.action_log"] = storageSvc(gitea, access, secret)
 		inlineConfig["storage.action_artifacts"] = storageSvc(gitea, access, secret)
 	}
-	mailer, mailerPending, err := r.mailerConfig(ctx, gitea)
+	mailer, err := r.mailerConfig(ctx, gitea)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -623,10 +623,6 @@ echo '==== END GITEA CONFIGURATION ===='`,
 	logger.Info("api is up", "sts", gitea.Name)
 	if err := r.adminToken(ctx, gitea); err != nil {
 		return ctrl.Result{RequeueAfter: time.Second * 5}, nil
-	}
-	if mailerPending {
-		// The SMTP credentials Secret isn't watched; check it again later.
-		return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
 	}
 
 	return ctrl.Result{}, nil
@@ -2513,53 +2509,31 @@ func (r *GiteaReconciler) upsertGiteaIngress(ctx context.Context, gitea *hyperv1
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *GiteaReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	cnpgEnabled := false
-	zalandoEnabled := false
+	cnpgEnabled := checkCRDExists(cnpgv1.SchemeGroupVersion.WithKind("Cluster"))
+	zalandoEnabled := checkCRDExists(zalandov1.SchemeGroupVersion.WithKind("Postgresql"))
+	if !cnpgEnabled && !zalandoEnabled {
+		return fmt.Errorf("no supported Postgres CRD detected")
+	}
 
-	if checkCRDExists(cnpgv1.SchemeGroupVersion.WithKind("Cluster")) {
-		cnpgEnabled = true
-	}
-	if checkCRDExists(zalandov1.SchemeGroupVersion.WithKind("Postgresql")) {
-		zalandoEnabled = true
-	}
-	if cnpgEnabled && zalandoEnabled {
-		return ctrl.NewControllerManagedBy(mgr).
-			WithOptions(controller.Options{MaxConcurrentReconciles: 3}).
-			Owns(&corev1.Service{}).
-			Owns(&corev1.Secret{}).
-			Owns(&corev1.ServiceAccount{}).
-			Owns(&zalandov1.Postgresql{}).
-			Owns(&cnpgv1.Cluster{}).
-			Owns(&appsv1.StatefulSet{}).
-			Owns(&netv1.Ingress{}).
-			For(&hyperv1.Gitea{}).
-			Complete(r)
-	}
+	b := ctrl.NewControllerManagedBy(mgr).
+		WithOptions(controller.Options{MaxConcurrentReconciles: 3}).
+		Owns(&corev1.Service{}).
+		Owns(&corev1.Secret{}).
+		Owns(&corev1.ServiceAccount{})
 	if zalandoEnabled {
-		return ctrl.NewControllerManagedBy(mgr).
-			WithOptions(controller.Options{MaxConcurrentReconciles: 3}).
-			Owns(&corev1.Service{}).
-			Owns(&corev1.Secret{}).
-			Owns(&corev1.ServiceAccount{}).
-			Owns(&zalandov1.Postgresql{}).
-			Owns(&appsv1.StatefulSet{}).
-			Owns(&netv1.Ingress{}).
-			For(&hyperv1.Gitea{}).
-			Complete(r)
+		b = b.Owns(&zalandov1.Postgresql{})
 	}
 	if cnpgEnabled {
-		return ctrl.NewControllerManagedBy(mgr).
-			WithOptions(controller.Options{MaxConcurrentReconciles: 3}).
-			Owns(&corev1.Service{}).
-			Owns(&corev1.Secret{}).
-			Owns(&corev1.ServiceAccount{}).
-			Owns(&cnpgv1.Cluster{}).
-			Owns(&appsv1.StatefulSet{}).
-			Owns(&netv1.Ingress{}).
-			For(&hyperv1.Gitea{}).
-			Complete(r)
+		b = b.Owns(&cnpgv1.Cluster{})
 	}
-	return fmt.Errorf("no supported Postgres CRD detected")
+	b, err := watchSecretRefs(mgr, b, &hyperv1.Gitea{}, &hyperv1.GiteaList{}, giteaSecretRefs)
+	if err != nil {
+		return err
+	}
+	return b.Owns(&appsv1.StatefulSet{}).
+		Owns(&netv1.Ingress{}).
+		For(&hyperv1.Gitea{}).
+		Complete(r)
 }
 
 func checkCRDExists(gvk schema.GroupVersionKind) bool {
