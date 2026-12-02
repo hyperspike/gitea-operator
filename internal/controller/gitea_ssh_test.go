@@ -24,6 +24,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -198,28 +199,15 @@ var _ = Describe("Gitea SSH and scheduling", func() {
 		})
 	})
 
-	Describe("scheduling", func() {
-		newSts := func() *appsv1.StatefulSet {
-			sts := &appsv1.StatefulSet{
-				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT},
-				Spec: appsv1.StatefulSetSpec{
-					Selector: &metav1.LabelSelector{MatchLabels: labels(name)},
-					Template: corev1.PodTemplateSpec{
-						ObjectMeta: metav1.ObjectMeta{Labels: labels(name)},
-						Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "gitea", Image: "gitea"}}},
-					},
-				},
-			}
-			Expect(k8sClient.Create(ctx, sts)).To(Succeed())
+	Describe("pod template", func() {
+		live := func() *appsv1.StatefulSet {
+			sts := &appsv1.StatefulSet{}
+			Expect(k8sClient.Get(ctx, key, sts)).To(Succeed())
 			return sts
 		}
 
-		It("treats unset and empty settings as equal", func() {
-			Expect(schedulingMatches(gitea, &corev1.PodSpec{NodeSelector: map[string]string{}, Tolerations: []corev1.Toleration{}})).To(BeTrue())
-		})
-
 		It("applies node selector, tolerations and affinity to an existing StatefulSet", func() {
-			sts := newSts()
+			Expect(r.upsertGiteaSts(ctx, gitea)).To(Succeed())
 			update(func(g *hyperspikeiov1.Gitea) {
 				g.Spec.NodeSelector = map[string]string{"node.example.com/public-ip": "true"}
 				g.Spec.Tolerations = []corev1.Toleration{{Key: "edge", Operator: corev1.TolerationOpExists, Effect: corev1.TaintEffectNoSchedule}}
@@ -231,32 +219,61 @@ var _ = Describe("Gitea SSH and scheduling", func() {
 					},
 				}}
 			})
-			Expect(r.syncScheduling(ctx, gitea, sts)).To(Succeed())
+			Expect(r.upsertGiteaSts(ctx, gitea)).To(Succeed())
 
-			live := &appsv1.StatefulSet{}
-			Expect(k8sClient.Get(ctx, key, live)).To(Succeed())
-			pod := live.Spec.Template.Spec
+			sts := live()
+			pod := sts.Spec.Template.Spec
 			Expect(pod.NodeSelector).To(HaveKeyWithValue("node.example.com/public-ip", "true"))
 			Expect(pod.Tolerations).To(HaveLen(1))
 			Expect(pod.Affinity.NodeAffinity).NotTo(BeNil())
 
-			rv := live.ResourceVersion
-			Expect(r.syncScheduling(ctx, gitea, live)).To(Succeed())
-			Expect(k8sClient.Get(ctx, key, live)).To(Succeed())
-			Expect(live.ResourceVersion).To(Equal(rv), "a second reconcile should not roll the pod")
+			Expect(r.upsertGiteaSts(ctx, gitea)).To(Succeed())
+			Expect(live().ResourceVersion).To(Equal(sts.ResourceVersion), "a second reconcile should not roll the pod")
 		})
 
 		It("clears settings removed from the spec", func() {
-			sts := newSts()
 			update(func(g *hyperspikeiov1.Gitea) { g.Spec.NodeSelector = map[string]string{"a": "b"} })
-			Expect(r.syncScheduling(ctx, gitea, sts)).To(Succeed())
+			Expect(r.upsertGiteaSts(ctx, gitea)).To(Succeed())
 
 			update(func(g *hyperspikeiov1.Gitea) { g.Spec.NodeSelector = nil })
-			live := &appsv1.StatefulSet{}
-			Expect(k8sClient.Get(ctx, key, live)).To(Succeed())
-			Expect(r.syncScheduling(ctx, gitea, live)).To(Succeed())
-			Expect(k8sClient.Get(ctx, key, live)).To(Succeed())
-			Expect(live.Spec.Template.Spec.NodeSelector).To(BeEmpty())
+			Expect(r.upsertGiteaSts(ctx, gitea)).To(Succeed())
+			Expect(live().Spec.Template.Spec.NodeSelector).To(BeEmpty())
+		})
+
+		It("rolls out a new image", func() {
+			Expect(r.upsertGiteaSts(ctx, gitea)).To(Succeed())
+			update(func(g *hyperspikeiov1.Gitea) { g.Spec.Image = "gitea/gitea:1.27.0" })
+			Expect(r.upsertGiteaSts(ctx, gitea)).To(Succeed())
+			Expect(live().Spec.Template.Spec.Containers[0].Image).To(Equal("gitea/gitea:1.27.0"))
+		})
+
+		It("brings a StatefulSet from an older operator up to date once", func() {
+			old := &appsv1.StatefulSet{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT},
+				Spec: appsv1.StatefulSetSpec{
+					Selector: &metav1.LabelSelector{MatchLabels: labels(name)},
+					VolumeClaimTemplates: []corev1.PersistentVolumeClaim{{
+						ObjectMeta: metav1.ObjectMeta{Name: "data"},
+						Spec: corev1.PersistentVolumeClaimSpec{
+							AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+							Resources:   corev1.VolumeResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")}},
+						},
+					}},
+					Template: corev1.PodTemplateSpec{
+						ObjectMeta: metav1.ObjectMeta{Labels: labels(name)},
+						Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "gitea", Image: "gitea"}}},
+					},
+				},
+			}
+			Expect(k8sClient.Create(ctx, old)).To(Succeed())
+
+			Expect(r.upsertGiteaSts(ctx, gitea)).To(Succeed())
+			sts := live()
+			Expect(sts.Spec.Template.Annotations).To(HaveKey(templateHashKey))
+			Expect(sts.Spec.Template.Spec.Containers).To(HaveLen(2))
+
+			Expect(r.upsertGiteaSts(ctx, gitea)).To(Succeed())
+			Expect(live().ResourceVersion).To(Equal(sts.ResourceVersion))
 		})
 	})
 })

@@ -1,0 +1,85 @@
+/*
+Copyright 2024.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package controller
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+
+	corev1 "k8s.io/api/core/v1"
+)
+
+// templateHashKey is a pod template annotation holding a hash of the template
+// the operator rendered. Comparing hashes, rather than the live template the
+// API server has filled defaults into, tells whether the operator's intent
+// changed, e.g. a new image, rootless mode or scheduling settings.
+const templateHashKey = "hyperspike.io/template-hash"
+
+// setTemplateHash records the hash of t in t's annotations.
+func setTemplateHash(t *corev1.PodTemplateSpec) error {
+	delete(t.Annotations, templateHashKey)
+	b, err := json.Marshal(t)
+	if err != nil {
+		return err
+	}
+	sum := sha256.Sum256(b)
+	if t.Annotations == nil {
+		t.Annotations = map[string]string{}
+	}
+	t.Annotations[templateHashKey] = hex.EncodeToString(sum[:])[:16]
+	return nil
+}
+
+// templateChanged reports whether the desired template differs from the one
+// the live object was last rendered from. Objects created before the hash
+// existed count as changed, so they are brought up to date once.
+func templateChanged(live, desired *corev1.PodTemplateSpec) bool {
+	return live.Annotations[templateHashKey] != desired.Annotations[templateHashKey]
+}
+
+// nonRootID returns the UID and GID 1000 that the rootless Gitea and runner
+// images run as.
+func nonRootID() *int64 {
+	id := int64(1000)
+	return &id
+}
+
+// applyRestricted makes a pod meet the "restricted" Pod Security Standard:
+// every container runs as UID 1000 with no privilege escalation, no
+// capabilities and a read-only root filesystem. Writable paths must be
+// volumes.
+func applyRestricted(pod *corev1.PodSpec) {
+	pod.SecurityContext = &corev1.PodSecurityContext{
+		RunAsUser:           nonRootID(),
+		RunAsGroup:          nonRootID(),
+		FSGroup:             nonRootID(),
+		RunAsNonRoot:        ptrBool(true),
+		FSGroupChangePolicy: new(corev1.FSGroupChangeOnRootMismatch),
+		SeccompProfile:      &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+	}
+	for _, list := range [][]corev1.Container{pod.InitContainers, pod.Containers} {
+		for i := range list {
+			list[i].SecurityContext = &corev1.SecurityContext{
+				RunAsNonRoot:             ptrBool(true),
+				AllowPrivilegeEscalation: ptrBool(false),
+				ReadOnlyRootFilesystem:   ptrBool(true),
+				Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+			}
+		}
+	}
+}

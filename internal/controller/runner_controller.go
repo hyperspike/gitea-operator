@@ -49,6 +49,7 @@ type RunnerReconciler struct {
 // +kubebuilder:rbac:groups=hyperspike.io,resources=runners,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=hyperspike.io,resources=runners/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=hyperspike.io,resources=runners/finalizers,verbs=update
+// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update;delete
 
 // Reconcile is part of the main kubernetes reconciliation loop which aims to
 // move the current state of the cluster closer to the desired state.
@@ -89,6 +90,10 @@ func (r *RunnerReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 	}
 	if err := r.upsertRunnerSecret(ctx, token, runner); err != nil {
 		logger.Error(err, "failed to upsert Runner Secret")
+		return ctrl.Result{}, err
+	}
+	if err := r.upsertRunnerSubID(ctx, runner); err != nil {
+		logger.Error(err, "failed to upsert Runner subordinate ID ConfigMap")
 		return ctrl.Result{}, err
 	}
 	if err := r.upsertRunnerSts(ctx, runner, url, instanceName); err != nil {
@@ -212,31 +217,102 @@ func (r *RunnerReconciler) upsertRunnerSecret(ctx context.Context, token string,
 	return nil
 }
 
+const (
+	actRunnerImage         = "gitea/act_runner:0.6.1"
+	actRunnerRootlessImage = "gitea/act_runner:0.6.1-dind-rootless"
+	dindImage              = "docker:28.5.2-dind"
+)
+
+// rootlessRunnerScript starts the rootless runner image. Rootless Docker
+// runs in its own network namespace, so job containers don't see the pod's
+// resolver; hand the pod's DNS settings to the daemon so jobs can resolve
+// in-cluster names such as the Gitea Service.
+const rootlessRunnerScript = `set -eu
+list() { awk -v key="$1" '$1 == key { for (i = 2; i <= NF; i++) { printf "%s\"%s\"", sep, $i; sep = "," } }' /etc/resolv.conf; }
+mkdir -p "$HOME/.config/docker"
+printf '{"dns":[%s],"dns-search":[%s],"dns-opts":[%s]}\n' "$(list nameserver)" "$(list search)" "$(list options)" > "$HOME/.config/docker/daemon.json"
+exec s6-svscan /etc/s6`
+
+// subIDRange is the subordinate ID range rootless Docker maps a job's
+// users into. A pod with its own user namespace only has IDs 0-65535, so the
+// image's default range (100000+) doesn't exist there; use the IDs above the
+// runner's own UID instead.
+const subIDRange = "rootless:1001:64535\n"
+
 func ptr32(i int32) *int32 {
 	return &i
 }
 
-func (r *RunnerReconciler) upsertRunnerSts(ctx context.Context, runner *hyperv1.Runner, instanceUrl, instanceName string) error {
-	logger := log.FromContext(ctx)
+func runnerSubIDName(runner *hyperv1.Runner) string {
+	return runner.Name + "-subid"
+}
 
+// runnerStatefulSet renders the runner StatefulSet.
+func runnerStatefulSet(runner *hyperv1.Runner, instanceUrl, instanceName string) *appsv1.StatefulSet {
 	disk := resource.NewQuantity(10*1024*1024*1024, resource.BinarySI)
+	common := []corev1.EnvVar{
+		{
+			Name:  "GITEA_INSTANCE_URL",
+			Value: instanceUrl,
+		},
+		{
+			Name: "GITEA_RUNNER_REGISTRATION_TOKEN",
+			ValueFrom: &corev1.EnvVarSource{
+				SecretKeyRef: &corev1.SecretKeySelector{
+					LocalObjectReference: corev1.LocalObjectReference{
+						Name: runner.Name,
+					},
+					Key: "token",
+				},
+			},
+		},
+	}
 
-	replicas := ptr32(int32(runner.Spec.Replicas)) // #nosec G115
-	sts := &appsv1.StatefulSet{
+	var pod corev1.PodSpec
+	if runner.Spec.Rootless {
+		pod = rootlessRunnerPod(runner, common)
+	} else {
+		pod = dindRunnerPod(common)
+	}
+	pod.ServiceAccountName = runner.Name
+
+	if runner.Status.TLS {
+		pod.Volumes = append(pod.Volumes, corev1.Volume{
+			Name: "ca-certs",
+			VolumeSource: corev1.VolumeSource{
+				Secret: &corev1.SecretVolumeSource{
+					SecretName: instanceName + "-tls",
+					Items: []corev1.KeyToPath{
+						{
+							Key:  "ca.crt",
+							Path: "ca-certificates.crt",
+						},
+					},
+				},
+			},
+		})
+		pod.Containers[0].VolumeMounts = append(pod.Containers[0].VolumeMounts, corev1.VolumeMount{
+			Name:      "ca-certs",
+			MountPath: "/etc/ssl/certs/ca-certificates.crt",
+			SubPath:   "ca-certificates.crt",
+		})
+	}
+
+	return &appsv1.StatefulSet{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      runner.Name,
 			Namespace: runner.Namespace,
 			Labels:    labels(runner.Name),
 		},
 		Spec: appsv1.StatefulSetSpec{
-			Replicas: replicas,
+			Replicas: ptr32(int32(runner.Spec.Replicas)), // #nosec G115
 			Selector: &metav1.LabelSelector{
 				MatchLabels: labels(runner.Name),
 			},
 			VolumeClaimTemplates: []corev1.PersistentVolumeClaim{
 				{
 					ObjectMeta: metav1.ObjectMeta{
-						Name: "data",
+						Name: dataVolume,
 					},
 					Spec: corev1.PersistentVolumeClaimSpec{
 						AccessModes: []corev1.PersistentVolumeAccessMode{"ReadWriteOnce"},
@@ -252,132 +328,231 @@ func (r *RunnerReconciler) upsertRunnerSts(ctx context.Context, runner *hyperv1.
 				ObjectMeta: metav1.ObjectMeta{
 					Labels: labels(runner.Name),
 				},
-				Spec: corev1.PodSpec{
-					ServiceAccountName: runner.Name,
-					Volumes: []corev1.Volume{
-						{
-							Name: "docker-certs",
-							VolumeSource: corev1.VolumeSource{
-								EmptyDir: &corev1.EmptyDirVolumeSource{
-									Medium: "",
-								},
-							},
-						},
+				Spec: pod,
+			},
+		},
+	}
+}
+
+// dindRunnerPod runs act_runner against a root Docker daemon in a privileged
+// sidecar.
+func dindRunnerPod(common []corev1.EnvVar) corev1.PodSpec {
+	return corev1.PodSpec{
+		Volumes: []corev1.Volume{
+			{
+				Name: "docker-certs",
+				VolumeSource: corev1.VolumeSource{
+					EmptyDir: &corev1.EmptyDirVolumeSource{},
+				},
+			},
+		},
+		Containers: []corev1.Container{
+			{
+				Name:  "runner",
+				Image: actRunnerImage,
+				Command: []string{
+					"sh",
+					"-c",
+					"while ! nc -z localhost 2376 </dev/null; do echo 'waiting for docker daemon...'; sleep 5; done; /sbin/tini -- /opt/act/run.sh",
+				},
+				Env: append([]corev1.EnvVar{
+					{
+						Name:  "DOCKER_HOST",
+						Value: "tcp://localhost:2376",
 					},
-					Containers: []corev1.Container{
-						{
-							Name:  "runner",
-							Image: "gitea/act_runner:nightly",
-							Command: []string{
-								"sh",
-								"-c",
-								"while ! nc -z localhost 2376 </dev/null; do echo 'waiting for docker daemon...'; sleep 5; done; /sbin/tini -- /opt/act/run.sh",
-							},
-							Env: []corev1.EnvVar{
-								{
-									Name:  "DOCKER_HOST",
-									Value: "tcp://localhost:2376",
-								},
-								{
-									Name:  "DOCKER_CERT_PATH",
-									Value: "/certs/client",
-								},
-								{
-									Name:  "DOCKER_TLS_VERIFY",
-									Value: "1",
-								},
-								{
-									Name:  "GITEA_INSTANCE_URL",
-									Value: instanceUrl,
-								},
-								{
-									Name: "GITEA_RUNNER_REGISTRATION_TOKEN",
-									ValueFrom: &corev1.EnvVarSource{
-										SecretKeyRef: &corev1.SecretKeySelector{
-											LocalObjectReference: corev1.LocalObjectReference{
-												Name: runner.Name,
-											},
-											Key: "token",
-										},
-									},
-								},
-							},
-							VolumeMounts: []corev1.VolumeMount{
-								{
-									Name:      "docker-certs",
-									MountPath: "/certs",
-								},
-								{
-									Name:      "data",
-									MountPath: "/data",
-								},
-							},
-						},
-						{
-							Name:  "daemon",
-							Image: "docker:23.0.6-dind",
-							SecurityContext: &corev1.SecurityContext{
-								Privileged: ptrBool(true),
-							},
-							Env: []corev1.EnvVar{
-								{
-									Name:  "DOCKER_TLS-CERTDIR",
-									Value: "/certs",
-								},
-							},
-							VolumeMounts: []corev1.VolumeMount{
-								{
-									Name:      "docker-certs",
-									MountPath: "/certs",
-								},
-							},
-						},
+					{
+						Name:  "DOCKER_CERT_PATH",
+						Value: "/certs/client",
+					},
+					{
+						Name:  "DOCKER_TLS_VERIFY",
+						Value: "1",
+					},
+				}, common...),
+				VolumeMounts: []corev1.VolumeMount{
+					{
+						Name:      "docker-certs",
+						MountPath: "/certs",
+					},
+					{
+						Name:      dataVolume,
+						MountPath: "/data",
+					},
+				},
+			},
+			{
+				Name:  "daemon",
+				Image: dindImage,
+				SecurityContext: &corev1.SecurityContext{
+					Privileged: ptrBool(true),
+				},
+				Env: []corev1.EnvVar{
+					{
+						Name:  "DOCKER_TLS_CERTDIR",
+						Value: "/certs",
+					},
+				},
+				VolumeMounts: []corev1.VolumeMount{
+					{
+						Name:      "docker-certs",
+						MountPath: "/certs",
 					},
 				},
 			},
 		},
 	}
-	if runner.Status.TLS {
-		sts.Spec.Template.Spec.Volumes = append(sts.Spec.Template.Spec.Volumes, corev1.Volume{
-			Name: "ca-certs",
-			VolumeSource: corev1.VolumeSource{
-				Secret: &corev1.SecretVolumeSource{
-					SecretName: instanceName + "-tls",
-					Items: []corev1.KeyToPath{
-						{
-							Key:  "ca.crt",
-							Path: "ca-certificates.crt",
-						},
+}
+
+// rootlessRunnerPod runs act_runner and a rootless Docker daemon together in
+// one container as UID 1000. Without user namespaces the container is still
+// privileged, as upstream documents; with them it isn't.
+func rootlessRunnerPod(runner *hyperv1.Runner, common []corev1.EnvVar) corev1.PodSpec {
+	pod := corev1.PodSpec{
+		SecurityContext: &corev1.PodSecurityContext{
+			RunAsUser:    nonRootID(),
+			RunAsGroup:   nonRootID(),
+			FSGroup:      nonRootID(),
+			RunAsNonRoot: ptrBool(true),
+		},
+		Volumes: []corev1.Volume{
+			{
+				// dockerd creates and chmods its own data dir under here,
+				// which it can't do to a volume's root.
+				Name: "docker-data",
+				VolumeSource: corev1.VolumeSource{
+					EmptyDir: &corev1.EmptyDirVolumeSource{},
+				},
+			},
+		},
+		Containers: []corev1.Container{
+			{
+				Name:    "runner",
+				Image:   actRunnerRootlessImage,
+				Command: []string{"bash", "-c", rootlessRunnerScript},
+				Env:     common,
+				SecurityContext: &corev1.SecurityContext{
+					Privileged: ptrBool(true),
+				},
+				VolumeMounts: []corev1.VolumeMount{
+					{
+						Name:      dataVolume,
+						MountPath: "/data",
+					},
+					{
+						Name:      "docker-data",
+						MountPath: "/home/rootless/.local/share",
 					},
 				},
 			},
-		})
-		sts.Spec.Template.Spec.Containers[0].VolumeMounts = append(sts.Spec.Template.Spec.Containers[0].VolumeMounts, corev1.VolumeMount{
-			Name:      "ca-certs",
-			MountPath: "/etc/ssl/certs/ca-certificates.crt",
-			SubPath:   "ca-certificates.crt",
-		})
+		},
+	}
+	if !runner.Spec.UserNamespaces {
+		return pod
+	}
+
+	// Without privileged, rootless Docker needs: seccomp and AppArmor that
+	// allow it to create user namespaces, an unmasked /proc to mount in job
+	// containers (only allowed with hostUsers: false), SETUID and SETGID for
+	// newuidmap/newgidmap, which get them through file capabilities, and a
+	// tun device for its network namespace.
+	pod.HostUsers = ptrBool(false)
+	charDevice := corev1.HostPathCharDev
+	pod.Volumes = append(pod.Volumes,
+		corev1.Volume{
+			Name: "tun",
+			VolumeSource: corev1.VolumeSource{
+				HostPath: &corev1.HostPathVolumeSource{Path: "/dev/net/tun", Type: &charDevice},
+			},
+		},
+		corev1.Volume{
+			Name: "subid",
+			VolumeSource: corev1.VolumeSource{
+				ConfigMap: &corev1.ConfigMapVolumeSource{
+					LocalObjectReference: corev1.LocalObjectReference{Name: runnerSubIDName(runner)},
+				},
+			},
+		},
+	)
+	c := &pod.Containers[0]
+	unmasked := corev1.UnmaskedProcMount
+	c.SecurityContext = &corev1.SecurityContext{
+		AllowPrivilegeEscalation: ptrBool(true),
+		ProcMount:                &unmasked,
+		SeccompProfile:           &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeUnconfined},
+		AppArmorProfile:          &corev1.AppArmorProfile{Type: corev1.AppArmorProfileTypeUnconfined},
+		Capabilities: &corev1.Capabilities{
+			Drop: []corev1.Capability{"ALL"},
+			Add:  []corev1.Capability{"SETUID", "SETGID"},
+		},
+	}
+	c.VolumeMounts = append(c.VolumeMounts,
+		corev1.VolumeMount{Name: "tun", MountPath: "/dev/net/tun"},
+		corev1.VolumeMount{Name: "subid", MountPath: "/etc/subuid", SubPath: "subuid"},
+		corev1.VolumeMount{Name: "subid", MountPath: "/etc/subgid", SubPath: "subgid"},
+	)
+	return pod
+}
+
+// upsertRunnerSubID manages the ConfigMap with the subordinate ID ranges a
+// rootless runner in its own user namespace needs, and removes it otherwise.
+func (r *RunnerReconciler) upsertRunnerSubID(ctx context.Context, runner *hyperv1.Runner) error {
+	cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: runnerSubIDName(runner), Namespace: runner.Namespace}}
+	if !runner.Spec.UserNamespaces {
+		if err := r.Get(ctx, client.ObjectKeyFromObject(cm), cm); err != nil {
+			return client.IgnoreNotFound(err)
+		}
+		if !metav1.IsControlledBy(cm, runner) {
+			return nil
+		}
+		return client.IgnoreNotFound(r.Delete(ctx, cm))
+	}
+	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, cm, func() error {
+		cm.Labels = labels(runner.Name)
+		cm.Data = map[string]string{"subuid": subIDRange, "subgid": subIDRange}
+		return controllerutil.SetControllerReference(runner, cm, r.Scheme)
+	})
+	return err
+}
+
+func (r *RunnerReconciler) upsertRunnerSts(ctx context.Context, runner *hyperv1.Runner, instanceUrl, instanceName string) error {
+	logger := log.FromContext(ctx)
+
+	sts := runnerStatefulSet(runner, instanceUrl, instanceName)
+	if err := setTemplateHash(&sts.Spec.Template); err != nil {
+		return err
 	}
 	if err := controllerutil.SetControllerReference(runner, sts, r.Scheme); err != nil {
 		return err
 	}
-	err := r.Get(ctx, types.NamespacedName{Name: runner.Name, Namespace: runner.Namespace}, sts)
-	if err != nil && errors.IsNotFound(err) {
-		r.Recorder.Eventf(runner, nil, "Normal", "Created",
+	existing := &appsv1.StatefulSet{}
+	err := r.Get(ctx, types.NamespacedName{Name: runner.Name, Namespace: runner.Namespace}, existing)
+	if errors.IsNotFound(err) {
+		r.Recorder.Eventf(runner, nil, corev1.EventTypeNormal, "Created",
 			"StatefulSetCreated", "StatefulSet %s is created", runner.Name)
 		if err := r.Create(ctx, sts); err != nil {
 			logger.Error(err, "failed to create statefulset")
 			return err
 		}
-	} else if runner.Spec.Replicas != int(*sts.Spec.Replicas) {
-		r.Recorder.Eventf(runner, sts, "Normal", "Updating",
-			"StatefulSetUpdating", "StatefulSet %s is updating replicas from %d to %d", runner.Name, *sts.Spec.Replicas, runner.Spec.Replicas)
-		sts.Spec.Replicas = replicas
-		if err := r.Update(ctx, sts); err != nil {
-			logger.Error(err, "failed to update statefulset")
-			return err
-		}
+		return nil
 	}
+	if err != nil {
+		return err
+	}
+
+	replicasChanged := existing.Spec.Replicas == nil || *existing.Spec.Replicas != *sts.Spec.Replicas
+	templateDiffers := templateChanged(&existing.Spec.Template, &sts.Spec.Template)
+	if !replicasChanged && !templateDiffers {
+		return nil
+	}
+	existing.Spec.Replicas = sts.Spec.Replicas
+	existing.Spec.Template = sts.Spec.Template
+	if err := r.Update(ctx, existing); err != nil {
+		logger.Error(err, "failed to update statefulset")
+		return err
+	}
+	r.Recorder.Eventf(runner, existing, corev1.EventTypeNormal, "Updated",
+		"StatefulSetUpdated", "StatefulSet %s updated (replicas %d, template changed: %t)",
+		runner.Name, *sts.Spec.Replicas, templateDiffers)
 	return nil
 }
 

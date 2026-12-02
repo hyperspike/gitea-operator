@@ -9,6 +9,9 @@ spec:
   postgres:
     provider: cnpg # or zalando (default)
   valkey: true
+  # Run from the "-rootless" image as UID 1000 with a read-only root
+  # filesystem, meeting the "restricted" Pod Security Standard:
+  # rootless: true
   # Expose git-over-SSH on its own LoadBalancer (SSH is always available
   # in-cluster on the main Service):
   # externalSSH: true

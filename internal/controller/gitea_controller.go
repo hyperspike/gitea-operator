@@ -26,10 +26,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"math/big"
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -289,16 +291,22 @@ set -euo pipefail
 set -x
 
 mkdir -p /data/git/.ssh
-chmod -R 700 /data/git/.ssh
 mkdir -p /data/ssh
-chmod -R 700 /data/
-chown 1000 -R /data 
-[ ! -d /data/gitea/conf ] && mkdir -p /data/gitea/conf
-
-# prepare temp directory structure
+mkdir -p /data/gitea/conf
 mkdir -p "${GITEA_TEMP}"
-chown 1000:1000 "${GITEA_TEMP}"
-chmod ug+rwx "${GITEA_TEMP}"`,
+chmod ug+rwx "${GITEA_TEMP}"
+
+if [ "$(id -u)" = 0 ]; then
+	chmod -R 700 /data/git/.ssh
+	chmod -R 700 /data/
+	chown 1000 -R /data
+	chown 1000:1000 "${GITEA_TEMP}"
+else
+	# Rootless pods run this as UID 1000 and get access through fsGroup. A
+	# previous root-mode pod may have left root-owned files, which only root
+	# can chmod; tighten the ones this user owns.
+	find /data/git/.ssh -user "$(id -u)" -exec chmod go-rwx {} +
+fi`,
 		"configure_gitea.sh": `#!/usr/bin/env bash
 
 set -euo pipefail
@@ -587,7 +595,10 @@ echo '==== END GITEA CONFIGURATION ===='`,
       unset GITEA__SERVER__LFS_JWT_SECRET
     fi
 
-    environment-to-ini -o $GITEA_APP_INI`,
+    # Gitea 1.26 replaced the standalone environment-to-ini (which took -o)
+    # with a wrapper around "gitea config edit-ini --in-place"; --config
+    # names the file to update in both.
+    environment-to-ini --config "$GITEA_APP_INI"`,
 	}, false); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -1695,10 +1706,10 @@ func (r *GiteaReconciler) upsertSecret(ctx context.Context, gitea *hyperv1.Gitea
 	return nil
 }
 
-func ptrInt(num int) *int64 {
-	num64 := int64(num)
-	return &num64
-}
+// dataVolume is the name of the persistent volume Gitea and the runners
+// keep their state on.
+const dataVolume = "data"
+
 func ptrInt32(num int) *int32 {
 	num32 := int32(num) // #nosec G115
 	return &num32
@@ -1729,21 +1740,41 @@ func envUpsert(envs []corev1.EnvVar, env corev1.EnvVar) []corev1.EnvVar {
 	return append(envs, env)
 }
 
+// env returns the base Gitea environment plus in, sorted by name so the pod
+// template is identical on every reconcile.
 func env(in map[string]string) []corev1.EnvVar {
-	cpy := ENV
 	var ret = []corev1.EnvVar{}
-	for k, v := range cpy {
-		ret = envUpsert(ret, corev1.EnvVar{Name: k, Value: v})
+	for _, k := range slices.Sorted(maps.Keys(ENV)) {
+		ret = envUpsert(ret, corev1.EnvVar{Name: k, Value: ENV[k]})
 	}
-	for k, v := range in {
-		ret = envUpsert(ret, corev1.EnvVar{Name: k, Value: v})
+	for _, k := range slices.Sorted(maps.Keys(in)) {
+		ret = envUpsert(ret, corev1.EnvVar{Name: k, Value: in[k]})
 	}
 	return ret
 }
 
 func image(gitea *hyperv1.Gitea) string {
-	//return "gitea/gitea:1.21.11-rootless"
+	if gitea.Spec.Rootless {
+		return rootlessImage(gitea.Spec.Image)
+	}
 	return gitea.Spec.Image
+}
+
+// rootlessImage returns the rootless variant of a Gitea image, which upstream
+// publishes under the same tag with a "-rootless" suffix. Images pinned by
+// digest, or already rootless, are returned unchanged.
+func rootlessImage(img string) string {
+	if strings.Contains(img, "@") {
+		return img
+	}
+	name, tag := img, "latest"
+	if i := strings.LastIndex(img, ":"); i > strings.LastIndex(img, "/") {
+		name, tag = img[:i], img[i+1:]
+	}
+	if strings.HasSuffix(tag, "-rootless") {
+		return img
+	}
+	return name + ":" + tag + "-rootless"
 }
 
 func imageSpoon() string {
@@ -1751,8 +1782,8 @@ func imageSpoon() string {
 }
 
 var vol = map[string]string{
-	"temp": "/tmp",
-	"data": "/data",
+	"temp":     "/tmp",
+	dataVolume: "/data",
 }
 
 func volUpsert(vols []corev1.VolumeMount, vol corev1.VolumeMount) []corev1.VolumeMount {
@@ -1765,16 +1796,16 @@ func volUpsert(vols []corev1.VolumeMount, vol corev1.VolumeMount) []corev1.Volum
 	return append(vols, vol)
 }
 
+// volumes returns the base mounts plus in, sorted by name so the pod
+// template is identical on every reconcile.
 func volumes(in map[string]string) []corev1.VolumeMount {
-	cpy := vol
 	var ret = []corev1.VolumeMount{}
-	for k, v := range cpy {
-		ret = volUpsert(ret, corev1.VolumeMount{Name: k, MountPath: v})
+	for _, k := range slices.Sorted(maps.Keys(vol)) {
+		ret = volUpsert(ret, corev1.VolumeMount{Name: k, MountPath: vol[k]})
 	}
-	for k, v := range in {
-		ret = volUpsert(ret, corev1.VolumeMount{Name: k, MountPath: v})
+	for _, k := range slices.Sorted(maps.Keys(in)) {
+		ret = volUpsert(ret, corev1.VolumeMount{Name: k, MountPath: in[k]})
 	}
-
 	return ret
 }
 
@@ -2036,7 +2067,7 @@ func (r *GiteaReconciler) upsertGiteaSts(ctx context.Context, gitea *hyperv1.Git
 			VolumeClaimTemplates: []corev1.PersistentVolumeClaim{
 				{
 					ObjectMeta: metav1.ObjectMeta{
-						Name: "data",
+						Name: dataVolume,
 					},
 					Spec: corev1.PersistentVolumeClaimSpec{
 						AccessModes: []corev1.PersistentVolumeAccessMode{"ReadWriteOnce"},
@@ -2056,9 +2087,9 @@ func (r *GiteaReconciler) upsertGiteaSts(ctx context.Context, gitea *hyperv1.Git
 					ServiceAccountName: gitea.Name,
 					/*
 						SecurityContext: &corev1.PodSecurityContext{
-							RunAsUser:    ptrInt(1000),
-							RunAsGroup:   ptrInt(1000),
-							FSGroup:      ptrInt(1000),
+							RunAsUser:    nonRootID(),
+							RunAsGroup:   nonRootID(),
+							FSGroup:      nonRootID(),
 							RunAsNonRoot: ptrBool(true),
 						}, */
 					InitContainers: []corev1.Container{
@@ -2089,7 +2120,7 @@ func (r *GiteaReconciler) upsertGiteaSts(ctx context.Context, gitea *hyperv1.Git
 								"/usr/sbin/configure_gitea.sh",
 							},
 							SecurityContext: &corev1.SecurityContext{
-								RunAsUser: ptrInt(1000),
+								RunAsUser: nonRootID(),
 							},
 						},
 					},
@@ -2164,7 +2195,7 @@ func (r *GiteaReconciler) upsertGiteaSts(ctx context.Context, gitea *hyperv1.Git
 								PeriodSeconds:       5,
 							},
 							SecurityContext: &corev1.SecurityContext{
-								RunAsUser:                ptrInt(1000),
+								RunAsUser:                nonRootID(),
 								AllowPrivilegeEscalation: ptrBool(false),
 								Capabilities: &corev1.Capabilities{
 									Drop: []corev1.Capability{
@@ -2372,6 +2403,12 @@ func (r *GiteaReconciler) upsertGiteaSts(ctx context.Context, gitea *hyperv1.Git
 	}
 	sts.Spec.Template.Spec.Containers[0].Env = append(sts.Spec.Template.Spec.Containers[0].Env, envs...)
 	applyScheduling(gitea, &sts.Spec.Template.Spec)
+	if gitea.Spec.Rootless {
+		applyRestricted(&sts.Spec.Template.Spec)
+	}
+	if err := setTemplateHash(&sts.Spec.Template); err != nil {
+		return err
+	}
 	if err := controllerutil.SetControllerReference(gitea, sts, r.Scheme); err != nil {
 		return err
 	}
@@ -2389,7 +2426,16 @@ func (r *GiteaReconciler) upsertGiteaSts(ctx context.Context, gitea *hyperv1.Git
 	if err != nil {
 		return err
 	}
-	return r.syncScheduling(ctx, gitea, existing)
+	if !templateChanged(&existing.Spec.Template, &sts.Spec.Template) {
+		return nil
+	}
+	existing.Spec.Template = sts.Spec.Template
+	if err := r.Update(ctx, existing); err != nil {
+		return err
+	}
+	r.Recorder.Eventf(gitea, nil, corev1.EventTypeNormal, "Updated",
+		"StatefulSetUpdate", "StatefulSet %s pod template updated", gitea.Name)
+	return nil
 }
 
 func (r *GiteaReconciler) upsertGiteaIngress(ctx context.Context, gitea *hyperv1.Gitea) error {

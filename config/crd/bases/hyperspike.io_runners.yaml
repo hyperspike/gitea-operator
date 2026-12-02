@@ -18,6 +18,10 @@ spec:
     - jsonPath: .status.provisioned
       name: Ready
       type: boolean
+    - jsonPath: .spec.rootless
+      name: Rootless
+      priority: 1
+      type: boolean
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
@@ -79,11 +83,29 @@ spec:
                 type: integer
               rootless:
                 default: false
+                description: |-
+                  Rootless runs the Docker daemon as UID 1000 inside a user namespace
+                  (the act_runner "dind-rootless" image) instead of as root in a separate
+                  privileged sidecar, so a job that escapes its container lands as an
+                  unprivileged user. On its own the pod is still privileged, which
+                  rootless Docker needs to set up its namespaces; see userNamespaces.
+                type: boolean
+              userNamespaces:
+                description: |-
+                  UserNamespaces runs the runner pod in its own user namespace
+                  (hostUsers: false) and drops privileged mode: the pod gets an unmasked
+                  /proc, unconfined seccomp and AppArmor profiles, the SETUID and SETGID
+                  capabilities, and /dev/net/tun from the node. Requires rootless, and
+                  nodes that support user namespaces (Kubernetes 1.33+, a Linux 6.3+
+                  kernel and containerd 2.0+ or CRI-O 1.25+).
                 type: boolean
             required:
             - replicas
             - rootless
             type: object
+            x-kubernetes-validations:
+            - message: userNamespaces requires rootless
+              rule: '!has(self.userNamespaces) || !self.userNamespaces || self.rootless'
           status:
             description: RunnerStatus defines the observed state of Runner
             properties:
