@@ -87,6 +87,7 @@ var _ = Describe("Object storage clients", func() {
 
 			Expect(fake.serviceAccountEmails()).To(ContainElement(saEmail))
 			Expect(fake.serviceAccountEmails()).To(HaveLen(otherAccounts + 1))
+			Expect(fake.hmacKeyCount(saEmail)).To(Equal(1))
 			Expect(fake.members(bucket, objAdmin)).To(ConsistOf("serviceAccount:" + saEmail))
 		})
 
@@ -94,14 +95,24 @@ var _ = Describe("Object storage clients", func() {
 			id, _, err := obj.Credentials(user, bucket)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(id).NotTo(BeEmpty())
+			Expect(fake.hmacKeyCount(saEmail)).To(Equal(1), "the old key is replaced")
 			Expect(fake.serviceAccountEmails()).To(HaveLen(otherAccounts + 1))
 			Expect(fake.members(bucket, objAdmin)).To(ConsistOf("serviceAccount:" + saEmail))
 		})
 
-		It("deletes the service account", func() {
+		It("replaces the HMAC key on every call rather than exceeding the limit of ten", func() {
+			for range 12 {
+				_, _, err := obj.Credentials(user, bucket)
+				Expect(err).NotTo(HaveOccurred())
+			}
+			Expect(fake.hmacKeyCount(saEmail)).To(Equal(1))
+		})
+
+		It("deletes the service account and its HMAC keys", func() {
 			Expect(obj.DeleteUser(user)).To(Succeed())
 			Expect(fake.serviceAccountEmails()).NotTo(ContainElement(saEmail))
 			Expect(fake.serviceAccountEmails()).To(HaveLen(otherAccounts))
+			Expect(fake.hmacKeyCount("")).To(Equal(0), "no HMAC key is left in the project")
 			// Deleting a user that is already gone is not an error.
 			Expect(obj.DeleteUser(user)).To(Succeed())
 		})

@@ -176,6 +176,9 @@ func (gcp *GCPObjectClient) Credentials(userName, bucketName string) (string, st
 	if err := bucket.IAM().SetPolicy(gcp.ctx, policy); err != nil {
 		return "", "", err
 	}
+	if err := gcp.deleteHMACKeys(serviceAccount.Email); err != nil {
+		return "", "", err
+	}
 	key, err := gcp.client.CreateHMACKey(gcp.ctx, gcp.projectID, serviceAccount.Email)
 	if err != nil {
 		return "", "", err
@@ -184,9 +187,38 @@ func (gcp *GCPObjectClient) Credentials(userName, bucketName string) (string, st
 	return key.AccessID, key.Secret, nil
 }
 
+// deleteHMACKeys deletes the service account's HMAC keys. Credentials is
+// called when the operator has no stored key, so existing keys are unused,
+// and GCS allows only ten a service account. A key must be deactivated
+// before it can be deleted.
+func (gcp *GCPObjectClient) deleteHMACKeys(email string) error {
+	it := gcp.client.ListHMACKeys(gcp.ctx, gcp.projectID, storage.ForHMACKeyServiceAccountEmail(email))
+	for {
+		key, err := it.Next()
+		if errors.Is(err, iterator.Done) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		handle := gcp.client.HMACKeyHandle(gcp.projectID, key.AccessID)
+		if key.State == storage.Active {
+			if _, err := handle.Update(gcp.ctx, storage.HMACKeyAttrsToUpdate{State: storage.Inactive}); err != nil {
+				return err
+			}
+		}
+		if err := handle.Delete(gcp.ctx); err != nil && !isGCSNotFound(err) {
+			return err
+		}
+	}
+}
+
 func (gcp *GCPObjectClient) DeleteUser(userName string) error {
 	sa, err := gcp.serviceAccount(userName)
 	if err != nil || sa == nil {
+		return err
+	}
+	if err := gcp.deleteHMACKeys(sa.Email); err != nil {
 		return err
 	}
 	_, err = gcp.iam.Projects.ServiceAccounts.Delete("projects/" + gcp.projectID + "/serviceAccounts/" + sa.Email).Do()

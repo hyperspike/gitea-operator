@@ -39,8 +39,9 @@ import (
 // accounts, so this is a fake rather than a container.
 //
 // Like GCP, it pages service account listings, 20 a page by default, and
-// object listings, 1000 a page, and won't delete a bucket that holds any
-// object generation.
+// object listings, 1000 a page, won't delete a bucket that holds any object
+// generation, allows ten HMAC keys a service account, and deletes only
+// inactive HMAC keys.
 //
 // Like GCP, it accepts a project by either its ID or its number. Requests it
 // doesn't implement get a 501 and are recorded in unhandled, so a client
@@ -53,18 +54,40 @@ type fakeGCP struct {
 	mu              sync.Mutex
 	buckets         map[string]*fakeBucket
 	serviceAccounts map[string]map[string]any // by email
-	hmacKeys        map[string]string         // access ID -> service account email
+	hmacKeys        map[string]*fakeHMACKey   // by access ID
+	hmacSeq         int
 	unhandled       []string
 }
 
 const (
 	gcpServiceAccountPageSize = 20
 	gcsObjectPageSize         = 1000
+	gcsMaxHMACKeys            = 10
+	hmacActive                = "ACTIVE"
+	hmacInactive              = "INACTIVE"
 )
 
 // fakeGCPTime is the creation and update time of everything the fake makes;
 // the storage client parses these.
 const fakeGCPTime = "2026-01-01T00:00:00Z"
+
+type fakeHMACKey struct {
+	email, state string
+}
+
+func (k *fakeHMACKey) metadata(projectID, accessID string) map[string]any {
+	return map[string]any{
+		"kind":                "storage#hmacKeyMetadata",
+		"id":                  projectID + "/" + accessID,
+		"accessId":            accessID,
+		"projectId":           projectID,
+		"serviceAccountEmail": k.email,
+		"state":               k.state,
+		"timeCreated":         fakeGCPTime,
+		"updated":             fakeGCPTime,
+		"etag":                "CAE=",
+	}
+}
 
 type fakeBucket struct {
 	bindings map[string][]string // role -> members
@@ -84,7 +107,7 @@ func newFakeGCP(projectID, projectNum string) *fakeGCP {
 		projectNum:      projectNum,
 		buckets:         map[string]*fakeBucket{},
 		serviceAccounts: map[string]map[string]any{},
-		hmacKeys:        map[string]string{},
+		hmacKeys:        map[string]*fakeHMACKey{},
 	}
 	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
 	return f
@@ -152,6 +175,13 @@ func (f *fakeGCP) serveStorage(w http.ResponseWriter, r *http.Request, parts []s
 		return f.serveBucketIAM(w, r, parts[1])
 	case len(parts) == 3 && parts[0] == "projects" && parts[2] == "hmacKeys" && r.Method == http.MethodPost:
 		f.createHMACKey(w, parts[1], r.URL.Query().Get("serviceAccountEmail"))
+		return true
+	case len(parts) == 3 && parts[0] == "projects" && parts[2] == "hmacKeys" && r.Method == http.MethodGet:
+		f.listHMACKeys(w, parts[1], r.URL.Query().Get("serviceAccountEmail"))
+		return true
+	case len(parts) == 4 && parts[0] == "projects" && parts[2] == "hmacKeys" &&
+		(r.Method == http.MethodPut || r.Method == http.MethodDelete):
+		f.changeHMACKey(w, r, parts[1], parts[3])
 		return true
 	}
 	return false
@@ -377,21 +407,80 @@ func (f *fakeGCP) createHMACKey(w http.ResponseWriter, project, email string) {
 		writeGCPError(w, http.StatusNotFound, "no such service account "+email)
 		return
 	}
-	accessID := fmt.Sprintf("GOOG1E%04d", len(f.hmacKeys)+1)
-	f.hmacKeys[accessID] = email
+	if len(f.hmacKeysOf(email)) >= gcsMaxHMACKeys {
+		writeGCPError(w, http.StatusBadRequest, "the service account has reached its limit of HMAC keys")
+		return
+	}
+	f.hmacSeq++
+	accessID := fmt.Sprintf("GOOG1E%04d", f.hmacSeq)
+	key := &fakeHMACKey{email: email, state: hmacActive}
+	f.hmacKeys[accessID] = key
 	writeJSON(w, http.StatusOK, map[string]any{
-		"secret": "secret-" + accessID,
-		"metadata": map[string]any{
-			"id":                  f.projectID + "/" + accessID,
-			"accessId":            accessID,
-			"projectId":           f.projectID,
-			"serviceAccountEmail": email,
-			"state":               "ACTIVE",
-			"timeCreated":         fakeGCPTime,
-			"updated":             fakeGCPTime,
-			"etag":                "CAE=",
-		},
+		"secret":   "secret-" + accessID,
+		"metadata": key.metadata(f.projectID, accessID),
 	})
+}
+
+// hmacKeysOf returns the access IDs of a service account's keys, sorted.
+func (f *fakeGCP) hmacKeysOf(email string) []string {
+	var ids []string
+	for id, k := range f.hmacKeys {
+		if email == "" || k.email == email {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	return ids
+}
+
+// listHMACKeys lists the project's HMAC keys, or a service account's.
+func (f *fakeGCP) listHMACKeys(w http.ResponseWriter, project, email string) {
+	if !f.isProject(project) {
+		writeGCPError(w, http.StatusForbidden, "unknown project")
+		return
+	}
+	items := []map[string]any{}
+	for _, id := range f.hmacKeysOf(email) {
+		items = append(items, f.hmacKeys[id].metadata(f.projectID, id))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"kind": "storage#hmacKeysMetadata", "items": items})
+}
+
+// changeHMACKey updates a key's state, or deletes it. As in GCS, only an
+// inactive key can be deleted.
+func (f *fakeGCP) changeHMACKey(w http.ResponseWriter, r *http.Request, project, accessID string) {
+	key, ok := f.hmacKeys[accessID]
+	if !f.isProject(project) || !ok {
+		writeGCPError(w, http.StatusNotFound, "no such HMAC key")
+		return
+	}
+	if r.Method == http.MethodDelete {
+		if key.state != hmacInactive {
+			writeGCPError(w, http.StatusBadRequest, "only an inactive HMAC key can be deleted")
+			return
+		}
+		delete(f.hmacKeys, accessID)
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	var body struct {
+		State string `json:"state"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil ||
+		(body.State != hmacActive && body.State != hmacInactive) {
+		writeGCPError(w, http.StatusBadRequest, "state must be ACTIVE or INACTIVE")
+		return
+	}
+	key.state = body.State
+	writeJSON(w, http.StatusOK, key.metadata(f.projectID, accessID))
+}
+
+// hmacKeyCount returns how many HMAC keys a service account has, or with ""
+// the whole project.
+func (f *fakeGCP) hmacKeyCount(email string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.hmacKeysOf(email))
 }
 
 // serveIAM handles projects/{project}/serviceAccounts and
