@@ -46,6 +46,11 @@ spec:
           spec:
             description: RepoSpec defines the desired state of Repo
             properties:
+              archived:
+                description: |-
+                  Archived archives the repository in Gitea, making it read-only.
+                  Setting it back to false unarchives it.
+                type: boolean
               auto_init:
                 description: Whether the repository should be auto-intialized?
                 type: boolean
@@ -64,6 +69,15 @@ spec:
                 type: string
               license:
                 description: License to use
+                type: string
+              name:
+                description: |-
+                  Name is the repository's name in Gitea. It defaults to metadata.name,
+                  so metadata.name can be unique in the namespace (for example
+                  "<org>-<repo>") while repositories in different orgs share a name. It
+                  can't change after creation.
+                maxLength: 100
+                pattern: ^[a-zA-Z0-9_.-]+$
                 type: string
               org:
                 properties:
@@ -138,6 +152,11 @@ spec:
             - provisioned
             type: object
         type: object
+        x-kubernetes-validations:
+        - message: the Gitea name (spec.name, or metadata.name when unset) is immutable
+          rule: '(has(self.spec) && has(self.spec.name) && self.spec.name != ''''
+            ? self.spec.name : self.metadata.name) == (has(oldSelf.spec) && has(oldSelf.spec.name)
+            && oldSelf.spec.name != '''' ? oldSelf.spec.name : oldSelf.metadata.name)'
     served: true
     storage: true
     subresources:

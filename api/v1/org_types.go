@@ -28,6 +28,14 @@ type OrgSpec struct {
 	// INSERT ADDITIONAL SPEC FIELDS - desired state of cluster
 	// Important: Run "make" to regenerate code after modifying this file
 
+	// Name is the organization's name in Gitea. It defaults to
+	// metadata.name; set it when the Gitea name isn't a valid Kubernetes name
+	// (for example, it has capital letters). It can't change after creation.
+	// +kubebuilder:validation:MaxLength=40
+	// +kubebuilder:validation:Pattern=`^[a-zA-Z0-9_.-]+$`
+	// +optional
+	Name string `json:"name,omitempty"`
+
 	// The human readable name of the organization.
 	FullName string `json:"fullname,omitempty"`
 
@@ -124,6 +132,7 @@ const (
 // +kubebuilder:printcolumn:name="Teams",type="string",JSONPath=`.status.conditions[?(@.type=="TeamsSynced")].status`
 // +kubebuilder:printcolumn:name="Reason",type="string",priority=1,JSONPath=`.status.conditions[?(@.type=="TeamsSynced")].reason`
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp"
+// +kubebuilder:validation:XValidation:rule="(has(self.spec) && has(self.spec.name) && self.spec.name != '' ? self.spec.name : self.metadata.name) == (has(oldSelf.spec) && has(oldSelf.spec.name) && oldSelf.spec.name != '' ? oldSelf.spec.name : oldSelf.metadata.name)",message="the Gitea name (spec.name, or metadata.name when unset) is immutable"
 
 // Org is the Schema for the orgs API
 // +kubebuilder:printcolumn:name="Ready",type="boolean",JSONPath=`.status.provisioned`
@@ -143,4 +152,13 @@ type OrgList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`
 	Items           []Org `json:"items"`
+}
+
+// GiteaName is the organization's name in Gitea: spec.name, or metadata.name
+// when unset.
+func (o *Org) GiteaName() string {
+	if o.Spec.Name != "" {
+		return o.Spec.Name
+	}
+	return o.Name
 }

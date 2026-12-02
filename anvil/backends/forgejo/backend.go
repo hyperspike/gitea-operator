@@ -25,18 +25,18 @@ import (
 	service "forgejo.org/services/auth"
 	"forgejo.org/services/auth/source/oauth2"
 
-	spoon "hyperspike.io/gitea-operator/anvil/internal/backend"
+	anvil "hyperspike.io/gitea-operator/anvil/internal/backend"
 )
 
-// backend implements spoon.Backend against the Forgejo database.
+// backend implements anvil.Backend against the Forgejo database.
 type backend struct{}
 
-var _ spoon.Backend = backend{}
+var _ anvil.Backend = backend{}
 
 func (backend) Name() string { return "forgejo" }
 
 func (backend) InitDB(ctx context.Context) error {
-	setting.InitCfgProvider(spoon.ConfigPath)
+	setting.InitCfgProvider(anvil.ConfigPath)
 	setting.LoadDBSetting()
 
 	if setting.Database.Type == "" {
@@ -65,7 +65,7 @@ func (backend) SetUserPassword(ctx context.Context, username, password string) e
 	return nil
 }
 
-func (backend) EnsureOAuth2Source(ctx context.Context, src spoon.OAuth2Source) (int64, bool, error) {
+func (backend) EnsureOAuth2Source(ctx context.Context, src anvil.OAuth2Source) (int64, bool, error) {
 	existing, has, err := getSourceByName(ctx, src.Name)
 	if err != nil {
 		return 0, false, fmt.Errorf("unable to look up login source %q: %w", src.Name, err)
@@ -87,7 +87,7 @@ func (backend) EnsureOAuth2Source(ctx context.Context, src spoon.OAuth2Source) (
 
 	cfg, ok := existing.Cfg.(*oauth2.Source)
 	if !existing.IsOAuth2() || !ok {
-		return existing.ID, false, fmt.Errorf("%w: %q", spoon.ErrNotOAuth2, src.Name)
+		return existing.ID, false, fmt.Errorf("%w: %q", anvil.ErrNotOAuth2, src.Name)
 	}
 	if existing.IsActive && oauth2SourceMatches(cfg, src) {
 		return existing.ID, false, nil
@@ -125,7 +125,7 @@ func getSourceByName(ctx context.Context, name string) (*model.Source, bool, err
 }
 
 // applyOAuth2Source sets the fields an Auth manages, keeping the rest.
-func applyOAuth2Source(cfg *oauth2.Source, src spoon.OAuth2Source) {
+func applyOAuth2Source(cfg *oauth2.Source, src anvil.OAuth2Source) {
 	cfg.Provider = src.Provider
 	cfg.ClientID = src.ClientID
 	cfg.ClientSecret = src.ClientSecret
@@ -134,7 +134,7 @@ func applyOAuth2Source(cfg *oauth2.Source, src spoon.OAuth2Source) {
 	cfg.GroupClaimName = src.GroupClaimName
 }
 
-func oauth2SourceMatches(cfg *oauth2.Source, src spoon.OAuth2Source) bool {
+func oauth2SourceMatches(cfg *oauth2.Source, src anvil.OAuth2Source) bool {
 	return cfg.Provider == src.Provider &&
 		cfg.ClientID == src.ClientID &&
 		cfg.ClientSecret == src.ClientSecret &&

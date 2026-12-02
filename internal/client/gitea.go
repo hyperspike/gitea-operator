@@ -29,10 +29,10 @@ type Client struct {
 	token      string
 }
 
-func BuildFromOrg(ctx context.Context, r rclient.Client, instance *hyperv1.OrgRef, ns string) (*Client, *hyperv1.Gitea, error) {
+func BuildFromOrg(ctx context.Context, r rclient.Client, instance *hyperv1.OrgRef, ns string) (*Client, *hyperv1.Gitea, *hyperv1.Org, error) {
 	logger := log.FromContext(ctx)
 	if instance == nil {
-		return nil, nil, errors.New("an org reference is required")
+		return nil, nil, nil, errors.New("an org reference is required")
 	}
 	orgName := instance.Name
 	orgNamespace := instance.Namespace
@@ -42,12 +42,13 @@ func BuildFromOrg(ctx context.Context, r rclient.Client, instance *hyperv1.OrgRe
 	org := &hyperv1.Org{}
 	if err := r.Get(ctx, types.NamespacedName{Name: orgName, Namespace: orgNamespace}, org); err != nil {
 		logger.Error(err, "failed to get gitea org "+orgName)
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if org.Spec.Instance.Namespace == "" {
 		org.Spec.Instance.Namespace = org.Namespace
 	}
-	return Build(ctx, r, &org.Spec.Instance, "")
+	c, gitea, err := Build(ctx, r, &org.Spec.Instance, "")
+	return c, gitea, org, err
 }
 
 func Build(ctx context.Context, r rclient.Client, instance *hyperv1.InstanceType, ns string) (*Client, *hyperv1.Gitea, error) {

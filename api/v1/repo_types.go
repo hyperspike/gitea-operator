@@ -28,6 +28,20 @@ type RepoSpec struct {
 	// INSERT ADDITIONAL SPEC FIELDS - desired state of cluster
 	// Important: Run "make" to regenerate code after modifying this file
 
+	// Name is the repository's name in Gitea. It defaults to metadata.name,
+	// so metadata.name can be unique in the namespace (for example
+	// "<org>-<repo>") while repositories in different orgs share a name. It
+	// can't change after creation.
+	// +kubebuilder:validation:MaxLength=100
+	// +kubebuilder:validation:Pattern=`^[a-zA-Z0-9_.-]+$`
+	// +optional
+	Name string `json:"name,omitempty"`
+
+	// Archived archives the repository in Gitea, making it read-only.
+	// Setting it back to false unarchives it.
+	// +optional
+	Archived bool `json:"archived,omitempty"`
+
 	// a brief explanation of the repo
 	Description string `json:"description,omitempty"`
 	// Whether the repository is private
@@ -79,6 +93,7 @@ type RepoStatus struct {
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
+// +kubebuilder:validation:XValidation:rule="(has(self.spec) && has(self.spec.name) && self.spec.name != '' ? self.spec.name : self.metadata.name) == (has(oldSelf.spec) && has(oldSelf.spec.name) && oldSelf.spec.name != '' ? oldSelf.spec.name : oldSelf.metadata.name)",message="the Gitea name (spec.name, or metadata.name when unset) is immutable"
 
 // Repo is the Schema for the repoes API
 // +kubebuilder:printcolumn:name="Ready",type="boolean",JSONPath=`.status.provisioned`
@@ -98,4 +113,13 @@ type RepoList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`
 	Items           []Repo `json:"items"`
+}
+
+// GiteaName is the repository's name in Gitea: spec.name, or metadata.name
+// when unset.
+func (r *Repo) GiteaName() string {
+	if r.Spec.Name != "" {
+		return r.Spec.Name
+	}
+	return r.Name
 }
