@@ -414,6 +414,13 @@ echo '==== END GITEA CONFIGURATION ===='`,
 		inlineConfig["storage.action_log"] = storageSvc(gitea, access, secret)
 		inlineConfig["storage.action_artifacts"] = storageSvc(gitea, access, secret)
 	}
+	mailer, mailerPending, err := r.mailerConfig(ctx, gitea)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	for section, config := range mailer {
+		inlineConfig[section] = config
+	}
 	if err := r.upsertSecret(ctx, gitea, gitea.Name+"-inline-config", inlineConfig, false); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -605,6 +612,10 @@ echo '==== END GITEA CONFIGURATION ===='`,
 	logger.Info("api is up", "sts", gitea.Name)
 	if err := r.adminToken(ctx, gitea); err != nil {
 		return ctrl.Result{RequeueAfter: time.Second * 5}, nil
+	}
+	if mailerPending {
+		// The SMTP credentials Secret isn't watched; check it again later.
+		return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
 	}
 
 	return ctrl.Result{}, nil
