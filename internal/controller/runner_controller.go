@@ -24,7 +24,6 @@ import (
 
 	hyperspikeClient "hyperspike.io/gitea-operator/internal/client"
 	"k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
@@ -249,7 +248,7 @@ func runnerSubIDName(runner *hyperv1.Runner) string {
 
 // runnerStatefulSet renders the runner StatefulSet.
 func runnerStatefulSet(runner *hyperv1.Runner, instanceUrl, instanceName string) *appsv1.StatefulSet {
-	disk := resource.NewQuantity(10*1024*1024*1024, resource.BinarySI)
+	disk := runnerSize(runner)
 	common := []corev1.EnvVar{
 		{
 			Name:  "GITEA_INSTANCE_URL",
@@ -318,7 +317,7 @@ func runnerStatefulSet(runner *hyperv1.Runner, instanceUrl, instanceName string)
 						AccessModes: []corev1.PersistentVolumeAccessMode{"ReadWriteOnce"},
 						Resources: corev1.VolumeResourceRequirements{
 							Requests: corev1.ResourceList{
-								"storage": *disk,
+								"storage": disk,
 							},
 						},
 					},
@@ -537,6 +536,14 @@ func (r *RunnerReconciler) upsertRunnerSts(ctx context.Context, runner *hyperv1.
 	}
 	if err != nil {
 		return err
+	}
+	// Grow each replica's volume; the claim template only applies to new ones.
+	size := runnerSize(runner)
+	for i := 0; i < runner.Spec.Replicas; i++ {
+		key := types.NamespacedName{Name: statefulSetPVC(dataVolume, runner.Name, i), Namespace: runner.Namespace}
+		if err := growPVC(ctx, r.Client, r.Recorder, runner, key, size); err != nil {
+			return err
+		}
 	}
 
 	replicasChanged := existing.Spec.Replicas == nil || *existing.Spec.Replicas != *sts.Spec.Replicas

@@ -18,6 +18,7 @@ package v1
 
 import (
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -101,8 +102,27 @@ type GiteaSpec struct {
 
 	ClusterDomain string `json:"clusterDomain,omitempty"`
 
+	// Storage sets the size of the Gitea and database volumes.
+	// +optional
+	Storage *GiteaStorageSpec `json:"storage,omitempty"`
+
 	// Postgres Configuration
 	Postgres PostgresSpec `json:"postgres,omitempty"`
+}
+
+// GiteaStorageSpec sets volume sizes. A size can grow after creation when the
+// volume's StorageClass allows expansion; it can't shrink. A size that can't
+// be applied is reported as a Warning event on the Gitea.
+type GiteaStorageSpec struct {
+	// GiteaSize is the size of the Gitea data volume (repositories,
+	// attachments, LFS). Defaults to 50Gi.
+	// +optional
+	GiteaSize *resource.Quantity `json:"giteaSize,omitempty"`
+
+	// DatabaseSize is the size of each Postgres instance's volume. Defaults
+	// to 15Gi.
+	// +optional
+	DatabaseSize *resource.Quantity `json:"databaseSize,omitempty"`
 }
 
 type PostgresSpec struct {

@@ -578,7 +578,7 @@ func (r *GiteaReconciler) upsertCNPG(ctx context.Context, gitea *hyperv1.Gitea) 
 			Instances: 2,
 			ImageName: "ghcr.io/cloudnative-pg/postgresql:17",
 			StorageConfiguration: cnpgv1.StorageConfiguration{
-				Size: "15Gi",
+				Size: sizeString(databaseSize(gitea)),
 			},
 			Bootstrap: &cnpgv1.BootstrapConfiguration{
 				InitDB: &cnpgv1.BootstrapInitDB{
@@ -602,7 +602,8 @@ func (r *GiteaReconciler) upsertCNPG(ctx context.Context, gitea *hyperv1.Gitea) 
 	if err := controllerutil.SetControllerReference(gitea, cnpg, r.Scheme); err != nil {
 		return err
 	}
-	err := r.Get(ctx, types.NamespacedName{Name: gitea.Name + "-db", Namespace: gitea.Namespace}, cnpg)
+	existing := &cnpgv1.Cluster{}
+	err := r.Get(ctx, types.NamespacedName{Name: gitea.Name + "-db", Namespace: gitea.Namespace}, existing)
 	if err != nil && errors.IsNotFound(err) {
 		r.Recorder.Eventf(gitea, nil, corev1.EventTypeNormal, "Creating",
 			"ClusterCreate", "CNPG Cluster %s is being created", gitea.Name+"-db")
@@ -610,8 +611,18 @@ func (r *GiteaReconciler) upsertCNPG(ctx context.Context, gitea *hyperv1.Gitea) 
 			logger.Error(err, "failed to create CNPG cluster")
 			return err
 		}
-	} else {
+		return nil
+	} else if err != nil {
 		return err
+	}
+	// CNPG grows its PVCs when storage.size grows and the StorageClass allows
+	// expansion.
+	if size, grow := growSize(r.Recorder, gitea, "database", existing.Spec.StorageConfiguration.Size, databaseSize(gitea)); grow {
+		existing.Spec.StorageConfiguration.Size = size
+		if err := r.Update(ctx, existing); err != nil {
+			logger.Error(err, "failed to grow CNPG cluster storage")
+			return err
+		}
 	}
 	return nil
 }
@@ -635,7 +646,7 @@ func (r *GiteaReconciler) upsertPG(ctx context.Context, gitea *hyperv1.Gitea) er
 		Spec: zalandov1.PostgresSpec{
 			TeamID: gitea.Name,
 			Volume: zalandov1.Volume{
-				Size: "15Gi",
+				Size: sizeString(databaseSize(gitea)),
 			},
 			NumberOfInstances: int32(2),
 			Resources: &zalandov1.Resources{
@@ -712,7 +723,8 @@ func (r *GiteaReconciler) upsertPG(ctx context.Context, gitea *hyperv1.Gitea) er
 	if err := controllerutil.SetControllerReference(gitea, pg, r.Scheme); err != nil {
 		return err
 	}
-	err := r.Get(ctx, types.NamespacedName{Name: gitea.Name + "-" + gitea.Name, Namespace: gitea.Namespace}, pg)
+	existing := &zalandov1.Postgresql{}
+	err := r.Get(ctx, types.NamespacedName{Name: gitea.Name + "-" + gitea.Name, Namespace: gitea.Namespace}, existing)
 	if err != nil && errors.IsNotFound(err) {
 		r.Recorder.Eventf(gitea, nil, corev1.EventTypeNormal, "Creating",
 			"CreateDB", "Postgres %s is being created", gitea.Name+"-"+gitea.Name)
@@ -720,8 +732,18 @@ func (r *GiteaReconciler) upsertPG(ctx context.Context, gitea *hyperv1.Gitea) er
 			logger.Error(err, "failed to create postgres")
 			return err
 		}
-	} else {
+		return nil
+	} else if err != nil {
 		return err
+	}
+	// The Zalando operator grows its PVCs when volume.size grows and the
+	// StorageClass allows expansion.
+	if size, grow := growSize(r.Recorder, gitea, "database", existing.Spec.Size, databaseSize(gitea)); grow {
+		existing.Spec.Size = size
+		if err := r.Update(ctx, existing); err != nil {
+			logger.Error(err, "failed to grow postgres volume")
+			return err
+		}
 	}
 	return nil
 }
@@ -1945,7 +1967,7 @@ func (r *GiteaReconciler) upsertPDB(ctx context.Context, gitea *hyperv1.Gitea) e
 // a config change rolls the pod.
 func (r *GiteaReconciler) upsertGiteaSts(ctx context.Context, gitea *hyperv1.Gitea, cfgHash string) error {
 	logger := log.FromContext(ctx)
-	disk := resource.NewQuantity(50*1024*1024*1024, resource.BinarySI)
+	disk := giteaSize(gitea)
 	scheme := corev1.URISchemeHTTP
 	if gitea.Spec.TLS {
 		scheme = corev1.URISchemeHTTPS
@@ -1969,7 +1991,7 @@ func (r *GiteaReconciler) upsertGiteaSts(ctx context.Context, gitea *hyperv1.Git
 						AccessModes: []corev1.PersistentVolumeAccessMode{"ReadWriteOnce"},
 						Resources: corev1.VolumeResourceRequirements{
 							Requests: corev1.ResourceList{
-								"storage": *disk,
+								"storage": disk,
 							},
 						},
 					},
@@ -2330,6 +2352,10 @@ func (r *GiteaReconciler) upsertGiteaSts(ctx context.Context, gitea *hyperv1.Git
 		return nil
 	}
 	if err != nil {
+		return err
+	}
+	if err := growPVC(ctx, r.Client, r.Recorder, gitea,
+		types.NamespacedName{Name: statefulSetPVC(dataVolume, gitea.Name, 0), Namespace: gitea.Namespace}, disk); err != nil {
 		return err
 	}
 	if !templateChanged(&existing.Spec.Template, &sts.Spec.Template) {

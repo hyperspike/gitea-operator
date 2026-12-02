@@ -17,6 +17,7 @@ limitations under the License.
 package v1
 
 import (
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -49,10 +50,23 @@ type RunnerSpec struct {
 	// +optional
 	UserNamespaces bool `json:"userNamespaces,omitempty"`
 
+	// Storage sets the size of each runner's volume.
+	// +optional
+	Storage *RunnerStorageSpec `json:"storage,omitempty"`
+
 	// The Gitea Org to create org runners in
 	Org *OrgRef `json:"org,omitempty"`
 	// the gitea instance to create global runners in
 	Instance InstanceType `json:"instance,omitempty"`
+}
+
+// RunnerStorageSpec sets the runner volume size. It can grow after creation
+// when the volume's StorageClass allows expansion; it can't shrink.
+type RunnerStorageSpec struct {
+	// Size of each runner's volume (Docker images, build caches). Defaults
+	// to 10Gi.
+	// +optional
+	Size *resource.Quantity `json:"size,omitempty"`
 }
 
 // RunnerStatus defines the observed state of Runner
