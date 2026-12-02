@@ -61,6 +61,7 @@ var _ = Describe("Forge controllers", func() {
 				users *controller.UserReconciler
 				orgs  *controller.OrgReconciler
 				repos *controller.RepoReconciler
+				migr  *controller.MigrateRepoReconciler
 			)
 
 			BeforeAll(func() {
@@ -92,6 +93,7 @@ var _ = Describe("Forge controllers", func() {
 				users = &controller.UserReconciler{Client: k8sClient, Scheme: scheme}
 				orgs = &controller.OrgReconciler{Client: k8sClient, Scheme: scheme, Recorder: events.NewFakeRecorder(100)}
 				repos = &controller.RepoReconciler{Client: k8sClient, Scheme: scheme}
+				migr = &controller.MigrateRepoReconciler{Client: k8sClient, Scheme: scheme, Recorder: events.NewFakeRecorder(100)}
 			})
 
 			instance := func() hyperv1.InstanceType { return hyperv1.InstanceType{Name: instanceName} }
@@ -285,6 +287,138 @@ var _ = Describe("Forge controllers", func() {
 					_, resp, err := api.GetRepo(userName, "dotfiles")
 					Expect(err).To(HaveOccurred())
 					Expect(resp.StatusCode).To(Equal(http.StatusNotFound))
+				})
+			})
+
+			// The forge migrates from itself: a public repo of the admin's,
+			// cloned from inside the container.
+			Describe("MigrateRepo", func() {
+				const (
+					upstream = "upstream"
+					migrated = "upstream-copy"
+					mirrored = "upstream-mirror"
+				)
+				source := func(repo string) string { return "http://localhost:3000/" + forgeAdmin + "/" + repo + ".git" }
+				condition := func(name, condType string) *metav1.Condition {
+					GinkgoHelper()
+					m := &hyperv1.MigrateRepo{}
+					Expect(k8sClient.Get(ctx, key(name), m)).To(Succeed())
+					return meta.FindStatusCondition(m.Status.Conditions, condType)
+				}
+
+				BeforeAll(func() {
+					_, _, err := api.CreateRepo(g.CreateRepoOption{Name: upstream, AutoInit: true, Description: "the source"})
+					Expect(err).NotTo(HaveOccurred())
+				})
+
+				It("migrates a repo into an org", func() {
+					Expect(k8sClient.Create(ctx, &hyperv1.MigrateRepo{
+						ObjectMeta: metav1.ObjectMeta{Name: migrated, Namespace: ns},
+						Spec: hyperv1.MigrateRepoSpec{
+							Org:         &hyperv1.OrgRef{Name: orgName},
+							URL:         source(upstream),
+							Service:     "git",
+							Description: "migrated",
+						},
+					})).To(Succeed())
+
+					mustReconcile(ctx, migr, key(migrated))
+
+					r, _, err := api.GetRepo(orgName, migrated)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(r.Mirror).To(BeFalse())
+					Expect(r.Empty).To(BeFalse(), "the source's commit is migrated")
+					Expect(r.Description).To(Equal("migrated"))
+					Expect(r.OriginalURL).To(Equal(source(upstream)))
+					Expect(condition(migrated, "Ready")).To(HaveField("Status", metav1.ConditionTrue))
+					Expect(condition(migrated, "Synced")).To(HaveField("Status", metav1.ConditionTrue))
+				})
+
+				It("syncs description and visibility to the migrated repo", func() {
+					m := &hyperv1.MigrateRepo{}
+					Expect(k8sClient.Get(ctx, key(migrated), m)).To(Succeed())
+					m.Spec.Description = "migrated, then edited"
+					m.Spec.Private = true
+					Expect(k8sClient.Update(ctx, m)).To(Succeed())
+
+					mustReconcile(ctx, migr, key(migrated))
+
+					r, _, err := api.GetRepo(orgName, migrated)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(r.Description).To(Equal("migrated, then edited"))
+					Expect(r.Private).To(BeTrue())
+				})
+
+				It("reports a url change it can't apply, and leaves the repo alone", func() {
+					m := &hyperv1.MigrateRepo{}
+					Expect(k8sClient.Get(ctx, key(migrated), m)).To(Succeed())
+					m.Spec.URL = source("elsewhere")
+					Expect(k8sClient.Update(ctx, m)).To(Succeed())
+
+					mustReconcile(ctx, migr, key(migrated))
+
+					synced := condition(migrated, "Synced")
+					Expect(synced).To(HaveField("Status", metav1.ConditionFalse))
+					Expect(synced).To(HaveField("Reason", "ImmutableFieldChanged"))
+					r, _, err := api.GetRepo(orgName, migrated)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(r.OriginalURL).To(Equal(source(upstream)))
+				})
+
+				It("migrates a pull mirror into a user's account", func() {
+					Expect(k8sClient.Create(ctx, &hyperv1.MigrateRepo{
+						ObjectMeta: metav1.ObjectMeta{Name: mirrored, Namespace: ns},
+						Spec: hyperv1.MigrateRepoSpec{
+							User:   &hyperv1.UserRef{Name: userName},
+							URL:    source(upstream),
+							Mirror: true,
+						},
+					})).To(Succeed())
+
+					mustReconcile(ctx, migr, key(mirrored))
+
+					r, _, err := api.GetRepo(userName, mirrored)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(r.Mirror).To(BeTrue())
+					Expect(r.Description).To(BeEmpty(), "a plain git migration brings no metadata")
+				})
+
+				It("reports a failed migration, and removes the empty repo the forge leaves", func() {
+					Expect(k8sClient.Create(ctx, &hyperv1.MigrateRepo{
+						ObjectMeta: metav1.ObjectMeta{Name: "missing-source", Namespace: ns},
+						Spec: hyperv1.MigrateRepoSpec{
+							Org: &hyperv1.OrgRef{Name: orgName},
+							URL: source("does-not-exist"),
+						},
+					})).To(Succeed())
+
+					Eventually(func() *metav1.Condition {
+						_, _ = migr.Reconcile(ctx, ctrl.Request{NamespacedName: key("missing-source")})
+						return condition("missing-source", "Ready")
+					}).Should(And(
+						HaveField("Status", metav1.ConditionFalse),
+						HaveField("Reason", "MigrationFailed"),
+					))
+					_, resp, err := api.GetRepo(orgName, "missing-source")
+					Expect(err).To(HaveOccurred())
+					Expect(resp.StatusCode).To(Equal(http.StatusNotFound))
+
+					// So a later reconcile tries again, rather than finding
+					// an empty repo and reporting it migrated.
+					_, err = migr.Reconcile(ctx, ctrl.Request{NamespacedName: key("missing-source")})
+					Expect(err).To(HaveOccurred())
+					Expect(condition("missing-source", "Ready")).To(HaveField("Reason", "MigrationFailed"))
+				})
+
+				It("deletes the migrated repos with their MigrateRepos", func() {
+					mustDelete(ctx, migr, &hyperv1.MigrateRepo{}, key(migrated))
+					mustDelete(ctx, migr, &hyperv1.MigrateRepo{}, key(mirrored))
+					mustDelete(ctx, migr, &hyperv1.MigrateRepo{}, key("missing-source"))
+					for owner, name := range map[string]string{orgName: migrated, userName: mirrored} {
+						_, resp, err := api.GetRepo(owner, name)
+						Expect(err).To(HaveOccurred())
+						Expect(resp.StatusCode).To(Equal(http.StatusNotFound))
+					}
 				})
 			})
 

@@ -80,6 +80,12 @@ func startForge(ctx context.Context, kind forgeKind) (*forge, error) {
 			"GITEA__server__OFFLINE_MODE":          "true",
 			"GITEA__service__DISABLE_REGISTRATION": "true",
 			"GITEA__log__LEVEL":                    "Warn",
+			// MigrateRepo specs migrate from the forge itself, over plain
+			// HTTP at localhost. Both forges refuse local network sources by
+			// default, as they would an in-cluster one, and Forgejo refuses
+			// unencrypted ones.
+			"GITEA__migrations__ALLOW_LOCALNETWORKS": "true",
+			"GITEA__migrations__ALLOW_UNENCRYPTED":   "true",
 		}),
 		testcontainers.WithWaitStrategyAndDeadline(3*time.Minute,
 			wait.ForHTTP("/api/healthz").WithPort(forgeHTTPPort).WithStatusCodeMatcher(func(s int) bool { return s == 200 }),
