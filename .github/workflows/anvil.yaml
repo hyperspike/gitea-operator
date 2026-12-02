@@ -8,6 +8,7 @@ on:
     paths:
     - 'anvil/**'
     - 'api/**'
+    - 'gitea.yaml'
     - '.github/workflows/anvil*.yaml'
   push:
     branches:
@@ -15,6 +16,7 @@ on:
     paths:
     - 'anvil/**'
     - 'api/**'
+    - 'gitea.yaml'
     - '.github/workflows/anvil*.yaml'
 
 permissions:
@@ -34,6 +36,8 @@ jobs:
         go-version: 1.27
     - name: Build
       run: make V=1 build
+    - name: Check the Forgejo backend version
+      run: make check-forgejo
     - name: Test
       run: make test
 
