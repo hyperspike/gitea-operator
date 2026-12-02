@@ -4,13 +4,9 @@ anvil (formerly [gitea-spoon](https://github.com/hyperspike/gitea-spoon)) is the
 
 Run `make` targets from this directory.
 
-
-Gitea-Spoon is a sidecar controller that manages Gitea Administrative tasks. It uses pull based approach to manage the Gitea instance, and it is designed to be deployed in the same pod as the Gitea instance.
-
 ## Description
 
-Gitea-Spoon is a sidecar controller that manages Gitea Administrative tasks. It uses pull based approach to manage the Gitea instance, and it is designed to be deployed in the same pod as the Gitea instance.
-
+anvil is a sidecar controller that handles a forge's administrative tasks, for both Gitea and Forgejo. It takes a pull-based approach: it watches the operator's resources and applies them to the forge running in the same pod.
 
 ## Gitea and Forgejo
 
