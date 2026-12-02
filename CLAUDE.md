@@ -68,7 +68,9 @@ For anvil: `cd anvil && make test`, `make build` (both backends), `make
 lint`. The Forgejo backend needs `make forgejo-src` (a clone of Forgejo at
 `FORGEJO_VERSION` that `backends/forgejo/go.mod` replaces `forgejo.org` with);
 the vet/lint targets fetch it themselves. `make check-forgejo` checks it
-matches the Forgejo image in `../gitea.yaml`.
+matches the Forgejo image in `../gitea.yaml`. The anvil modules use the root
+module through `replace` directives, so after changing the root `go.mod` run
+`make check-tidy` in `anvil/`, and `go mod tidy` in any module it names.
 
 ## Conventions
 

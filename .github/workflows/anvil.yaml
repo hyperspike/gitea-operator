@@ -2,12 +2,16 @@ name: anvil
 
 # anvil (the Gitea/Forgejo sidecar) is three Go modules under anvil/. The
 # root Makefile and scan.yaml skip anvil/; these jobs cover it instead. It
-# builds against this repo's api/v1, so changes there run these jobs too.
+# builds against this repo's api/v1 and, through replace directives, its root
+# go.mod, so changes to either run these jobs too: a dependency bump in the
+# root module can leave the anvil modules' go.mod untidy.
 on:
   pull_request:
     paths:
     - 'anvil/**'
     - 'api/**'
+    - 'go.mod'
+    - 'go.sum'
     - 'gitea.yaml'
     - '.github/workflows/anvil*.yaml'
   push:
@@ -16,6 +20,8 @@ on:
     paths:
     - 'anvil/**'
     - 'api/**'
+    - 'go.mod'
+    - 'go.sum'
     - 'gitea.yaml'
     - '.github/workflows/anvil*.yaml'
 
@@ -34,6 +40,8 @@ jobs:
     - uses: actions/setup-go@v7
       with:
         go-version: 1.27
+    - name: Check go.mod and go.sum are tidy
+      run: make check-tidy
     - name: Build
       run: make V=1 build
     - name: Check the Forgejo backend version
