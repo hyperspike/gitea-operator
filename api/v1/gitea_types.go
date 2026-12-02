@@ -18,6 +18,7 @@ package v1
 
 import (
 	corev1 "k8s.io/api/core/v1"
+	netv1 "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -102,12 +103,60 @@ type GiteaSpec struct {
 
 	ClusterDomain string `json:"clusterDomain,omitempty"`
 
+	// NetworkPolicy creates NetworkPolicies that only let expected clients
+	// reach Gitea, its database and its cache.
+	// +optional
+	NetworkPolicy *NetworkPolicySpec `json:"networkPolicy,omitempty"`
+
 	// Storage sets the size of the Gitea and database volumes.
 	// +optional
 	Storage *GiteaStorageSpec `json:"storage,omitempty"`
 
 	// Postgres Configuration
 	Postgres PostgresSpec `json:"postgres,omitempty"`
+}
+
+// NetworkPolicySpec configures the NetworkPolicies for a Gitea instance. They
+// restrict ingress only: Gitea keeps its egress for mirrors, migrations and
+// webhooks. Policies select pods; the cluster's CNI must enforce them.
+//
+// With them enabled:
+//   - Gitea's HTTP port accepts the ingress controller (ingressFrom), runners
+//     (pods labeled hyperspike.io/role: runner, in any namespace), this
+//     operator's namespace and clientsFrom.
+//   - Gitea's SSH port accepts runners and clientsFrom, or everyone when
+//     externalSSH is set (the LoadBalancer's clients are outside the cluster).
+//   - Postgres and Valkey accept Gitea, their own cluster's pods (replication)
+//     and the operators that manage them (operatorsFrom).
+//   - With prometheus set, metrics ports accept metricsFrom.
+type NetworkPolicySpec struct {
+	// Enabled creates the policies; disabling it deletes them.
+	Enabled bool `json:"enabled"`
+
+	// IngressFrom selects the ingress controller, which reaches Gitea's HTTP
+	// port. Defaults by spec.ingress.className: the ingress-nginx namespace
+	// for nginx, and namespaces labeled network.openshift.io/policy-group:
+	// ingress for openshift-default. Other classes have no default; set it,
+	// or the Ingress can't reach Gitea.
+	// +optional
+	IngressFrom []netv1.NetworkPolicyPeer `json:"ingressFrom,omitempty"`
+
+	// ClientsFrom selects other in-cluster clients of Gitea's HTTP and SSH
+	// ports, such as CI systems.
+	// +optional
+	ClientsFrom []netv1.NetworkPolicyPeer `json:"clientsFrom,omitempty"`
+
+	// OperatorsFrom selects the operators that manage the database and cache,
+	// which connect to the pods they manage. Defaults to the postgres-operator
+	// (Zalando) or cnpg-system (CNPG) namespace, and valkey-operator-system.
+	// +optional
+	OperatorsFrom []netv1.NetworkPolicyPeer `json:"operatorsFrom,omitempty"`
+
+	// MetricsFrom selects Prometheus, which scrapes metrics when
+	// spec.prometheus is set. Defaults to every namespace, for the metrics
+	// ports only.
+	// +optional
+	MetricsFrom []netv1.NetworkPolicyPeer `json:"metricsFrom,omitempty"`
 }
 
 // GiteaStorageSpec sets volume sizes. A size can grow after creation when the

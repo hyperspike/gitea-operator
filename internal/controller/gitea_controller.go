@@ -113,6 +113,9 @@ type GiteaReconciler struct {
 	// leave their UID, GID and fsGroup to the platform, which assigns them
 	// from the namespace's range under the restricted-v2 SCC.
 	OpenShift bool
+	// OperatorNamespace is the namespace this operator runs in. Gitea's
+	// NetworkPolicy admits it, since the operator calls Gitea's API.
+	OperatorNamespace string
 }
 
 // +kubebuilder:rbac:groups=hyperspike.io,resources=gitea,verbs=get;list;watch;create;update;patch;delete
@@ -538,6 +541,9 @@ fi`,
 		return ctrl.Result{}, err
 	}
 	if err := r.upsertGiteaIngress(ctx, gitea); err != nil {
+		return ctrl.Result{}, err
+	}
+	if err := r.upsertNetworkPolicies(ctx, gitea); err != nil {
 		return ctrl.Result{}, err
 	}
 
@@ -2522,6 +2528,7 @@ func (r *GiteaReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	}
 	return b.Owns(&appsv1.StatefulSet{}).
 		Owns(&netv1.Ingress{}).
+		Owns(&netv1.NetworkPolicy{}).
 		For(&hyperv1.Gitea{}).
 		Complete(r)
 }
