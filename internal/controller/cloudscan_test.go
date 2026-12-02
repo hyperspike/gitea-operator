@@ -72,7 +72,7 @@ var (
 		S3 + "/" + credentialsAccessKey:   {"s3-bucket ", "kms-key ", "kms-alias ", "iam DeleteUser "},
 		S3 + "/" + credentialsIRSA:        {"s3-bucket ", "kms-key ", "iam DeleteRole "},
 		S3 + "/" + credentialsPodIdentity: {"s3-bucket ", "kms-key ", "iam DeleteRole ", "pod-identity-association "},
-		GCS + "/" + credentialsAccessKey:  {"gcs-bucket ", "kms-key-version "},
+		GCS + "/" + credentialsAccessKey:  {"gcs-bucket ", "kms-key-version ", "gcp-service-account "},
 	}
 )
 

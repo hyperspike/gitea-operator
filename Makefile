@@ -83,6 +83,14 @@ vet: ## Run go vet against code.
 test: manifests generate fmt vet envtest ## Run tests.
 	KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" go test $$(go list ./... | grep -v /e2e) -coverprofile cover.out
 
+# Integration tests run the controllers and clients against forges and object
+# stores started with testcontainers-go, so they need Docker (or another
+# runtime testcontainers supports) but no cluster. Override the forge images
+# with GITEA_IMAGE and FORGEJO_IMAGE.
+.PHONY: test-integration
+test-integration: manifests generate envtest ## Run the integration tests against containerised forges and object stores.
+	KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" $(GO) test -tags integration ./test/integration/ -timeout 30m -v -ginkgo.v
+
 # Utilize Kind or modify the e2e tests to load the image locally, enabling compatibility with other vendors.
 .PHONY: test-e2e  # Run the e2e tests against a Kind k8s instance that is spun up.
 test-e2e:

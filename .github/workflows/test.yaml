@@ -1,0 +1,46 @@
+name: Tests
+
+on:
+  pull_request:
+    paths-ignore:
+      - 'anvil/**'
+      - '**.md'
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - 'anvil/**'
+      - '**.md'
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    name: unit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: 1.27
+      # envtest specs and unit tests; excludes test/e2e and test/integration.
+      - name: Run unit tests
+        run: make test
+      # make test regenerates CRDs, RBAC and deepcopy code and formats the
+      # tree; fail if that changed anything that wasn't committed.
+      - name: Check generated files are committed
+        run: git diff --exit-code
+
+  integration:
+    name: integration
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: 1.27
+      # testcontainers-go starts Gitea, Forgejo and Moto on the runner's
+      # Docker daemon; envtest provides the Kubernetes API.
+      - name: Run integration tests
+        run: make test-integration

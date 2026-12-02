@@ -97,7 +97,11 @@ spec:
                 - gitea
                 type: string
               url:
-                description: URL is the source URL of the repository to migrate.
+                description: |-
+                  URL is the source URL of the repository to migrate. Both forges refuse
+                  a source on a local or private network, such as an in-cluster Service,
+                  unless [migrations] ALLOW_LOCALNETWORKS is set, and Forgejo refuses
+                  http:// and git:// sources unless [migrations] ALLOW_UNENCRYPTED is.
                 type: string
               user:
                 properties:

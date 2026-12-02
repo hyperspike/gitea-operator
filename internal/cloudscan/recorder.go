@@ -202,7 +202,9 @@ func (r *Recorder) serve(handle func(w http.ResponseWriter, req *http.Request, b
 			r.mu.Lock()
 			r.errs = append(r.errs, err)
 			r.mu.Unlock()
-			http.Error(w, err.Error(), http.StatusNotImplemented)
+			// 400, not 501: SDKs retry 5xx, some indefinitely, which would
+			// hang a test instead of failing it.
+			http.Error(w, err.Error(), http.StatusBadRequest)
 		}
 	}))
 	r.servers = append(r.servers, s)

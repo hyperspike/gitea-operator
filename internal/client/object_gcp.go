@@ -17,6 +17,7 @@ import (
 	"google.golang.org/api/cloudkms/v1"
 	giam "google.golang.org/api/iam/v1"
 	"google.golang.org/api/iterator"
+	"google.golang.org/api/option"
 )
 
 const (
@@ -25,6 +26,16 @@ const (
 	// gcpKeyRotation is how often Cloud KMS rotates the keys the operator
 	// creates: 90 days, the longest the CIS benchmark allows.
 	gcpKeyRotation = 90 * 24 * time.Hour
+)
+
+// GCPIAMOptions and GCPKMSOptions are extra options for the GCS client's IAM
+// and Cloud KMS API clients. Cloud Storage and the metadata server can be
+// redirected with STORAGE_EMULATOR_HOST and GCE_METADATA_HOST, but IAM and
+// Cloud KMS have no such variable, so tests set an endpoint here to reach a
+// fake.
+var (
+	GCPIAMOptions []option.ClientOption
+	GCPKMSOptions []option.ClientOption
 )
 
 type GCPObjectClient struct {
@@ -75,11 +86,11 @@ func (gcp *GCPObjectClient) Auth(opts *ObjectOpts) error {
 	if err != nil {
 		return err
 	}
-	gcp.iam, err = giam.NewService(gcp.ctx)
+	gcp.iam, err = giam.NewService(gcp.ctx, GCPIAMOptions...)
 	if err != nil {
 		return err
 	}
-	gcp.kms, err = cloudkms.NewService(gcp.ctx)
+	gcp.kms, err = cloudkms.NewService(gcp.ctx, GCPKMSOptions...)
 	if err != nil {
 		return err
 	}
@@ -163,21 +174,37 @@ func (gcp *GCPObjectClient) grantKey(key, member string) error {
 	return err
 }
 
+// errFound stops a paged listing once the item sought is found.
+var errFound = errors.New("found")
+
+// serviceAccount returns the project's service account whose display name is
+// userName, or nil if there is none. ServiceAccounts.List returns 20 accounts
+// a page by default, so every page is read.
+func (gcp *GCPObjectClient) serviceAccount(userName string) (*giam.ServiceAccount, error) {
+	var found *giam.ServiceAccount
+	err := gcp.iam.Projects.ServiceAccounts.List("projects/"+gcp.projectNum).Pages(gcp.ctx,
+		func(resp *giam.ListServiceAccountsResponse) error {
+			for _, sa := range resp.Accounts {
+				if sa.DisplayName == userName {
+					found = sa
+					return errFound
+				}
+			}
+			return nil
+		})
+	if err != nil && !errors.Is(err, errFound) {
+		return nil, err
+	}
+	return found, nil
+}
+
 func (gcp *GCPObjectClient) Credentials(userName, bucketName string) (string, string, error) {
-	found := false
-	resp, err := gcp.iam.Projects.ServiceAccounts.List("projects/" + gcp.projectNum).Do()
+	serviceAccount, err := gcp.serviceAccount(userName)
 	if err != nil {
 		return "", "", err
 	}
-	for _, sa := range resp.Accounts {
-		if sa.DisplayName == userName {
-			found = true
-			break
-		}
-	}
-	if !found {
-		// Create a service account
-		_, err = gcp.iam.Projects.ServiceAccounts.Create("projects/"+gcp.projectID, &giam.CreateServiceAccountRequest{
+	if serviceAccount == nil {
+		serviceAccount, err = gcp.iam.Projects.ServiceAccounts.Create("projects/"+gcp.projectID, &giam.CreateServiceAccountRequest{
 			AccountId: userName,
 			ServiceAccount: &giam.ServiceAccount{
 				DisplayName: userName,
@@ -194,33 +221,55 @@ func (gcp *GCPObjectClient) Credentials(userName, bucketName string) (string, st
 	if err != nil {
 		return "", "", err
 	}
-	id := "serviceAccount:" + gcp.serviceAccountEmail(userName)
 	// objectUser reads, writes and deletes objects; unlike objectAdmin it
 	// cannot change who else may.
 	var role gcpiam.RoleName = "roles/storage.objectUser"
-	policy.Add(id, role)
+	policy.Add("serviceAccount:"+serviceAccount.Email, role)
 	if err := bucket.IAM().SetPolicy(gcp.ctx, policy); err != nil {
 		return "", "", err
 	}
-	return gcp.NewKey(userName)
+	if err := gcp.deleteHMACKeys(serviceAccount.Email); err != nil {
+		return "", "", err
+	}
+	return gcp.newKey(serviceAccount.Email)
+}
+
+// deleteHMACKeys deletes the service account's HMAC keys. Credentials is
+// called when the operator has no stored key, so existing keys are unused,
+// and GCS allows only ten a service account. A key must be deactivated
+// before it can be deleted.
+func (gcp *GCPObjectClient) deleteHMACKeys(email string) error {
+	it := gcp.client.ListHMACKeys(gcp.ctx, gcp.projectID, storage.ForHMACKeyServiceAccountEmail(email))
+	for {
+		key, err := it.Next()
+		if errors.Is(err, iterator.Done) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		handle := gcp.client.HMACKeyHandle(gcp.projectID, key.AccessID)
+		if key.State == storage.Active {
+			if _, err := handle.Update(gcp.ctx, storage.HMACKeyAttrsToUpdate{State: storage.Inactive}); err != nil {
+				return err
+			}
+		}
+		if err := handle.Delete(gcp.ctx); err != nil && !isGCSNotFound(err) {
+			return err
+		}
+	}
 }
 
 func (gcp *GCPObjectClient) DeleteUser(userName string) error {
-	// Delete a user in GCP
-	resp, err := gcp.iam.Projects.ServiceAccounts.List("projects/" + gcp.projectNum).Do()
-	if err != nil {
+	sa, err := gcp.serviceAccount(userName)
+	if err != nil || sa == nil {
 		return err
 	}
-	for _, sa := range resp.Accounts {
-		if sa.DisplayName == userName {
-			_, err := gcp.iam.Projects.ServiceAccounts.Delete("projects/" + gcp.projectID + "/serviceAccounts/" + sa.Email).Do()
-			if err != nil {
-				return err
-			}
-			break
-		}
+	if err := gcp.deleteHMACKeys(sa.Email); err != nil {
+		return err
 	}
-	return nil
+	_, err = gcp.iam.Projects.ServiceAccounts.Delete("projects/" + gcp.projectID + "/serviceAccounts/" + sa.Email).Do()
+	return err
 }
 
 func (gcp *GCPObjectClient) ListBuckets() ([]string, error) {
@@ -280,12 +329,19 @@ func gcsLifecycle() storage.Lifecycle {
 	}}
 }
 
-func (gcp *GCPObjectClient) serviceAccountEmail(userName string) string {
-	return userName + "@" + gcp.projectID + ".iam.gserviceaccount.com"
+func (gcp *GCPObjectClient) NewKey(userName string) (string, string, error) {
+	sa, err := gcp.serviceAccount(userName)
+	if err != nil {
+		return "", "", err
+	}
+	if sa == nil {
+		return "", "", fmt.Errorf("service account %s not found", userName)
+	}
+	return gcp.newKey(sa.Email)
 }
 
-func (gcp *GCPObjectClient) NewKey(userName string) (string, string, error) {
-	key, err := gcp.client.CreateHMACKey(gcp.ctx, gcp.projectID, gcp.serviceAccountEmail(userName))
+func (gcp *GCPObjectClient) newKey(email string) (string, string, error) {
+	key, err := gcp.client.CreateHMACKey(gcp.ctx, gcp.projectID, email)
 	if err != nil {
 		return "", "", err
 	}
@@ -296,7 +352,7 @@ func (gcp *GCPObjectClient) NewKey(userName string) (string, string, error) {
 func (gcp *GCPObjectClient) DeleteKey(userName, accessID string) error {
 	h := gcp.client.HMACKeyHandle(gcp.projectID, accessID)
 	if _, err := h.Update(gcp.ctx, storage.HMACKeyAttrsToUpdate{State: storage.Inactive}); err != nil {
-		if isNotFound(err) {
+		if isGCSNotFound(err) {
 			return nil
 		}
 		return err
@@ -304,7 +360,10 @@ func (gcp *GCPObjectClient) DeleteKey(userName, accessID string) error {
 	return h.Delete(gcp.ctx)
 }
 
-func bucketGone(err error) bool {
+// isGCSNotFound reports whether err means the bucket doesn't exist. Object
+// listings return storage.ErrBucketNotExist; a bucket delete returns the API's
+// 404.
+func isGCSNotFound(err error) bool {
 	return errors.Is(err, storage.ErrBucketNotExist) || isNotFound(err)
 }
 
@@ -318,7 +377,7 @@ func (gcp *GCPObjectClient) DeleteBucket(bucketName string) error {
 		if err == iterator.Done {
 			break
 		}
-		if bucketGone(err) {
+		if isGCSNotFound(err) {
 			return gcp.destroyCreatedKey(bucketName)
 		}
 		if err != nil {
@@ -329,7 +388,7 @@ func (gcp *GCPObjectClient) DeleteBucket(bucketName string) error {
 			return err
 		}
 	}
-	if err := bucket.Delete(gcp.ctx); err != nil && !bucketGone(err) {
+	if err := bucket.Delete(gcp.ctx); err != nil && !isGCSNotFound(err) {
 		return err
 	}
 	return gcp.destroyCreatedKey(bucketName)

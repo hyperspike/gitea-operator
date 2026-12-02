@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -60,15 +59,6 @@ type objectAccess struct {
 	requeue time.Duration
 }
 
-func objectBucketName(gitea *hyperv1.Gitea) string {
-	return "gitea-operator-" + gitea.Name + "-" + gitea.Namespace + "-" + gitea.Spec.Ingress.Host
-}
-
-// objectUserName names the IAM user, service account or role Gitea uses.
-func objectUserName(gitea *hyperv1.Gitea) string {
-	return "gitea-operator-" + gitea.Name + "-" + gitea.Namespace
-}
-
 func objectCredentials(gitea *hyperv1.Gitea) string {
 	if c := gitea.Spec.ObjectStorage.Credentials; c != "" {
 		return c
@@ -90,40 +80,13 @@ func (r *GiteaReconciler) objectClient(ctx context.Context, opts *hclient.Object
 	return hclient.NewObjectClient(ctx, opts)
 }
 
-// objectOpts configures the object storage client for a Gitea. Creating and
-// deleting share it: the region decides where the bucket and its key live.
-func objectOpts(gitea *hyperv1.Gitea) *hclient.ObjectOpts {
-	spec := gitea.Spec.ObjectStorage
-	endPoint := spec.Endpoint
-	if endPoint == "" && spec.Type == GCS {
-		endPoint = "storage.googleapis.com"
-	}
-	region := spec.Region
-	if region == "" && spec.Type == GCS {
-		region = "auto"
-	}
-	if region == "" && spec.Type == S3 {
-		if os.Getenv("AWS_REGION") != "" {
-			region = os.Getenv("AWS_REGION")
-		} else {
-			region = "us-east-1"
-		}
-	}
-	return &hclient.ObjectOpts{
-		Endpoint:      endPoint,
-		CloudProvider: spec.Type,
-		Region:        region,
-		KMSKey:        spec.KMSKey,
-	}
-}
-
 // The operator reads the cluster's OIDC issuer for IRSA.
 // +kubebuilder:rbac:urls=/.well-known/openid-configuration,verbs=get
 
 func (r *GiteaReconciler) upsertObject(ctx context.Context, gitea *hyperv1.Gitea) (objectAccess, error) {
 	logger := log.FromContext(ctx)
 
-	objClient, err := r.objectClient(ctx, objectOpts(gitea))
+	objClient, err := r.objectClient(ctx, objectStorageOpts(gitea))
 	if err != nil {
 		logger.Error(err, "failed to create object client")
 		return objectAccess{}, err
@@ -410,7 +373,7 @@ func (r *GiteaReconciler) deleteObject(ctx context.Context, gitea *hyperv1.Gitea
 	bucketName := objectBucketName(gitea)
 	userName := objectUserName(gitea)
 
-	objClient, err := r.objectClient(ctx, objectOpts(gitea))
+	objClient, err := r.objectClient(ctx, objectStorageOpts(gitea))
 	if err != nil {
 		logger.Error(err, "failed to create object client")
 		return err

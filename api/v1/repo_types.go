@@ -69,8 +69,12 @@ type RepoSpec struct {
 	Org  *OrgRef  `json:"org,omitempty"`
 }
 
+// MirrorSpec is a push mirror: the forge pushes the repository to
+// remote_url. The mirror is added when the repository is created, or later
+// when it is added to the spec. Removing it from the spec, or changing its
+// settings other than remote_url, leaves the forge's mirror as it is.
 type MirrorSpec struct {
-	// Whether to mirror the repository
+	// Enable is not read: a push mirror is set up whenever remote_url is set.
 	Enable bool `json:"enable,omitempty"`
 	// Interval for mirroring the repository
 	Interval string `json:"interval,omitempty"`

@@ -99,7 +99,8 @@ spec:
                 description: Mirror settings
                 properties:
                   enable:
-                    description: Whether to mirror the repository
+                    description: 'Enable is not read: a push mirror is set up whenever
+                      remote_url is set.'
                     type: boolean
                   interval:
                     description: Interval for mirroring the repository

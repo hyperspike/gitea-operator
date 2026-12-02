@@ -29,6 +29,17 @@ type Client struct {
 	token      string
 }
 
+// ServiceURL returns the base URL the operator reaches a Gitea instance at:
+// its in-cluster Service. It is a variable so integration tests can point the
+// controllers at a forge running outside a cluster.
+var ServiceURL = func(git *hyperv1.Gitea) string {
+	scheme := "http://"
+	if git.Spec.TLS {
+		scheme = "https://"
+	}
+	return scheme + git.Name + "." + git.Namespace + ".svc"
+}
+
 func BuildFromOrg(ctx context.Context, r rclient.Client, instance *hyperv1.OrgRef, ns string) (*Client, *hyperv1.Gitea, *hyperv1.Org, error) {
 	logger := log.FromContext(ctx)
 	if instance == nil {
@@ -69,13 +80,18 @@ func Build(ctx context.Context, r rclient.Client, instance *hyperv1.InstanceType
 	}
 	var err error
 	c := Client{}
-	url := "http://" + git.Name + "." + git.Namespace + ".svc"
+	url := ServiceURL(git)
 	if git.Spec.TLS {
-		url = "https://" + git.Name + "." + git.Namespace + ".svc"
-		c.CA, err = getCACertificate(ctx, r, git)
+		var ready bool
+		c.CA, ready, err = getCACertificate(ctx, r, git)
 		if err != nil {
 			logger.Error(err, "failed to get ca certificate")
 			return nil, nil, err
+		}
+		if !ready {
+			// Until cert-manager has issued the certificate the forge can't
+			// be reached over TLS: wait, as for a Gitea that isn't ready.
+			return nil, nil, nil
 		}
 		c.httpClient = httpClient(ctx, c.CA)
 	} else {
@@ -113,7 +129,9 @@ func httpClient(ctx context.Context, CA []byte) *http.Client {
 	httpClient := http.Client{
 		Timeout: time.Second * 10,
 	}
-	if CA != nil {
+	// An issuer that isn't a private CA, such as ACME, leaves ca.crt empty;
+	// the system pool trusts its certificates.
+	if len(CA) > 0 {
 		certpool, _ := x509.SystemCertPool()
 		if certpool == nil {
 			logger.Info("system cert pool is nil, creating new")
@@ -130,36 +148,31 @@ func httpClient(ctx context.Context, CA []byte) *http.Client {
 	return &httpClient
 }
 
-func getCACertificate(ctx context.Context, r rclient.Client, gitea *hyperv1.Gitea) ([]byte, error) {
-	logger := log.FromContext(ctx)
-
+// getCACertificate returns the CA of the Gitea's serving certificate, from
+// the ca.crt of the Secret cert-manager issued it to, and whether the
+// certificate is ready. A Certificate or Secret that doesn't exist yet, or a
+// Certificate that isn't Ready, isn't an error: the Gitea controller creates
+// the Certificate, and cert-manager issues it, after the Gitea exists.
+func getCACertificate(ctx context.Context, r rclient.Client, gitea *hyperv1.Gitea) ([]byte, bool, error) {
 	cert := &certv1.Certificate{}
 	if err := r.Get(ctx, types.NamespacedName{Namespace: gitea.Namespace, Name: gitea.Name}, cert); err != nil {
-		logger.Error(err, "failed to get ca certificate")
-		return []byte{}, err
+		return nil, false, rclient.IgnoreNotFound(err)
 	}
-	if cert.Status.Conditions == nil {
-		return []byte{}, nil
-	}
-	good := false
+	ready := false
 	for _, cond := range cert.Status.Conditions {
-		if cond.Type == certv1.CertificateConditionReady {
-			if cond.Status == cmetav1.ConditionTrue {
-				good = true
-				break
-			}
+		if cond.Type == certv1.CertificateConditionReady && cond.Status == cmetav1.ConditionTrue {
+			ready = true
+			break
 		}
 	}
-	if !good {
-		return []byte{}, nil
+	if !ready {
+		return nil, false, nil
 	}
 	tls := &corev1.Secret{}
-	err := r.Get(ctx, types.NamespacedName{Namespace: gitea.Namespace, Name: cert.Spec.SecretName}, tls)
-	if err != nil {
-		logger.Error(err, "failed to get tls secret")
-		return []byte{}, err
+	if err := r.Get(ctx, types.NamespacedName{Namespace: gitea.Namespace, Name: cert.Spec.SecretName}, tls); err != nil {
+		return nil, false, rclient.IgnoreNotFound(err)
 	}
-	return tls.Data["ca.crt"], nil
+	return tls.Data["ca.crt"], true, nil
 }
 
 func (c *Client) Get(url string) (resp *http.Response, err error) {
@@ -169,7 +182,7 @@ func (c *Client) Get(url string) (resp *http.Response, err error) {
 	}
 
 	req.Header.Set("User-Agent", "gitea-operator/0.1.0")
-	req.Header.Set("Authorization", c.token)
+	req.Header.Set("Authorization", "token "+c.token)
 
 	return c.httpClient.Do(req)
 

@@ -1,6 +1,9 @@
 version: "2"
 run:
   allow-parallel-runners: true
+  # Lint the testcontainers suite in test/integration too.
+  build-tags:
+    - integration
 linters:
   settings:
     goconst:

@@ -145,6 +145,10 @@ func (r *Recorder) serveGCSBucket(w http.ResponseWriter, req *http.Request, body
 
 func (r *Recorder) serveGCSProject(w http.ResponseWriter, req *http.Request, project, sub string) error {
 	switch req.Method + " " + sub {
+	case "GET hmacKeys":
+		// Credentials clears a service account's old keys first; there are
+		// none on a fresh project.
+		return writeJSON(w, map[string]any{attrKind: "storage#hmacKeysMetadata"})
 	case "GET serviceAccount":
 		return writeJSON(w, map[string]any{attrKind: "storage#serviceAccount", "email_address": storageAgent})
 	case "POST hmacKeys":
@@ -255,12 +259,24 @@ func (r *Recorder) memberRef(member string) any {
 func (r *Recorder) serveGCPIAM(w http.ResponseWriter, req *http.Request, body []byte) error {
 	path := strings.TrimPrefix(req.URL.Path, "/v1/")
 	parts := strings.Split(path, "/")
+	if len(parts) == 4 && parts[0] == "projects" && parts[2] == "serviceAccounts" && req.Method == http.MethodDelete {
+		r.deleted = append(r.deleted, "gcp-service-account "+parts[3])
+		delete(r.accounts, parts[3])
+		return writeJSON(w, map[string]any{})
+	}
 	if len(parts) != 3 || parts[0] != "projects" || parts[2] != "serviceAccounts" {
 		return errUnmapped{"IAM " + req.Method + " " + req.URL.RequestURI()}
 	}
 	switch req.Method {
 	case http.MethodGet:
-		return writeJSON(w, map[string]any{})
+		accounts := []any{}
+		for email, res := range r.accounts {
+			accounts = append(accounts, map[string]any{
+				"email": email, "displayName": res.values["display_name"], "projectId": res.values["project"],
+				attrName: "projects/" + parts[1] + "/serviceAccounts/" + email,
+			})
+		}
+		return writeJSON(w, map[string]any{"accounts": accounts})
 	case http.MethodPost:
 		var create giam.CreateServiceAccountRequest
 		if err := json.Unmarshal(body, &create); err != nil {
