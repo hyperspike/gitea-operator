@@ -1,53 +1,133 @@
 # gitea-operator
 
-A Kubernetes-Operator to deploy and Manage [Gitea](https://github.com/go-gitea/gitea)
+A Kubernetes operator that deploys and manages [Gitea](https://github.com/go-gitea/gitea)
+and [Forgejo](https://forgejo.org), along with the users, organizations, teams,
+repositories, runners and login sources inside them.
 
-## Description
+## Features
 
-deploy a gitea instance and manage users, ssh keys, organizations, organization teams, and repos.
+- **Forge deployment**: a Gitea or Forgejo `StatefulSet` with its Service,
+  Ingress, config and admin credentials. Config changes roll the pod.
+- **Database**: Postgres through the [Zalando Postgres Operator](https://github.com/zalando/postgres-operator)
+  (default) or [CloudNativePG](https://github.com/cloudnative-pg/cloudnative-pg).
+- **Cache**: optional [Valkey](https://github.com/hyperspike/valkey-operator).
+- **TLS**: certificates from a [cert-manager](https://cert-manager.io) `Issuer` or `ClusterIssuer`.
+- **Object storage**: MinIO, S3 or GCS.
+- **SSH**: in-cluster on the main Service, or exposed on its own LoadBalancer.
+- **Mail**: outgoing SMTP for notifications, password resets and registration.
+- **Rootless**: runs Gitea and runners to meet the `restricted` Pod Security Standard.
+- **NetworkPolicies**: opt-in ingress policies for Gitea, Postgres and Valkey.
+- **Monitoring**: Prometheus `ServiceMonitor`s.
+- **Storage**: configurable volume sizes, with PVC expansion.
+- **OpenShift**: detected automatically, with configurable ingress classes
+  (`openshift-default` for Routes). Not yet verified on a real OpenShift cluster.
+- **In-forge resources**: `User`, `Org` (teams, unit permissions, group sync),
+  `Repo` (push mirrors, archiving), `MigrateRepo`, `Runner` (Actions runners)
+  and `Auth` (OpenID Connect login sources).
 
-## Getting Started
+## Custom resources
 
-### Prerequisites
-- go version v1.22.0+
-- docker version 17.03+.
-- kubectl version v1.11.3+.
-- Access to a Kubernetes v1.11.3+ cluster or Minikube.
+All resources are in the `hyperspike.io/v1` API group and are namespaced.
 
-### To Deploy on the cluster
-**Build and push your image to the location specified by `IMG`:**
+| Kind          | Manages                                                                 |
+|---------------|-------------------------------------------------------------------------|
+| `Gitea`       | A Gitea or Forgejo instance and its database, cache, ingress and TLS     |
+| `User`        | A user account, its admin flag, password and SSH keys                    |
+| `Org`         | An organization and its teams, permissions and members                   |
+| `Repo`        | A repository owned by a `User` or `Org`, with optional push mirror       |
+| `MigrateRepo` | A repository migrated (or mirrored) from GitHub, GitLab, Gogs, Gitea or git |
+| `Runner`      | Actions runners registered to an instance or an org                     |
+| `Auth`        | An OpenID Connect login source, with group-to-team mapping               |
 
-```sh
-make docker-build docker-push IMG=<some-registry>/gitea-operator:tag
+Samples for each live in [`config/samples`](config/samples). Run
+`kubectl explain gitea.spec` (or any other kind) against a cluster with the
+CRDs installed for the full field reference.
+
+### A minimal instance
+
+```yaml
+apiVersion: hyperspike.io/v1
+kind: Gitea
+metadata:
+  name: gitea
+spec:
+  postgres:
+    provider: cnpg   # or zalando (default)
+  valkey: true
+  tls: true
+  certIssuer: letsencrypt-prod
+  ingress:
+    host: git.example.com
 ```
 
-**NOTE:** This image ought to be published in the personal registry you specified.
-And it is required to have access to pull the image from the working environment.
-Make sure you have the proper permission to the registry if the above commands don’t work.
+Setting `spec.image` to a Forgejo image (e.g. `codeberg.org/forgejo/forgejo:17.0.2`)
+deploys Forgejo instead; see [`gitea.yaml`](gitea.yaml).
 
-**Install the CRDs into the cluster:**
+### Users, orgs and repos
 
-```sh
-make install
+```yaml
+apiVersion: hyperspike.io/v1
+kind: User
+metadata:
+  name: alice
+spec:
+  email: alice@example.com
+  password:
+    name: user-passwords
+    key: alice
+  instance:
+    name: gitea
+---
+apiVersion: hyperspike.io/v1
+kind: Org
+metadata:
+  name: platform
+spec:
+  instance:
+    name: gitea
+  teams:
+  - name: Developers
+    permission: write
+    members:
+    - alice
+---
+apiVersion: hyperspike.io/v1
+kind: Repo
+metadata:
+  name: infra
+spec:
+  private: true
+  auto_init: true
+  org:
+    name: platform
 ```
 
-**Deploy the Manager to the cluster with the image specified by `IMG`:**
+## How it works
+
+The operator (this module, `cmd/` and `internal/`) runs the forge and drives
+users, orgs, repos and runners through the forge's API.
+
+Each forge pod also runs **[anvil](anvil/)**, a sidecar built from this
+repository and released alongside the operator. anvil works against the
+forge's database directly for what the API doesn't cover: the admin password
+and `Auth` login sources. When a login source's provider settings change, anvil
+restarts the forge so it reloads them. anvil is built once per forge
+(`ghcr.io/hyperspike/anvil:<tag>` for Gitea, `:<tag>-forgejo` for Forgejo), and
+the operator picks the variant matching `spec.image`.
+
+## Installing
+
+Install the operator from a release's bundle:
 
 ```sh
-make deploy IMG=<some-registry>/gitea-operator:tag
+LATEST=$(curl -s https://api.github.com/repos/hyperspike/gitea-operator/releases/latest | jq -cr .tag_name)
+kubectl apply -f https://github.com/hyperspike/gitea-operator/releases/download/$LATEST/install.yaml
 ```
 
-> **NOTE**: If you encounter RBAC errors, you may need to grant yourself cluster-admin
-privileges or be logged in as admin.
-
-**Create instances of your solution**
-You can apply the samples (examples) from the config/sample:
-
-```sh
-kubectl apply -k config/samples/
-```
-
->**NOTE**: Ensure that the samples has default values to test it out.
+The operator expects the backing operators you use to already be installed:
+a Postgres operator (Zalando or CloudNativePG), and optionally cert-manager,
+the Valkey operator and the Prometheus operator. [`hack/quickstart.sh`](hack/quickstart.sh)
+installs them.
 
 ### Watched namespaces
 
@@ -64,83 +144,77 @@ When the watch is restricted, the `cert-manager` namespace is always included,
 since the operator reads cert-manager's pods from there. The flag takes
 precedence over the environment variable.
 
-### To Uninstall
-**Delete the instances (CRs) from the cluster:**
+### Verifying images
 
-```sh
-kubectl delete -k config/samples/
-```
-
-**Delete the APIs(CRDs) from the cluster:**
-
-```sh
-make uninstall
-```
-
-**UnDeploy the controller from the cluster:**
-
-```sh
-make undeploy
-```
-
-## Project Distribution
-
-Following are the steps to build the installer and distribute this project to users.
-
-1. Build the installer for the image built and published in the registry:
-
-```sh
-make build-installer IMG=<some-registry>/gitea-operator:tag
-```
-
-NOTE: The makefile target mentioned above generates an 'install.yaml'
-file in the dist directory. This file contains all the resources built
-with Kustomize, which are necessary to install this project without
-its dependencies.
-
-2. Using the installer
-
-Users can just run kubectl apply -f <URL for YAML BUNDLE> to install the project, i.e.:
-
-```sh
-kubectl apply -f https://raw.githubusercontent.com/<org>/gitea-operator/<tag or branch>/dist/install.yaml
-```
-
-## Contributing
-// TODO(user): Add detailed information on how you would like others to contribute to this project
-
-**NOTE:** Run `make help` for more information on all potential `make` targets
-
-More information can be found via the [Kubebuilder Documentation](https://book.kubebuilder.io/introduction.html)
-
-```sh
-make minikube
-```
-
-```sh
-make port-forward
-```
-
-```sh
-make tunnel
-```
-
-```sh
-TAG=latest; make docker-build IMG=localhost:5000/controller:$TAG; docker push localhost:5000/controller:$TAG ; make IMG=localhost:5000/controller:$TAG build-installer  ; kubectl apply -f dist/install.yaml
-```
-
-## Security
-
-To validate a container image, you can use the following command:
+Release images are signed with cosign:
 
 ```sh
 LATEST=$(curl -s https://api.github.com/repos/hyperspike/gitea-operator/releases/latest | jq -cr .tag_name)
-cosign verify ghcr.io/hyperspike/gitea-operator:$LATEST  --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity https://github.com/hyperspike/gitea-operator/.github/workflows/image.yaml@refs/tags/$LATEST
+cosign verify ghcr.io/hyperspike/gitea-operator:$LATEST \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity https://github.com/hyperspike/gitea-operator/.github/workflows/image.yaml@refs/tags/$LATEST
 ```
+
+## Development
+
+### Prerequisites
+
+- Go 1.27+
+- Docker
+- kubectl
+- minikube (for the local cluster), or any Kubernetes cluster
+
+Run `make help` for every target.
+
+### Build and test
+
+```sh
+make            # generate, vet and build the manager binary
+make test       # unit and envtest suites
+make lint       # golangci-lint
+make scan-gosec # gosec
+make test-e2e   # end-to-end tests against a cluster
+```
+
+After changing anything in `api/v1` or a `+kubebuilder` marker, run
+`make manifests generate` and commit the regenerated CRDs, RBAC and deepcopy code.
+
+anvil is its own set of Go modules; run its targets from [`anvil/`](anvil/).
+
+### Local cluster
+
+```sh
+make minikube              # minikube with Cilium, a registry and the backing operators
+make registry-proxy        # in another shell: expose the in-cluster registry on :5000
+
+TAG=latest
+make docker-build IMG=localhost:5000/controller:$TAG
+docker push localhost:5000/controller:$TAG
+make build-installer IMG=localhost:5000/controller:$TAG
+kubectl apply -f dist/install.yaml
+
+kubectl apply -f config/samples/v1_gitea.yaml
+make tunnel                # in another shell: reach the ingress
+```
+
+`TLS=1`, `VALKEY=1`, `PROMETHEUS=1` and `CNPG=1` on `make minikube` install
+cert-manager, the Valkey operator, the Prometheus operator and CloudNativePG.
+`make minikube-destroy` tears the cluster down. `make aws` / `make gcp` (with
+`quickstart-aws` / `quickstart-gcp`) stand up EKS or GKE clusters with OpenTofu.
+
+### Deploying from source
+
+```sh
+make docker-build docker-push IMG=<registry>/gitea-operator:<tag>
+make install                                  # CRDs only
+make deploy IMG=<registry>/gitea-operator:<tag>
+```
+
+`make undeploy` and `make uninstall` remove them again.
 
 ## License
 
-Copyright 2024.
+Copyright 2024 Dan Molik.
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
@@ -153,4 +227,3 @@ distributed under the License is distributed on an "AS IS" BASIS,
 WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
-
