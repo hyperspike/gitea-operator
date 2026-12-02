@@ -71,7 +71,10 @@ type AuthStatus struct {
 	SourceID int64 `json:"sourceID,omitempty"`
 
 	// Conditions report the state of the login source in Gitea. "Ready" is
-	// True once the source exists and matches the spec.
+	// True once the source exists and matches the spec. "RestartPending" is
+	// True while Gitea restarts to load changed provider settings (client
+	// ID, client secret, discovery URL or scopes), which it reads only at
+	// startup; it's removed once Gitea has restarted.
 	// +listType=map
 	// +listMapKey=type
 	// +optional
