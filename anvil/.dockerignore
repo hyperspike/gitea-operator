@@ -1,0 +1,4 @@
+# Only the prebuilt manager binaries go into the image.
+*
+!manager-gitea
+!manager-forgejo
