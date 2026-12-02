@@ -35,8 +35,7 @@ import (
 // objectStorage uses. One Moto server stands in for AWS S3 and IAM, and for
 // the S3-compatible store the minio provider talks to: MinIO no longer
 // publishes container images, and that provider only uses the S3 bucket API.
-// GCS needs the GCE metadata server and real IAM, which have no local
-// emulator, so it isn't covered here.
+// GCS runs against an in-process fake; see gcs_test.go.
 var _ = Describe("Object storage clients", Ordered, func() {
 	var endpoint string
 

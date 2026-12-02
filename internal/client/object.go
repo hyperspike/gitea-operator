@@ -10,6 +10,7 @@ import (
 	"cloud.google.com/go/storage"
 	giam "google.golang.org/api/iam/v1"
 	"google.golang.org/api/iterator"
+	"google.golang.org/api/option"
 
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
@@ -72,6 +73,12 @@ func NewObjectClient(ctx context.Context, opts *ObjectOpts) (ObjectClient, error
 	}
 }
 
+// GCPIAMOptions are extra options for the GCS client's IAM API client. Cloud
+// Storage and the metadata server can be redirected with STORAGE_EMULATOR_HOST
+// and GCE_METADATA_HOST, but IAM has no such variable, so integration tests
+// set an endpoint here to reach a fake.
+var GCPIAMOptions []option.ClientOption
+
 type GCPObjectClient struct {
 	ObjectClient
 	// Add any GCP specific fields here
@@ -97,7 +104,7 @@ func (gcp *GCPObjectClient) Auth(opts *ObjectOpts) error {
 	if err != nil {
 		return err
 	}
-	gcp.iam, err = giam.NewService(gcp.ctx)
+	gcp.iam, err = giam.NewService(gcp.ctx, GCPIAMOptions...)
 	if err != nil {
 		return err
 	}
