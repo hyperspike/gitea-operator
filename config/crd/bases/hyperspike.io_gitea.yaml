@@ -988,7 +988,7 @@ spec:
                   port 22. SSH is always available in-cluster on the main Service.
                 type: boolean
               image:
-                default: gitea/gitea:1.26.2
+                default: gitea/gitea:1.27.3
                 description: Override the operator set image
                 type: string
               ingress:

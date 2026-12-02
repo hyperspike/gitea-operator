@@ -38,8 +38,8 @@ var _ = Describe("anvil sidecar image", func() {
 			setVersion("v0.0.19")
 			Expect(anvilImage(withImage(img))).To(Equal(want))
 		},
-		Entry("Gitea", "gitea/gitea:1.26.2", "ghcr.io/hyperspike/anvil:v0.0.19"),
-		Entry("Gitea rootless", "gitea/gitea:1.26.2-rootless", "ghcr.io/hyperspike/anvil:v0.0.19"),
+		Entry("Gitea", "gitea/gitea:1.27.3", "ghcr.io/hyperspike/anvil:v0.0.19"),
+		Entry("Gitea rootless", "gitea/gitea:1.27.3-rootless", "ghcr.io/hyperspike/anvil:v0.0.19"),
 		Entry("Forgejo", "codeberg.org/forgejo/forgejo:17.0.2", "ghcr.io/hyperspike/anvil:v0.0.19-forgejo"),
 		Entry("Forgejo mirror on a registry with a port", "registry.local:5000/forgejo:17.0.2",
 			"ghcr.io/hyperspike/anvil:v0.0.19-forgejo"),
@@ -51,7 +51,7 @@ var _ = Describe("anvil sidecar image", func() {
 	DescribeTable("uses the operator's release tag, or latest for development builds",
 		func(version, want string) {
 			setVersion(version)
-			Expect(anvilImage(withImage("gitea/gitea:1.26.2"))).To(Equal(want))
+			Expect(anvilImage(withImage("gitea/gitea:1.27.3"))).To(Equal(want))
 		},
 		Entry("release", "v0.0.19", "ghcr.io/hyperspike/anvil:v0.0.19"),
 		Entry("pre-release", "v0.1.0-rc.1", "ghcr.io/hyperspike/anvil:v0.1.0-rc.1"),
