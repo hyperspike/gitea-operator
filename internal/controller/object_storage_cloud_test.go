@@ -137,7 +137,7 @@ var _ = Describe("Gitea object storage against fake clouds", func() {
 			g := newGitea(name, "git.example.com", hyperspikeiov1.ObjectSpec{Type: storageType})
 			bucket, user := objectBucketName(g), objectUserName(g)
 
-			access, secret, err := r.upsertObject(ctx, g)
+			access, secret, err := upsertKeys(ctx, r, g)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(access).NotTo(BeEmpty())
 			Expect(secret).NotTo(BeEmpty())
@@ -149,7 +149,7 @@ var _ = Describe("Gitea object storage against fake clouds", func() {
 			Expect(controllerutil.ContainsFinalizer(g, objectFinalizer)).To(BeTrue())
 
 			By("reusing the stored credentials on a later reconcile")
-			again, _, err := r.upsertObject(ctx, g)
+			again, _, err := upsertKeys(ctx, r, g)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(again).To(Equal(access))
 			keys, _ = cloud.userKeys(user)
@@ -159,7 +159,7 @@ var _ = Describe("Gitea object storage against fake clouds", func() {
 			Expect(k8sClient.Delete(ctx, &corev1.Secret{
 				ObjectMeta: metav1.ObjectMeta{Name: g.Name + "-object", Namespace: g.Namespace},
 			})).To(Succeed())
-			replaced, _, err := r.upsertObject(ctx, g)
+			replaced, _, err := upsertKeys(ctx, r, g)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(replaced).NotTo(Equal(access))
 			Expect(stored(g)).To(Equal(replaced))
@@ -188,7 +188,7 @@ var _ = Describe("Gitea object storage against fake clouds", func() {
 	It("creates an S3 bucket in the spec's region", func() {
 		cloud := startFakeAWS()
 		g := newGitea("objcloud-region", "git.example.com", hyperspikeiov1.ObjectSpec{Type: S3, Region: "eu-west-1"})
-		_, _, err := r.upsertObject(ctx, g)
+		_, _, err := upsertKeys(ctx, r, g)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(cloud.buckets()).To(ContainElement(objectBucketName(g)))
 	})
@@ -196,7 +196,7 @@ var _ = Describe("Gitea object storage against fake clouds", func() {
 	It("renders the bucket it provisioned into Gitea's storage config", func() {
 		startFakeGCP()
 		g := newGitea("objcloud-config", "git.example.com", hyperspikeiov1.ObjectSpec{Type: GCS})
-		access, secret, err := r.upsertObject(ctx, g)
+		access, secret, err := upsertKeys(ctx, r, g)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(strings.Split(storageSvc(g, access, secret), "\n")).To(ContainElement("MINIO_BUCKET=" + objectBucketName(g)))
 	})
@@ -207,7 +207,7 @@ var _ = Describe("Gitea object storage against fake clouds", func() {
 		fake.Use()
 		fake.FailNext("CreateBucket", 403, "AccessDenied")
 		g := newGitea("objcloud-denied", "git.example.com", hyperspikeiov1.ObjectSpec{Type: S3})
-		_, _, err := r.upsertObject(ctx, g)
+		_, _, err := upsertKeys(ctx, r, g)
 		Expect(err).To(MatchError(ContainSubstring("AccessDenied")))
 		err = k8sClient.Get(ctx, types.NamespacedName{Name: g.Name + "-object", Namespace: DEFAULT}, &corev1.Secret{})
 		Expect(apierrors.IsNotFound(err)).To(BeTrue(), fmt.Sprint(err))

@@ -19,6 +19,12 @@ resource "google_project_iam_member" "gitea-operator-iam-keys" {
 	project = data.google_project.self.project_id
 	role    = "roles/iam.serviceAccountKeyAdmin"
 }
+# Creates a Cloud KMS key per bucket and lets Cloud Storage use it.
+resource "google_project_iam_member" "gitea-operator-kms" {
+	member = local.controller_member
+	project = data.google_project.self.project_id
+	role    = "roles/cloudkms.admin"
+}
 resource "google_project_iam_member" "gitea-operator-editor" {
 	member = local.controller_member
 	project = data.google_project.self.project_id

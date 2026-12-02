@@ -44,6 +44,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/tools/events"
+	"k8s.io/utils/clock"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/config"
@@ -119,18 +120,20 @@ type GiteaReconciler struct {
 	// OperatorNamespace is the namespace this operator runs in. Gitea's
 	// NetworkPolicy admits it, since the operator calls Gitea's API.
 	OperatorNamespace string
-	// NewObjectClient builds the client that provisions a Gitea's object
-	// storage bucket and credentials. When nil, hclient.NewObjectClient is
-	// used; tests set it to return a mock.
-	NewObjectClient func(ctx context.Context, opts *hclient.ObjectOpts) (hclient.ObjectClient, error)
-}
-
-// objectClient builds the object storage client for opts.
-func (r *GiteaReconciler) objectClient(ctx context.Context, opts *hclient.ObjectOpts) (hclient.ObjectClient, error) {
-	if r.NewObjectClient != nil {
-		return r.NewObjectClient(ctx, opts)
-	}
-	return hclient.NewObjectClient(ctx, opts)
+	// NewObjectClient builds the cloud client used to provision object
+	// storage. Nil means hclient.NewObjectClient; tests replace it to record
+	// the cloud resources the operator would create.
+	NewObjectClient func(context.Context, *hclient.ObjectOpts) (hclient.ObjectClient, error)
+	// EKSClusterName and EKSClusterRegion identify the EKS cluster the
+	// operator runs in, for Gitea using EKS Pod Identity. The region defaults
+	// to the bucket's.
+	EKSClusterName   string
+	EKSClusterRegion string
+	// OIDCIssuer is the cluster's service account token issuer, for Gitea
+	// using IRSA.
+	OIDCIssuer string
+	// Clock tells the time for key rotation. Nil means the real clock.
+	Clock clock.PassiveClock
 }
 
 // +kubebuilder:rbac:groups=hyperspike.io,resources=gitea,verbs=get;list;watch;create;update;patch;delete
@@ -264,14 +267,18 @@ func (r *GiteaReconciler) reconcileGitea(ctx context.Context, gitea *hyperv1.Git
 		r.Recorder.Eventf(gitea, nil, corev1.EventTypeNormal, "Running",
 			"CacheUp", "Valkey %s is running", gitea.Name+"-valkey")
 	}
-	access, secret := "", ""
+	// The ServiceAccount comes first: workload identity annotates it.
+	if err := r.upsertGiteaSa(ctx, gitea); err != nil {
+		return ctrl.Result{}, err
+	}
+	var object objectAccess
 	if gitea.Spec.ObjectStorage != nil {
 		var err error
-		access, secret, err = r.upsertObject(ctx, gitea)
-		if err != nil {
+		if object, err = r.upsertObject(ctx, gitea); err != nil {
 			return ctrl.Result{}, err
 		}
 	}
+	access, secret := object.access, object.secret
 
 	if gitea.Spec.Prometheus {
 		if err := r.upsertServiceMonitor(ctx, gitea); err != nil {
@@ -285,9 +292,6 @@ func (r *GiteaReconciler) reconcileGitea(ctx context.Context, gitea *hyperv1.Git
 		return ctrl.Result{}, err
 	}
 	if err := r.upsertSSHService(ctx, gitea); err != nil {
-		return ctrl.Result{}, err
-	}
-	if err := r.upsertGiteaSa(ctx, gitea); err != nil {
 		return ctrl.Result{}, err
 	}
 	if err := r.upsertGiteaRole(ctx, gitea); err != nil {
@@ -543,7 +547,13 @@ fi`,
 	}
 	// The pod mounts these Secrets; hashing them into the pod template rolls
 	// the pod through the StatefulSet whenever Gitea's config changes.
-	if err := r.upsertGiteaSts(ctx, gitea, configHash(initScripts, configScripts, inlineConfig)); err != nil {
+	hashed := []map[string]string{initScripts, configScripts, inlineConfig}
+	if object.role != "" {
+		// IRSA's credentials are injected when the pod is created, so a new
+		// role needs a new pod.
+		hashed = append(hashed, map[string]string{"object-role": object.role})
+	}
+	if err := r.upsertGiteaSts(ctx, gitea, configHash(hashed...)); err != nil {
 		return ctrl.Result{}, err
 	}
 	if err := r.upsertPDB(ctx, gitea); err != nil {
@@ -572,7 +582,8 @@ fi`,
 		return ctrl.Result{RequeueAfter: time.Second * 5}, nil
 	}
 
-	return ctrl.Result{}, nil
+	// Come back when the object storage key next needs rotating.
+	return ctrl.Result{RequeueAfter: object.requeue}, nil
 }
 
 func labels(name string) map[string]string {
@@ -867,26 +878,6 @@ func (r *GiteaReconciler) valkeyRunning(ctx context.Context, gitea *hyperv1.Gite
 }
 
 // }}}
-
-func (r *GiteaReconciler) getObjectStorage(ctx context.Context, gitea *hyperv1.Gitea) (string, string, error) {
-	access, secret := "", ""
-	if gitea.Spec.ObjectStorage == nil {
-		return access, secret, nil
-	}
-	scrt := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      gitea.Name + "-object",
-			Namespace: gitea.Namespace,
-		},
-	}
-	if err := r.Get(ctx, types.NamespacedName{Name: gitea.Name + "-object", Namespace: gitea.Namespace}, scrt); err != nil {
-		return access, secret, err
-	}
-
-	access = string(scrt.Data["access"])
-	secret = string(scrt.Data["secret"])
-	return access, secret, nil
-}
 
 func serverSvc(gitea *hyperv1.Gitea) string {
 	hostname := externalHost(gitea)
@@ -1537,7 +1528,8 @@ func objectStorageRegion(gitea *hyperv1.Gitea) string {
 }
 
 // objectStorageOpts returns the options the object storage client is built
-// with, so provisioning and cleanup reach the same place.
+// with, so provisioning and cleanup reach the same place: the region also
+// decides where the bucket's key lives.
 func objectStorageOpts(gitea *hyperv1.Gitea) *hclient.ObjectOpts {
 	endpoint := gitea.Spec.ObjectStorage.Endpoint
 	if endpoint == "" && gitea.Spec.ObjectStorage.Type == GCS {
@@ -1547,65 +1539,8 @@ func objectStorageOpts(gitea *hyperv1.Gitea) *hclient.ObjectOpts {
 		Endpoint:      endpoint,
 		CloudProvider: gitea.Spec.ObjectStorage.Type,
 		Region:        objectStorageRegion(gitea),
+		KMSKey:        gitea.Spec.ObjectStorage.KMSKey,
 	}
-}
-
-func (r *GiteaReconciler) upsertObject(ctx context.Context, gitea *hyperv1.Gitea) (string, string, error) {
-	logger := log.FromContext(ctx)
-
-	objClient, err := r.objectClient(ctx, objectStorageOpts(gitea))
-	if err != nil {
-		logger.Error(err, "failed to create object client")
-		return "", "", err
-	}
-	buckets, err := objClient.ListBuckets()
-	if err != nil {
-		logger.Error(err, "failed to list buckets")
-		return "", "", err
-	}
-	bucketName := objectBucketName(gitea)
-	found := false
-	for _, bucket := range buckets {
-		if bucket == bucketName {
-			found = true
-			break
-		}
-	}
-	if !found {
-		if err := objClient.CreateBucket(bucketName); err != nil {
-			logger.Error(err, "failed to create bucket")
-			return "", "", err
-		}
-	}
-	access, secret, err := r.getObjectStorage(ctx, gitea)
-	if err == nil && access != "" && secret != "" {
-		return access, secret, nil
-	}
-
-	logger.Info("creating object storage")
-
-	access, secret, err = objClient.Credentials(objectUserName(gitea), bucketName)
-	if err != nil {
-		logger.Error(err, "failed to get credentials")
-		return "", "", err
-	}
-
-	if err := r.upsertSecret(ctx, gitea, gitea.Name+"-object", map[string]string{
-		"access": access,
-		"secret": secret,
-	}, false); err != nil {
-		logger.Error(err, "failed to upsert secret object")
-		return "", "", err
-	}
-	if !controllerutil.ContainsFinalizer(gitea, objectFinalizer) {
-		controllerutil.AddFinalizer(gitea, objectFinalizer)
-		if err := r.Update(ctx, gitea); err != nil {
-			logger.Error(err, "failed to add finalizers")
-			return access, secret, err
-		}
-	}
-
-	return access, secret, nil
 }
 
 // finalizeGitea runs the cleanup a Gitea being deleted holds a finalizer
@@ -1629,31 +1564,6 @@ func (r *GiteaReconciler) finalizeGitea(ctx context.Context, gitea *hyperv1.Gite
 	}
 	controllerutil.RemoveFinalizer(gitea, objectFinalizer)
 	return r.Update(ctx, gitea)
-}
-
-func (r *GiteaReconciler) deleteObject(ctx context.Context, gitea *hyperv1.Gitea) error {
-	logger := log.FromContext(ctx)
-
-	bucketName := objectBucketName(gitea)
-	userName := objectUserName(gitea)
-
-	// The same region and endpoint as upsertObject: without them the AWS
-	// client has no region unless AWS_REGION is set, and the delete fails.
-	objClient, err := r.objectClient(ctx, objectStorageOpts(gitea))
-	if err != nil {
-		logger.Error(err, "failed to create object client")
-		return err
-	}
-	if err := objClient.DeleteUser(userName); err != nil {
-		logger.Error(err, "failed to delete user", "user", userName)
-		return err
-	}
-	if err := objClient.DeleteBucket(bucketName); err != nil {
-		logger.Error(err, "failed to delete bucket", "bucket", bucketName)
-		return err
-	}
-
-	return nil
 }
 
 func (r *GiteaReconciler) upsertSecret(ctx context.Context, gitea *hyperv1.Gitea, name string, strData map[string]string, once bool) error {

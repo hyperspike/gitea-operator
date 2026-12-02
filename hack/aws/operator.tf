@@ -45,8 +45,41 @@ data "aws_iam_policy_document" "gitea_operator_policy_document" {
 			"s3:CreateBucket",
 			"s3:DeleteBucket",
 			"s3:ListBucket",
+			"s3:ListBucketVersions",
 			"s3:ListAllMyBuckets",
 			"s3:DeleteObject",
+			"s3:DeleteObjectVersion",
+			"s3:PutBucketPublicAccessBlock",
+			"s3:PutBucketVersioning",
+			"s3:PutEncryptionConfiguration",
+			"s3:PutBucketPolicy",
+			"s3:PutLifecycleConfiguration",
+			"s3:PutBucketTagging",
+
+			# Roles for Gitea using IRSA or EKS Pod Identity.
+			"iam:CreateRole",
+			"iam:TagRole",
+			"iam:GetRole",
+			"iam:UpdateAssumeRolePolicy",
+			"iam:PutRolePolicy",
+			"iam:DeleteRolePolicy",
+			"iam:DeleteRole",
+			"iam:PassRole",
+			"iam:GetOpenIDConnectProvider",
+			"eks:CreatePodIdentityAssociation",
+			"eks:ListPodIdentityAssociations",
+			"eks:UpdatePodIdentityAssociation",
+			"eks:DeletePodIdentityAssociation",
+			"eks:TagResource",
+
+			# A KMS key per bucket, scheduled for deletion with it.
+			"kms:CreateKey",
+			"kms:TagResource",
+			"kms:DescribeKey",
+			"kms:EnableKeyRotation",
+			"kms:CreateAlias",
+			"kms:DeleteAlias",
+			"kms:ScheduleKeyDeletion",
 		]
 
 		resources = ["*"]

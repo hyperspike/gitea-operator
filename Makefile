@@ -107,6 +107,20 @@ lint-fix: golangci-lint ## Run golangci-lint linter and perform fixes
 scan-gosec: gosec ## Run gosec for static security scanning
 	$Q$(GOSEC) -exclude-dir=anvil ./...
 
+CLOUDSCAN_OUT ?= $(shell pwd)/cloudscan
+CLOUDSCAN_SEVERITY ?= HIGH,CRITICAL
+TRIVY ?= trivy
+
+.PHONY: cloudscan-dump
+cloudscan-dump: ## Record the AWS/GCP resources the operator creates for internal/controller/testdata/cloudscan as Terraform plans
+	$Qrm -rf $(CLOUDSCAN_OUT)
+	$QCLOUDSCAN_OUT=$(CLOUDSCAN_OUT) $(GO) test ./internal/controller/ -run '^TestCloudScan$$' -count=1
+
+.PHONY: cloudscan
+cloudscan: cloudscan-dump ## Scan the AWS/GCP resources the operator creates with trivy; fails on CLOUDSCAN_SEVERITY findings
+	$Q$(TRIVY) fs --scanners misconfig --quiet $(CLOUDSCAN_OUT)
+	$Q$(TRIVY) fs --scanners misconfig --quiet --severity $(CLOUDSCAN_SEVERITY) --exit-code 1 $(CLOUDSCAN_OUT) > /dev/null
+
 ##@ Build
 
 manager: manifests generate fmt vet ## Build manager binary.

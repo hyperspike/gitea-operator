@@ -46,15 +46,16 @@ func (f *AWS) Use() { SetAWSEnv(f.URL) }
 
 // Use points the gcs object client at the fake for the current spec or
 // container. Cloud Storage and the metadata server are redirected with the
-// variables a user of an emulator would set; IAM, which has none, through
-// hclient.GCPIAMOptions.
+// variables a user of an emulator would set; IAM and Cloud KMS, which have
+// none, through hclient.GCPIAMOptions and hclient.GCPKMSOptions.
 func (f *GCP) Use() {
 	ginkgo.GinkgoT().Setenv("GCE_METADATA_HOST", strings.TrimPrefix(f.URL, "http://"))
 	ginkgo.GinkgoT().Setenv("STORAGE_EMULATOR_HOST", f.URL)
-	original := hclient.GCPIAMOptions
-	hclient.GCPIAMOptions = []option.ClientOption{
+	iam, kms := hclient.GCPIAMOptions, hclient.GCPKMSOptions
+	redirect := []option.ClientOption{
 		option.WithEndpoint(f.URL + "/"),
 		option.WithoutAuthentication(),
 	}
-	ginkgo.DeferCleanup(func() { hclient.GCPIAMOptions = original })
+	hclient.GCPIAMOptions, hclient.GCPKMSOptions = redirect, redirect
+	ginkgo.DeferCleanup(func() { hclient.GCPIAMOptions, hclient.GCPKMSOptions = iam, kms })
 }

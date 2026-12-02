@@ -82,6 +82,14 @@ func main() {
 	var secureMetrics bool
 	var enableHTTP2 bool
 	var watchNamespaces string
+	var eksClusterName, eksClusterRegion, issuer string
+	flag.StringVar(&eksClusterName, "eks-cluster-name", os.Getenv("EKS_CLUSTER_NAME"),
+		"The EKS cluster the operator runs in, for Gitea object storage using EKS Pod Identity.")
+	flag.StringVar(&eksClusterRegion, "eks-cluster-region", os.Getenv("EKS_CLUSTER_REGION"),
+		"The region of --eks-cluster-name. Empty means the bucket's region.")
+	flag.StringVar(&issuer, "oidc-issuer", os.Getenv("OIDC_ISSUER"),
+		"The cluster's service account token issuer, for Gitea object storage using IRSA. "+
+			"Empty (the default) reads it from the API server.")
 	flag.StringVar(&watchNamespaces, "watch-namespaces", os.Getenv("WATCH_NAMESPACE"),
 		"Comma-separated list of namespaces to watch. Empty (the default) watches all namespaces. "+
 			"Defaults to the WATCH_NAMESPACE environment variable. When restricted, the cert-manager "+
@@ -137,6 +145,11 @@ func main() {
 		setupLog.Error(err, "unable to detect OpenShift; assuming it isn't")
 	}
 	setupLog.Info("platform", "openshift", openShift)
+	if issuer == "" {
+		if issuer, err = oidcIssuer(context.Background(), restConfig); err != nil {
+			setupLog.Error(err, "unable to read the cluster's OIDC issuer; Gitea using IRSA will not reconcile")
+		}
+	}
 
 	mgr, err := ctrl.NewManager(restConfig, ctrl.Options{
 		Scheme: scheme,
@@ -175,6 +188,9 @@ func main() {
 		Recorder:          mgr.GetEventRecorder("gitea-controller"),
 		OpenShift:         openShift,
 		OperatorNamespace: operatorNamespace(),
+		EKSClusterName:    eksClusterName,
+		EKSClusterRegion:  eksClusterRegion,
+		OIDCIssuer:        issuer,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "Gitea")
 		os.Exit(1)

@@ -194,6 +194,8 @@ type PostgresSpec struct {
 	Provider string `json:"provider,omitempty"`
 }
 
+// +kubebuilder:validation:XValidation:rule="!has(self.credentials) || self.credentials == 'accessKey' || self.type == 's3'",message="irsa and podIdentity need type s3"
+// +kubebuilder:validation:XValidation:rule="!has(self.roleArn) || (has(self.credentials) && self.credentials != 'accessKey')",message="roleArn needs credentials irsa or podIdentity"
 type ObjectSpec struct {
 	// Object Storage Type
 	// +kubebuilder:default:="minio"
@@ -205,6 +207,36 @@ type ObjectSpec struct {
 
 	// Object Cloud Provider Region
 	Region string `json:"region,omitempty"`
+
+	// KMSKey is the customer-managed key that encrypts the bucket the operator
+	// creates: for s3 a KMS key ID, ARN or alias in the bucket's region, for gcs
+	// a Cloud KMS key name (projects/P/locations/L/keyRings/R/cryptoKeys/K) in
+	// the bucket's location. When empty the operator creates a key for the
+	// bucket, and schedules it for deletion when the bucket is deleted. A gcs
+	// key you supply must grant the project's Cloud Storage service agent
+	// roles/cloudkms.cryptoKeyEncrypterDecrypter. It applies to buckets
+	// created after it is set; minio ignores it.
+	// +optional
+	KMSKey string `json:"kmsKey,omitempty"`
+
+	// Credentials is how Gitea authenticates to the bucket. accessKey gives it
+	// an IAM user (s3) or service account (gcs) with a key in the
+	// <name>-object Secret, rotated weekly. irsa and podIdentity (s3 only)
+	// instead let Gitea's ServiceAccount assume an IAM role, through IRSA or
+	// EKS Pod Identity, so no key exists; podIdentity needs the operator's
+	// --eks-cluster-name.
+	// +kubebuilder:validation:Enum=accessKey;irsa;podIdentity
+	// +kubebuilder:default:=accessKey
+	// +optional
+	Credentials string `json:"credentials,omitempty"`
+
+	// RoleARN is an existing IAM role for irsa or podIdentity. When empty the
+	// operator creates a role that can use only this Gitea's bucket and key,
+	// and deletes it with the bucket. A role you supply must trust Gitea's
+	// ServiceAccount and grant the bucket itself.
+	// +kubebuilder:validation:Pattern=`^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$`
+	// +optional
+	RoleARN string `json:"roleArn,omitempty"`
 }
 
 // SMTPSpec configures Gitea's mailer.
