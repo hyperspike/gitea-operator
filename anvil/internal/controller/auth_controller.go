@@ -18,106 +18,149 @@ package controller
 
 import (
 	"context"
+	"errors"
+	"fmt"
 
-	"k8s.io/apimachinery/pkg/api/errors"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"hyperspike.io/gitea-operator/anvil/internal/backend"
 	hyperv1 "hyperspike.io/gitea-operator/api/v1"
-	corev1 "k8s.io/api/core/v1"
 )
 
-// AuthReconciler reconciles a Auth object
+// AuthReconciler reconciles an Auth object into a login source in the forge
+// this sidecar runs next to.
 type AuthReconciler struct {
 	client.Client
 	Scheme  *runtime.Scheme
 	Backend backend.Backend
+	// Instance is the name of the Gitea this sidecar belongs to. Only Auths
+	// whose spec.instance.name matches are reconciled. Empty reconciles every
+	// Auth in the namespace, which is only safe with one instance per
+	// namespace.
+	Instance string
 }
 
 const authFinalizer = "auth.hyperspike.io/finalizer"
 
-// +kubebuilder:rbac:groups=hyperspike.io,resources=auths,verbs=get;list;watch
+// Condition type and reasons reported on Auth.status.
+const (
+	conditionReady = "Ready"
+
+	reasonSynced         = "Synced"
+	reasonSecretError    = "SecretError"
+	reasonDatabaseError  = "DatabaseError"
+	reasonSourceConflict = "SourceConflict"
+	reasonSyncFailed     = "SyncFailed"
+	reasonDeleteFailed   = "DeleteFailed"
+)
+
+// +kubebuilder:rbac:groups=hyperspike.io,resources=auths,verbs=get;list;watch;update;patch
 // +kubebuilder:rbac:groups=hyperspike.io,resources=auths/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=hyperspike.io,resources=auths/finalizers,verbs=update
+// +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch
 
-// Reconcile is part of the main kubernetes reconciliation loop which aims to
-// move the current state of the cluster closer to the desired state.
-// TODO(user): Modify the Reconcile function to compare the state specified by
-// the Auth object against the actual cluster state, and then
-// perform operations to make the cluster state reflect the state specified by
-// the user.
-//
-// For more details, check Reconcile and its Result here:
-// - https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.19.0/pkg/reconcile
+// Reconcile creates or updates the login source for an Auth, and deletes it
+// when the Auth is deleted. The source is identified by the Auth's name.
 func (r *AuthReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
 
 	var auth hyperv1.Auth
 	if err := r.Get(ctx, req.NamespacedName, &auth); err != nil {
-		if errors.IsNotFound(err) {
-			logger.Info("Auth resource not found. Ignoring since object must be deleted")
+		if apierrors.IsNotFound(err) {
 			return ctrl.Result{}, nil
 		}
-		logger.Error(err, "Failed to get Auth", "name", req.Name, "namespace", req.Namespace)
 		return ctrl.Result{}, err
 	}
-
-	if auth.Spec.Provider == "" {
-		logger.Info("Auth provider not set. Ignoring")
+	if !r.ownsAuth(&auth) {
 		return ctrl.Result{}, nil
 	}
 
-	if auth.DeletionTimestamp.IsZero() {
-		if !containsString(auth.Finalizers, authFinalizer) {
-			if err := r.addSource(ctx, &auth); err != nil {
-				logger.Error(err, "Failed to add source", "name", auth.Name)
-				return ctrl.Result{}, err
-			}
-			auth.Finalizers = append(auth.Finalizers, authFinalizer)
-			if err := r.Update(ctx, &auth); err != nil {
-				logger.Error(err, "Failed to add finalizer", "name", auth.Name)
-				return ctrl.Result{}, err
-			}
+	if !auth.DeletionTimestamp.IsZero() {
+		if !controllerutil.ContainsFinalizer(&auth, authFinalizer) {
+			return ctrl.Result{}, nil
 		}
-	} else {
-		if containsString(auth.Finalizers, authFinalizer) {
-			if err := r.deleteSource(ctx, &auth); err != nil {
-				logger.Error(err, "Failed to delete source", "name", auth.Name)
-				return ctrl.Result{}, err
+		if err := r.deleteSource(ctx, &auth); err != nil {
+			logger.Error(err, "Failed to delete source", "name", auth.Name)
+			if serr := r.setReady(ctx, &auth, 0, metav1.ConditionFalse, reasonDeleteFailed, err.Error()); serr != nil {
+				logger.Error(serr, "Failed to update status", "name", auth.Name)
 			}
-			auth.Finalizers = removeString(auth.Finalizers, authFinalizer)
-			if err := r.Update(ctx, &auth); err != nil {
-				logger.Error(err, "Failed to remove finalizer", "name", auth.Name)
-				return ctrl.Result{}, err
-			}
+			return ctrl.Result{}, err
+		}
+		controllerutil.RemoveFinalizer(&auth, authFinalizer)
+		if err := r.Update(ctx, &auth); err != nil {
+			return ctrl.Result{}, err
+		}
+		return ctrl.Result{}, nil
+	}
+
+	if auth.Spec.Provider == "" {
+		logger.Info("Auth provider not set. Ignoring", "name", auth.Name)
+		return ctrl.Result{}, nil
+	}
+
+	// Add the finalizer before creating the source, so a source is never
+	// created without one to clean it up.
+	if controllerutil.AddFinalizer(&auth, authFinalizer) {
+		if err := r.Update(ctx, &auth); err != nil {
+			return ctrl.Result{}, err
 		}
 	}
 
+	id, reason, err := r.ensureSource(ctx, &auth)
+	if err != nil {
+		logger.Error(err, "Failed to sync source", "name", auth.Name, "reason", reason)
+		if serr := r.setReady(ctx, &auth, 0, metav1.ConditionFalse, reason, err.Error()); serr != nil {
+			logger.Error(serr, "Failed to update status", "name", auth.Name)
+		}
+		return ctrl.Result{}, err
+	}
+	if err := r.setReady(ctx, &auth, id, metav1.ConditionTrue, reasonSynced, "Login source matches the spec"); err != nil {
+		return ctrl.Result{}, err
+	}
 	return ctrl.Result{}, nil
 }
 
-func (r *AuthReconciler) addSource(ctx context.Context, auth *hyperv1.Auth) error {
-	logger := log.FromContext(ctx)
-	if err := r.Backend.InitDB(ctx); err != nil {
-		logger.Error(err, "Failed to initialize database")
-		return err
+// ownsAuth reports whether this sidecar's instance is the one the Auth names.
+func (r *AuthReconciler) ownsAuth(auth *hyperv1.Auth) bool {
+	if r.Instance == "" {
+		return true
 	}
+	if auth.Spec.Instance.Name != r.Instance {
+		return false
+	}
+	ns := auth.Spec.Instance.Namespace
+	return ns == "" || ns == auth.Namespace
+}
+
+// ensureSource creates or updates the login source. On error it also returns
+// the condition reason that describes it.
+func (r *AuthReconciler) ensureSource(ctx context.Context, auth *hyperv1.Auth) (int64, string, error) {
+	logger := log.FromContext(ctx)
 	clientID, err := r.getSecret(ctx, auth.Namespace, &auth.Spec.ClientID)
 	if err != nil {
-		logger.Error(err, "Failed to get clientID secret", "name", auth.Name)
-		return err
+		return 0, reasonSecretError, fmt.Errorf("clientID: %w", err)
 	}
 	clientSecret, err := r.getSecret(ctx, auth.Namespace, &auth.Spec.ClientSecret)
 	if err != nil {
-		logger.Error(err, "Failed to get clientSecret secret", "name", auth.Name)
-		return err
+		return 0, reasonSecretError, fmt.Errorf("clientSecret: %w", err)
 	}
-	logger.Info("Creating source", "name", auth.Name, "provider", auth.Spec.Provider)
-	if err := r.Backend.CreateOAuth2Source(ctx, backend.OAuth2Source{
+	if err := r.Backend.InitDB(ctx); err != nil {
+		return 0, reasonDatabaseError, err
+	}
+	id, changed, err := r.Backend.EnsureOAuth2Source(ctx, backend.OAuth2Source{
 		Name:             auth.Name,
 		Provider:         auth.Spec.Provider,
 		ClientID:         clientID,
@@ -125,58 +168,90 @@ func (r *AuthReconciler) addSource(ctx context.Context, auth *hyperv1.Auth) erro
 		Scopes:           auth.Spec.Scopes,
 		AutoDiscoveryURL: auth.Spec.AutoDiscoveryURL,
 		GroupClaimName:   auth.Spec.GroupClaimName,
-	}); err != nil {
-		logger.Error(err, "Failed to create auth source", "name", auth.Name)
-		return err
+	})
+	if err != nil {
+		if errors.Is(err, backend.ErrNotOAuth2) {
+			return id, reasonSourceConflict, err
+		}
+		return id, reasonSyncFailed, err
 	}
-	return nil
+	if changed {
+		logger.Info("Wrote login source", "name", auth.Name, "provider", auth.Spec.Provider, "id", id)
+	}
+	return id, "", nil
 }
 
 func (r *AuthReconciler) deleteSource(ctx context.Context, auth *hyperv1.Auth) error {
-	logger := log.FromContext(ctx)
 	if err := r.Backend.InitDB(ctx); err != nil {
-		logger.Error(err, "Failed to initialize database", "name", auth.Name)
 		return err
 	}
-	// TODO: this always deletes source ID 1 rather than the source created
-	// for this Auth; look it up by name instead.
-	return r.Backend.DeleteOAuth2Source(ctx, 1)
+	return r.Backend.DeleteOAuth2Source(ctx, auth.Name)
 }
 
-// A utility function to get a secret via a secretkeyref/secretkeyselector
-func (r *AuthReconciler) getSecret(ctx context.Context, ns string, secretKeyRef *corev1.SecretKeySelector) (string, error) {
+// setReady records the Ready condition and the source ID (when id is
+// non-zero), writing status only when either changed so steady-state
+// reconciles don't generate updates.
+func (r *AuthReconciler) setReady(ctx context.Context, auth *hyperv1.Auth, id int64,
+	status metav1.ConditionStatus, reason, message string) error {
+	changed := meta.SetStatusCondition(&auth.Status.Conditions, metav1.Condition{
+		Type:               conditionReady,
+		Status:             status,
+		Reason:             reason,
+		Message:            message,
+		ObservedGeneration: auth.Generation,
+	})
+	if id != 0 && auth.Status.SourceID != id {
+		auth.Status.SourceID = id
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	return r.Status().Update(ctx, auth)
+}
+
+// getSecret reads one key of a Secret in the Auth's namespace.
+func (r *AuthReconciler) getSecret(ctx context.Context, ns string, ref *corev1.SecretKeySelector) (string, error) {
 	secret := &corev1.Secret{}
-	if err := r.Get(ctx, types.NamespacedName{
-		Namespace: ns,
-		Name:      secretKeyRef.Name,
-	}, secret); err != nil {
+	if err := r.Get(ctx, types.NamespacedName{Namespace: ns, Name: ref.Name}, secret); err != nil {
 		return "", err
 	}
-	return string(secret.Data[secretKeyRef.Key]), nil
+	v, ok := secret.Data[ref.Key]
+	if !ok {
+		return "", fmt.Errorf("key %q not found in Secret %s/%s", ref.Key, ns, ref.Name)
+	}
+	return string(v), nil
 }
 
-func containsString(slice []string, s string) bool {
-	for _, v := range slice {
-		if v == s {
-			return true
+// authsForSecret maps a Secret to the Auths in its namespace that reference
+// it, so rotating client credentials updates the login source.
+func (r *AuthReconciler) authsForSecret(ctx context.Context, obj client.Object) []reconcile.Request {
+	var auths hyperv1.AuthList
+	if err := r.List(ctx, &auths, client.InNamespace(obj.GetNamespace())); err != nil {
+		log.FromContext(ctx).Error(err, "Failed to list Auths for Secret", "secret", obj.GetName())
+		return nil
+	}
+	var reqs []reconcile.Request
+	for i := range auths.Items {
+		a := &auths.Items[i]
+		if !r.ownsAuth(a) {
+			continue
+		}
+		if a.Spec.ClientID.Name == obj.GetName() || a.Spec.ClientSecret.Name == obj.GetName() {
+			reqs = append(reqs, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(a)})
 		}
 	}
-	return false
-}
-
-func removeString(slice []string, s string) []string {
-	for i, v := range slice {
-		if v == s {
-			return append(slice[:i], slice[i+1:]...)
-		}
-	}
-	return slice
+	return reqs
 }
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *AuthReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	owned := predicate.NewPredicateFuncs(func(obj client.Object) bool {
+		auth, ok := obj.(*hyperv1.Auth)
+		return ok && r.ownsAuth(auth)
+	})
 	return ctrl.NewControllerManagedBy(mgr).
-		// Uncomment the following line adding a pointer to an instance of the controlled resource as an argument
-		For(&hyperv1.Auth{}).
+		For(&hyperv1.Auth{}, builder.WithPredicates(owned)).
+		Watches(&corev1.Secret{}, handler.EnqueueRequestsFromMapFunc(r.authsForSecret)).
 		Complete(r)
 }

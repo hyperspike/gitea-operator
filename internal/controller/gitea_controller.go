@@ -35,6 +35,7 @@ import (
 	"strings"
 	"time"
 
+	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -128,7 +129,7 @@ type GiteaReconciler struct {
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 // +kubebuilder:rbac:groups=policy,resources=poddisruptionbudgets,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=monitoring.coreos.com,resources=servicemonitors,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=rolebindings;roles,verbs=create;delete;get;list;watch
+// +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=rolebindings;roles,verbs=create;delete;get;list;watch;update;patch
 // +kubebuilder:rbac:groups=apiextensions.k8s.io,resources=customresourcedefinitions,verbs=get;list;watch;patch;update;create;delete
 
 // Reconcile is part of the main kubernetes reconciliation loop which aims to
@@ -1150,49 +1151,69 @@ func (r *GiteaReconciler) upsertGiteaSa(ctx context.Context, gitea *hyperv1.Gite
 	return nil
 }
 
+// giteaRoleRules are the permissions the anvil sidecar needs: it reads Auths
+// and their client Secrets, adds and removes its finalizer on Auths, and
+// reports status.
+func giteaRoleRules() []rbacv1.PolicyRule {
+	return []rbacv1.PolicyRule{
+		{
+			APIGroups: []string{"hyperspike.io"},
+			Resources: []string{"auths"},
+			Verbs:     []string{"get", "list", "watch", "update", "patch"},
+		},
+		{
+			APIGroups: []string{"hyperspike.io"},
+			Resources: []string{"auths/status"},
+			Verbs:     []string{"get", "update", "patch"},
+		},
+		{
+			APIGroups: []string{"hyperspike.io"},
+			Resources: []string{"auths/finalizers"},
+			Verbs:     []string{"update"},
+		},
+		{
+			APIGroups: []string{""},
+			Resources: []string{"secrets"},
+			Verbs:     []string{"get", "list", "watch"},
+		},
+	}
+}
+
 func (r *GiteaReconciler) upsertGiteaRole(ctx context.Context, gitea *hyperv1.Gitea) error {
 	logger := log.FromContext(ctx)
-	role := &rbacv1.Role{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      gitea.Name,
-			Namespace: gitea.Namespace,
-			Labels:    labels(gitea.Name),
-		},
-		Rules: []rbacv1.PolicyRule{
-			{
-				APIGroups: []string{"hyperspike.io"},
-				Resources: []string{"auths"},
-				Verbs:     []string{"get", "list", "watch"},
-			},
-			{
-				APIGroups: []string{"hyperspike.io"},
-				Resources: []string{"auths/status"},
-				Verbs:     []string{"get", "update", "patch"},
-			},
-			{
-				APIGroups: []string{"hyperspike.io"},
-				Resources: []string{"auths/finalizers"},
-				Verbs:     []string{"update"},
-			},
-			{
-				APIGroups: []string{""},
-				Resources: []string{"secrets"},
-				Verbs:     []string{"get", "list", "watch"},
-			},
-		},
-	}
-	if err := controllerutil.SetControllerReference(gitea, role, r.Scheme); err != nil {
+	role := &rbacv1.Role{}
+	err := r.Get(ctx, types.NamespacedName{Name: gitea.Name, Namespace: gitea.Namespace}, role)
+	if err != nil && !errors.IsNotFound(err) {
 		return err
 	}
-	err := r.Get(ctx, types.NamespacedName{Name: gitea.Name, Namespace: gitea.Namespace}, role)
-	if err != nil && errors.IsNotFound(err) {
+	if errors.IsNotFound(err) {
+		role = &rbacv1.Role{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      gitea.Name,
+				Namespace: gitea.Namespace,
+				Labels:    labels(gitea.Name),
+			},
+			Rules: giteaRoleRules(),
+		}
+		if err := controllerutil.SetControllerReference(gitea, role, r.Scheme); err != nil {
+			return err
+		}
 		r.Recorder.Eventf(gitea, nil, corev1.EventTypeNormal, "Creating",
 			"RoleCreate", "Role %s is being created", gitea.Name)
 		if err := r.Create(ctx, role); err != nil {
 			logger.Error(err, "failed to create role")
 			return err
 		}
-	} else {
+		return nil
+	}
+	// Roles created by earlier releases lack rules added since; bring them up
+	// to date.
+	if equality.Semantic.DeepEqual(role.Rules, giteaRoleRules()) {
+		return nil
+	}
+	role.Rules = giteaRoleRules()
+	if err := r.Update(ctx, role); err != nil {
+		logger.Error(err, "failed to update role")
 		return err
 	}
 	return nil
@@ -2038,9 +2059,16 @@ func (r *GiteaReconciler) upsertGiteaSts(ctx context.Context, gitea *hyperv1.Git
 							},
 						},
 						{
-							Name:         anvilContainer,
-							Image:        anvilImage(gitea),
-							Env:          env(map[string]string{"HOME": "/data/gitea/git", "TMPDIR": "/tmp/gitea"}),
+							Name:  anvilContainer,
+							Image: anvilImage(gitea),
+							// ANVIL_INSTANCE limits the sidecar to Auths for this
+							// instance; POD_NAMESPACE is the namespace it watches.
+							Env: env(map[string]string{
+								"HOME":           "/data/gitea/git",
+								"TMPDIR":         "/tmp/gitea",
+								"ANVIL_INSTANCE": gitea.Name,
+								"POD_NAMESPACE":  gitea.Namespace,
+							}),
 							VolumeMounts: volumes(nil),
 							Command: []string{
 								"/manager",

@@ -22,6 +22,7 @@ import (
 	"crypto/tls"
 	"flag"
 	"os"
+	"strings"
 
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
 	// to ensure that exec-entrypoint and run can make use of them.
@@ -59,6 +60,31 @@ func init() {
 
 // Run starts the manager and the local reconciler using the given backend.
 // It parses command-line flags and does not return.
+const (
+	// instanceEnv names the Gitea this sidecar belongs to. The operator sets
+	// it; only Auths whose spec.instance names it are reconciled.
+	instanceEnv = "ANVIL_INSTANCE"
+	// namespaceEnv is the pod's namespace, set by the operator through the
+	// downward API.
+	namespaceEnv = "POD_NAMESPACE"
+	// serviceAccountNamespace is the fallback when namespaceEnv is unset.
+	serviceAccountNamespace = "/var/run/secrets/kubernetes.io/serviceaccount/namespace"
+)
+
+// podNamespace returns the namespace this sidecar runs in. The sidecar's Role
+// only grants access there, so it's also the only namespace it can watch.
+func podNamespace() string {
+	if ns := os.Getenv(namespaceEnv); ns != "" {
+		return ns
+	}
+	if b, err := os.ReadFile(serviceAccountNamespace); err == nil {
+		if ns := strings.TrimSpace(string(b)); ns != "" {
+			return ns
+		}
+	}
+	return "default"
+}
+
 func Run(b backend.Backend) {
 	var metricsAddr string
 	// var enableLeaderElection bool
@@ -128,6 +154,13 @@ func Run(b backend.Backend) {
 		metricsServerOptions.FilterProvider = filters.WithAuthenticationAndAuthorization
 	}
 
+	namespace := podNamespace()
+	instance := os.Getenv(instanceEnv)
+	if instance == "" {
+		setupLog.Info(instanceEnv + " is not set; reconciling every Auth in the namespace")
+	}
+	setupLog.Info("watching namespace", "namespace", namespace, "instance", instance)
+
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
 		Scheme:                 scheme,
 		Metrics:                metricsServerOptions,
@@ -148,7 +181,7 @@ func Run(b backend.Backend) {
 		// LeaderElectionReleaseOnCancel: true,
 		Cache: cache.Options{
 			DefaultNamespaces: map[string]cache.Config{
-				"default": {},
+				namespace: {},
 			},
 		},
 	})
@@ -158,9 +191,10 @@ func Run(b backend.Backend) {
 	}
 
 	if err = (&controller.AuthReconciler{
-		Client:  mgr.GetClient(),
-		Scheme:  mgr.GetScheme(),
-		Backend: b,
+		Client:   mgr.GetClient(),
+		Scheme:   mgr.GetScheme(),
+		Backend:  b,
+		Instance: instance,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "Auth")
 		os.Exit(1)

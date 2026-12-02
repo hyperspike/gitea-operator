@@ -5,12 +5,22 @@ metadata:
   name: manager-role
 rules:
 - apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
   - hyperspike.io
   resources:
   - auths
   verbs:
   - get
   - list
+  - patch
+  - update
   - watch
 - apiGroups:
   - hyperspike.io
