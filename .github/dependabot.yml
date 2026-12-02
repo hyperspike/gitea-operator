@@ -1,26 +1,64 @@
 version: 2
+# A dependency lands in the first group whose patterns match it, so the
+# specific groups come first and the catch-all groups come last.
 updates:
 - package-ecosystem: "github-actions"
   directory: "/"
   schedule:
     interval: "daily"
+  groups:
+    actions:
+      patterns:
+      - "*"
+
 - package-ecosystem: "docker"
   directory: "/"
   schedule:
     interval: "daily"
+  groups:
+    images:
+      patterns:
+      - "*"
+
 - package-ecosystem: "gomod"
   directory: "/"
   schedule:
     interval: "daily"
   groups:
-    aws:
-      patterns:
-      - "github.com/aws/aws-sdk-go-v2/*"
-    google:
-      patterns:
-      - "github.com/google/*"
-      - "google.golang.org/*"
+    # k8s.io and controller-runtime/controller-tools move in lockstep.
     kubernetes:
       patterns:
       - "k8s.io/*"
-
+      - "sigs.k8s.io/*"
+    # Operator APIs we vendor CRD types from.
+    operators:
+      patterns:
+      - "github.com/cloudnative-pg/*"
+      - "github.com/prometheus-operator/*"
+    aws:
+      patterns:
+      - "github.com/aws/*"
+    google:
+      patterns:
+      - "cloud.google.com/*"
+      - "google.golang.org/*"
+      - "github.com/google/*"
+      - "github.com/googleapis/*"
+    observability:
+      patterns:
+      - "go.opentelemetry.io/*"
+      - "github.com/prometheus/*"
+    golang-x:
+      patterns:
+      - "golang.org/x/*"
+    testing:
+      patterns:
+      - "github.com/onsi/*"
+    # Everything else: batch minor and patch bumps; majors still get their
+    # own PR so breaking changes are reviewed on their own.
+    go-minor-patch:
+      patterns:
+      - "*"
+      update-types:
+      - "minor"
+      - "patch"
