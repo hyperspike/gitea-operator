@@ -96,8 +96,9 @@ lint-fix: golangci-lint ## Run golangci-lint linter and perform fixes
 	$Q$(GOLANGCI_LINT) run --fix
 
 .PHONY: scan-gosec
+GOSEC_ARGS ?=
 scan-gosec: gosec ## Run gosec for static security scanning
-	$Q$(GOSEC) -exclude-dir=anvil ./...
+	$Q$(GOSEC) $(GOSEC_ARGS) -exclude-dir=anvil ./...
 
 ##@ Build
 

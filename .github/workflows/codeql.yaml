@@ -1,0 +1,52 @@
+name: CodeQL
+
+# Advanced setup, replacing the repository's CodeQL default setup. Default
+# setup autobuilds every go.mod it finds, which drags all of Gitea into the
+# database through anvil/backends/gitea (and fails on anvil/backends/forgejo,
+# whose source is fetched by make). That made "Analyze (go)" take ~12m.
+# Here we build only the operator and anvil's core module; the backends are
+# thin adapters over upstream code we do not own.
+on:
+  push:
+    branches:
+    - main
+  pull_request:
+  schedule:
+  - cron: '17 4 * * 1'
+
+permissions:
+  contents: read
+  security-events: write
+  actions: read
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - language: go
+          build-mode: manual
+        - language: actions
+          build-mode: none
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions/setup-go@v7
+      if: matrix.language == 'go'
+      with:
+        go-version: 1.27
+    - uses: github/codeql-action/init@v4
+      with:
+        languages: ${{ matrix.language }}
+        build-mode: ${{ matrix.build-mode }}
+        dependency-caching: true
+    - name: Build
+      if: matrix.build-mode == 'manual'
+      run: |
+        go build ./...
+        (cd anvil && go build ./...)
+    - uses: github/codeql-action/analyze@v4
+      with:
+        category: /language:${{ matrix.language }}
