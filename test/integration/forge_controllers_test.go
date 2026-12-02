@@ -788,6 +788,82 @@ var _ = Describe("Forge controllers", func() {
 				})
 			})
 
+			// Deleting a User whose account the forge won't delete yet, or
+			// has already deleted.
+			Describe("User deletion", func() {
+				const carol = "carol"
+				newCarol := func() {
+					GinkgoHelper()
+					Expect(k8sClient.Create(ctx, &hyperv1.User{
+						ObjectMeta: metav1.ObjectMeta{Name: carol, Namespace: ns},
+						Spec: hyperv1.UserSpec{
+							Email: carol + "@example.com",
+							Password: corev1.SecretKeySelector{
+								LocalObjectReference: corev1.LocalObjectReference{Name: carol + "-password"},
+								Key:                  "password",
+							},
+							Instance: instance(),
+						},
+					})).To(Succeed())
+					mustReconcile(ctx, users, key(carol))
+				}
+				deleteCR := func() {
+					GinkgoHelper()
+					user := &hyperv1.User{ObjectMeta: metav1.ObjectMeta{Name: carol, Namespace: ns}}
+					Expect(k8sClient.Delete(ctx, user)).To(Succeed())
+				}
+
+				It("keeps the finalizer while the user owns a repo, and deletes the user once it doesn't", func() {
+					newCarol()
+					_, _, err := api.AdminCreateRepo(carol, g.CreateRepoOption{Name: "carols-repo"})
+					Expect(err).NotTo(HaveOccurred())
+					deleteCR()
+
+					_, err = users.Reconcile(ctx, ctrl.Request{NamespacedName: key(carol)})
+					Expect(err).To(MatchError(ContainSubstring("still has ownership of repositories")))
+					user := &hyperv1.User{}
+					Expect(k8sClient.Get(ctx, key(carol), user)).To(Succeed(), "the finalizer is kept")
+					_, _, err = api.GetUserInfo(carol)
+					Expect(err).NotTo(HaveOccurred())
+
+					_, err = api.DeleteRepo(carol, "carols-repo")
+					Expect(err).NotTo(HaveOccurred())
+					mustReconcile(ctx, users, key(carol))
+					Eventually(func() error { return k8sClient.Get(ctx, key(carol), &hyperv1.User{}) }).
+						Should(MatchError(ContainSubstring("not found")))
+				})
+
+				It("releases the finalizer when the forge has already deleted the user", func() {
+					newCarol()
+					_, err := api.AdminDeleteUser(carol)
+					Expect(err).NotTo(HaveOccurred())
+					deleteCR()
+
+					mustReconcile(ctx, users, key(carol))
+					Eventually(func() error { return k8sClient.Get(ctx, key(carol), &hyperv1.User{}) }).
+						Should(MatchError(ContainSubstring("not found")))
+				})
+
+				// The forges refuse to delete any member of an org, not only
+				// its last owner.
+				It("keeps the finalizer while the user belongs to an org", func() {
+					newCarol()
+					_, _, err := api.AdminCreateOrg(carol, g.CreateOrgOption{Name: "carols-org"})
+					Expect(err).NotTo(HaveOccurred())
+					deleteCR()
+
+					_, err = users.Reconcile(ctx, ctrl.Request{NamespacedName: key(carol)})
+					Expect(err).To(MatchError(ContainSubstring("still has membership of organizations")))
+					Expect(k8sClient.Get(ctx, key(carol), &hyperv1.User{})).To(Succeed(), "the finalizer is kept")
+
+					_, err = api.DeleteOrg("carols-org")
+					Expect(err).NotTo(HaveOccurred())
+					mustReconcile(ctx, users, key(carol))
+					Eventually(func() error { return k8sClient.Get(ctx, key(carol), &hyperv1.User{}) }).
+						Should(MatchError(ContainSubstring("not found")))
+				})
+			})
+
 			Describe("deletion", func() {
 				It("deletes the org once its repos are gone", func() {
 					mustDelete(ctx, repos, &hyperv1.Repo{}, key("widgets"))

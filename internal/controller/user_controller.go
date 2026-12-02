@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"net/http"
 	"time"
 
 	g "code.gitea.io/sdk/gitea"
@@ -328,8 +329,16 @@ func (r *UserReconciler) reconcileSSHKeys(user *hyperv1.User) error {
 	return nil
 }
 
+// deleteUser deletes the user's forge account. An account that is already
+// gone, deleted in the forge, counts as deleted, so the finalizer can be
+// released. The forge refuses to delete a user who still owns repositories
+// or is a member of any org; that error is returned, so the finalizer is
+// kept and the delete is retried until they are gone.
 func (r *UserReconciler) deleteUser(user *hyperv1.User) error {
-	_, err := r.h.AdminDeleteUser(user.Name)
+	resp, err := r.h.AdminDeleteUser(user.Name)
+	if err != nil && resp != nil && resp.StatusCode == http.StatusNotFound {
+		return nil
+	}
 	return err
 }
 
