@@ -109,6 +109,10 @@ type GiteaReconciler struct {
 	client.Client
 	Recorder events.EventRecorder
 	Scheme   *runtime.Scheme
+	// OpenShift is set when the cluster is OpenShift. Rootless pods then
+	// leave their UID, GID and fsGroup to the platform, which assigns them
+	// from the namespace's range under the restricted-v2 SCC.
+	OpenShift bool
 }
 
 // +kubebuilder:rbac:groups=hyperspike.io,resources=gitea,verbs=get;list;watch;create;update;patch;delete
@@ -2307,7 +2311,7 @@ func (r *GiteaReconciler) upsertGiteaSts(ctx context.Context, gitea *hyperv1.Git
 	sts.Spec.Template.Spec.Containers[0].Env = append(sts.Spec.Template.Spec.Containers[0].Env, envs...)
 	applyScheduling(gitea, &sts.Spec.Template.Spec)
 	if gitea.Spec.Rootless {
-		applyRestricted(&sts.Spec.Template.Spec)
+		applyRestricted(&sts.Spec.Template.Spec, r.OpenShift)
 	}
 	if cfgHash != "" {
 		sts.Spec.Template.Annotations = map[string]string{configHashKey: cfgHash}
@@ -2344,21 +2348,49 @@ func (r *GiteaReconciler) upsertGiteaSts(ctx context.Context, gitea *hyperv1.Git
 	return nil
 }
 
-func (r *GiteaReconciler) upsertGiteaIngress(ctx context.Context, gitea *hyperv1.Gitea) error {
-	logger := log.FromContext(ctx)
+// openShiftIngressClass is the IngressClass the OpenShift router turns into
+// Routes.
+const openShiftIngressClass = "openshift-default"
+
+// routeTerminationAnnotation sets the TLS termination of the Route OpenShift
+// creates for an Ingress.
+const routeTerminationAnnotation = "route.openshift.io/termination"
+
+// giteaIngress returns the desired Ingress for the Gitea instance.
+func giteaIngress(gitea *hyperv1.Gitea) *netv1.Ingress {
 	hostname := gitea.Spec.Ingress.Host
 	if hostname == "" {
 		hostname = "git.example.com"
 	}
-	annotations := gitea.Spec.Ingress.Annotations
+	className := gitea.Spec.Ingress.ClassName
+	if className == "" {
+		className = "nginx"
+	}
+	// Copy, so the Gitea resource's own map is never modified.
+	annotations := maps.Clone(gitea.Spec.Ingress.Annotations)
+	if annotations == nil {
+		annotations = map[string]string{}
+	}
 	if gitea.Spec.TLS {
-		if annotations == nil {
-			annotations = map[string]string{}
-		}
 		annotations["nginx.ingress.kubernetes.io/backend-protocol"] = "HTTPS"
 	}
+	tls := []netv1.IngressTLS{{Hosts: []string{hostname}, SecretName: gitea.Name + "-ingress-tls"}}
+	if className == openShiftIngressClass {
+		// Nothing creates <gitea>-ingress-tls on OpenShift, and the router
+		// skips an Ingress whose TLS Secret is missing. Without a TLS section
+		// and with an edge termination, it creates a Route served with the
+		// router's default certificate. Edge suits spec.tls false (Gitea
+		// serves HTTP); with spec.tls true, set the termination yourself.
+		tls = nil
+		if _, set := annotations[routeTerminationAnnotation]; !set && !gitea.Spec.TLS {
+			annotations[routeTerminationAnnotation] = "edge"
+		}
+	}
+	if len(annotations) == 0 {
+		annotations = nil
+	}
 	prefix := netv1.PathTypePrefix
-	ing := &netv1.Ingress{
+	return &netv1.Ingress{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:        gitea.Name,
 			Namespace:   gitea.Namespace,
@@ -2366,7 +2398,7 @@ func (r *GiteaReconciler) upsertGiteaIngress(ctx context.Context, gitea *hyperv1
 			Annotations: annotations,
 		},
 		Spec: netv1.IngressSpec{
-			IngressClassName: ptrString("nginx"),
+			IngressClassName: ptrString(className),
 			Rules: []netv1.IngressRule{
 				{
 					Host: hostname,
@@ -2390,30 +2422,52 @@ func (r *GiteaReconciler) upsertGiteaIngress(ctx context.Context, gitea *hyperv1
 					},
 				},
 			},
-			TLS: []netv1.IngressTLS{
-				{
-					Hosts: []string{
-						hostname,
-					},
-					SecretName: gitea.Name + "-ingress-tls",
-				},
-			},
+			TLS: tls,
 		},
 	}
-	if err := controllerutil.SetControllerReference(gitea, ing, r.Scheme); err != nil {
+}
+
+// upsertGiteaIngress creates the Ingress, or updates it when its spec or the
+// annotations the operator sets differ. Annotations others add are kept.
+func (r *GiteaReconciler) upsertGiteaIngress(ctx context.Context, gitea *hyperv1.Gitea) error {
+	logger := log.FromContext(ctx)
+	desired := giteaIngress(gitea)
+	if err := controllerutil.SetControllerReference(gitea, desired, r.Scheme); err != nil {
 		return err
 	}
-	err := r.Get(ctx, types.NamespacedName{Name: gitea.Name, Namespace: gitea.Namespace}, ing)
-	if err != nil && errors.IsNotFound(err) {
-		if err := r.Create(ctx, ing); err != nil {
+	existing := &netv1.Ingress{}
+	err := r.Get(ctx, types.NamespacedName{Name: gitea.Name, Namespace: gitea.Namespace}, existing)
+	if errors.IsNotFound(err) {
+		if err := r.Create(ctx, desired); err != nil {
 			logger.Error(err, "failed to create ingress")
 			return err
-		} else {
-			logger.Info("created gitea ingress", "IngressName", gitea.Name)
 		}
-	} else {
+		logger.Info("created gitea ingress", "IngressName", gitea.Name)
+		return nil
+	}
+	if err != nil {
 		return err
 	}
+	annotationsMatch := true
+	for k, v := range desired.Annotations {
+		if existing.Annotations[k] != v {
+			annotationsMatch = false
+		}
+	}
+	if annotationsMatch && equality.Semantic.DeepEqual(existing.Spec, desired.Spec) {
+		return nil
+	}
+	existing.Spec = desired.Spec
+	if existing.Annotations == nil && len(desired.Annotations) > 0 {
+		existing.Annotations = map[string]string{}
+	}
+	maps.Copy(existing.Annotations, desired.Annotations)
+	if err := r.Update(ctx, existing); err != nil {
+		logger.Error(err, "failed to update ingress")
+		return err
+	}
+	r.Recorder.Eventf(gitea, nil, corev1.EventTypeNormal, "Updated",
+		"IngressUpdate", "Ingress %s updated", gitea.Name)
 	return nil
 }
 

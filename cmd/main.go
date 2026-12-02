@@ -125,7 +125,14 @@ func main() {
 		setupLog.Info("watching restricted namespaces", "namespaces", watchNamespaces)
 	}
 
-	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
+	restConfig := ctrl.GetConfigOrDie()
+	openShift, err := isOpenShift(restConfig)
+	if err != nil {
+		setupLog.Error(err, "unable to detect OpenShift; assuming it isn't")
+	}
+	setupLog.Info("platform", "openshift", openShift)
+
+	mgr, err := ctrl.NewManager(restConfig, ctrl.Options{
 		Scheme: scheme,
 		Metrics: metricsserver.Options{
 			BindAddress:   metricsAddr,
@@ -157,9 +164,10 @@ func main() {
 	}
 
 	if err = (&controller.GiteaReconciler{
-		Client:   mgr.GetClient(),
-		Scheme:   mgr.GetScheme(),
-		Recorder: mgr.GetEventRecorder("gitea-controller"),
+		Client:    mgr.GetClient(),
+		Scheme:    mgr.GetScheme(),
+		Recorder:  mgr.GetEventRecorder("gitea-controller"),
+		OpenShift: openShift,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "Gitea")
 		os.Exit(1)
