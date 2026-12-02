@@ -63,6 +63,9 @@ spec:
         args:
           - --leader-elect=false
           - --health-probe-bind-address=:8081
+          # By default the operator watches all namespaces. To restrict it, pass a
+          # comma-separated list (the cert-manager namespace is always added):
+          # - --watch-namespaces=git,default
         image: controller:latest
         name: manager
         securityContext:
