@@ -73,7 +73,7 @@ func (r *RepoReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 
 	if deleting {
 		if controllerutil.ContainsFinalizer(repo, repoFinalizer) {
-			if err := deleteGiteaRepo(h.Client, owner, repo.Name); err != nil {
+			if err := deleteGiteaRepo(h.Client, owner, repo.GiteaName()); err != nil {
 				return ctrl.Result{}, err
 			}
 			return ctrl.Result{}, r.removeFinalizer(ctx, repo)
@@ -112,30 +112,29 @@ func (r *RepoReconciler) removeFinalizer(ctx context.Context, repo *hyperv1.Repo
 }
 
 // ensureRepo creates owner/repo in Gitea if it does not exist, and otherwise
-// brings its description and visibility in line with the spec.
+// brings its description, visibility and archived state in line with the
+// spec, sending only the fields that differ.
 func ensureRepo(ctx context.Context, h *g.Client, owner repoOwner, repo *hyperv1.Repo) error {
 	logger := log.FromContext(ctx)
+	name := repo.GiteaName()
 
-	existing, resp, err := h.GetRepo(owner.name, repo.Name)
+	existing, resp, err := h.GetRepo(owner.name, name)
 	if err == nil {
-		want := &g.Repository{Description: repo.Spec.Description, Private: repo.Spec.Private}
-		if compareRepo(want, existing) {
+		opt, changed := repoEdits(existing, repo)
+		if !changed {
 			return nil
 		}
-		logger.Info("updating repo", owner.kind(), owner.name, "repo", repo.Name)
-		_, _, err = h.EditRepo(owner.name, repo.Name, g.EditRepoOption{
-			Description: &repo.Spec.Description,
-			Private:     &repo.Spec.Private,
-		})
+		logger.Info("updating repo", owner.kind(), owner.name, "repo", name)
+		_, _, err = h.EditRepo(owner.name, name, opt)
 		return err
 	}
 	if resp == nil || resp.StatusCode != http.StatusNotFound {
 		return err
 	}
 
-	logger.Info("creating repo", owner.kind(), owner.name, "repo", repo.Name)
+	logger.Info("creating repo", owner.kind(), owner.name, "repo", name)
 	if err := createRepo(h, owner, g.CreateRepoOption{
-		Name:          repo.Name,
+		Name:          name,
 		Description:   repo.Spec.Description,
 		Private:       repo.Spec.Private,
 		Readme:        repo.Spec.Readme,
@@ -149,7 +148,7 @@ func ensureRepo(ctx context.Context, h *g.Client, owner repoOwner, repo *hyperv1
 		return err
 	}
 	if repo.Spec.Mirror != nil && repo.Spec.Mirror.RemoteURL != "" {
-		if _, _, err := h.PushMirrors(owner.name, repo.Name, g.CreatePushMirrorOption{
+		if _, _, err := h.PushMirrors(owner.name, name, g.CreatePushMirrorOption{
 			Interval:       repo.Spec.Mirror.Interval,
 			RemoteAddress:  repo.Spec.Mirror.RemoteURL,
 			SyncONCommit:   repo.Spec.Mirror.SyncOnCommit,
@@ -159,18 +158,34 @@ func ensureRepo(ctx context.Context, h *g.Client, owner repoOwner, repo *hyperv1
 			logger.Error(err, "failed to create push mirror")
 		}
 	}
+	// A repository can't be created archived; archive it once it exists, after
+	// the push mirror is set up.
+	if repo.Spec.Archived {
+		if _, _, err := h.EditRepo(owner.name, name, g.EditRepoOption{Archived: ptrBool(true)}); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
-func compareRepo(fetch, req *g.Repository) bool {
-	if fetch.Description != req.Description {
-		return false
+// repoEdits returns an edit that sets only the fields where the repository
+// differs from the spec, and whether there is anything to send.
+func repoEdits(existing *g.Repository, repo *hyperv1.Repo) (g.EditRepoOption, bool) {
+	var opt g.EditRepoOption
+	changed := false
+	if existing.Description != repo.Spec.Description {
+		opt.Description = &repo.Spec.Description
+		changed = true
 	}
-	if fetch.Private != req.Private {
-		return false
+	if existing.Private != repo.Spec.Private {
+		opt.Private = &repo.Spec.Private
+		changed = true
 	}
-
-	return true
+	if existing.Archived != repo.Spec.Archived {
+		opt.Archived = &repo.Spec.Archived
+		changed = true
+	}
+	return opt, changed
 }
 
 // SetupWithManager sets up the controller with the Manager.
