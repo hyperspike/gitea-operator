@@ -79,7 +79,12 @@ func nonRootID() *int64 {
 // every container runs as UID 1000 with no privilege escalation, no
 // capabilities and a read-only root filesystem. Writable paths must be
 // volumes.
-func applyRestricted(pod *corev1.PodSpec) {
+//
+// On OpenShift the UID, GID and fsGroup are left unset: the restricted-v2 SCC
+// rejects UID 1000 and assigns IDs from the namespace's range instead. The
+// rootless Gitea image runs fine as an arbitrary UID: with no passwd entry,
+// Gitea takes its user name from $USER (git), which matches RUN_USER.
+func applyRestricted(pod *corev1.PodSpec, openShift bool) {
 	pod.SecurityContext = &corev1.PodSecurityContext{
 		RunAsUser:           nonRootID(),
 		RunAsGroup:          nonRootID(),
@@ -87,6 +92,12 @@ func applyRestricted(pod *corev1.PodSpec) {
 		RunAsNonRoot:        ptrBool(true),
 		FSGroupChangePolicy: new(corev1.FSGroupChangeOnRootMismatch),
 		SeccompProfile:      &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+	}
+	if openShift {
+		pod.SecurityContext.RunAsUser = nil
+		pod.SecurityContext.RunAsGroup = nil
+		pod.SecurityContext.FSGroup = nil
+		pod.SecurityContext.FSGroupChangePolicy = nil
 	}
 	for _, list := range [][]corev1.Container{pod.InitContainers, pod.Containers} {
 		for i := range list {

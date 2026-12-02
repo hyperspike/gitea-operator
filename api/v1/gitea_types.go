@@ -224,6 +224,15 @@ type IngressSpec struct {
 
 	// Ingress Annotations
 	Annotations map[string]string `json:"annotations,omitempty"`
+
+	// ClassName is the IngressClass that serves the Ingress. Defaults to
+	// "nginx". With "openshift-default", the OpenShift router serves it as
+	// an edge Route with the router's default certificate: the TLS section
+	// is left out, and when spec.tls is false the
+	// route.openshift.io/termination: edge annotation is added (set that
+	// annotation yourself to choose another termination).
+	// +optional
+	ClassName string `json:"className,omitempty"`
 }
 
 // GiteaStatus defines the observed state of Gitea

@@ -999,6 +999,15 @@ spec:
                       type: string
                     description: Ingress Annotations
                     type: object
+                  className:
+                    description: |-
+                      ClassName is the IngressClass that serves the Ingress. Defaults to
+                      "nginx". With "openshift-default", the OpenShift router serves it as
+                      an edge Route with the router's default certificate: the TLS section
+                      is left out, and when spec.tls is false the
+                      route.openshift.io/termination: edge annotation is added (set that
+                      annotation yourself to choose another termination).
+                    type: string
                   host:
                     description: External Hostname of the instance
                     example: git.local
