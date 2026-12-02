@@ -19,7 +19,9 @@ package controller
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -153,6 +155,15 @@ func (r *OrgReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 		}
 		return ctrl.Result{}, err
 	}
+	// A unit the forge doesn't know is a spec error, not something to wait
+	// for; report it ahead of members that don't exist yet.
+	if unknown := unknownUnits(org); len(unknown) > 0 {
+		msg := strings.Join(append(unknown, problems...), "; ")
+		if !meta.IsStatusConditionPresentAndEqual(org.Status.Conditions, conditionTeamsSynced, metav1.ConditionFalse) {
+			r.warn(org, "UnknownUnit", "Sync", msg)
+		}
+		return ctrl.Result{}, r.setCondition(ctx, org, conditionTeamsSynced, metav1.ConditionFalse, "UnknownUnit", msg)
+	}
 	if len(problems) > 0 {
 		msg := strings.Join(problems, "; ")
 		if !meta.IsStatusConditionPresentAndEqual(org.Status.Conditions, conditionTeamsSynced, metav1.ConditionFalse) {
@@ -249,13 +260,70 @@ func (r *OrgReconciler) upsertOrg(org *hyperv1.Org, gitea *hyperv1.Gitea) (creat
 	return err == nil, false, err
 }
 
+// unknownUnits lists the unitsMap entries, across all teams, that aren't a
+// repository unit. Teams with one are skipped by reconcileTeams.
+func unknownUnits(org *hyperv1.Org) []string {
+	var out []string
+	for _, t := range org.Spec.Teams {
+		for _, k := range slices.Sorted(maps.Keys(t.UnitsMap)) {
+			if !slices.Contains(teamUnits, g.RepoUnitType(k)) {
+				out = append(out, fmt.Sprintf("team %q: unknown unit %q", t.Name, k))
+			}
+		}
+	}
+	return out
+}
+
+func hasUnknownUnit(team *hyperv1.Team) bool {
+	for k := range team.UnitsMap {
+		if !slices.Contains(teamUnits, g.RepoUnitType(k)) {
+			return true
+		}
+	}
+	return false
+}
+
+// unitsMapOption converts a team's unitsMap to the form the API takes.
+func unitsMapOption(team *hyperv1.Team) map[string]string {
+	if len(team.UnitsMap) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(team.UnitsMap))
+	for k, v := range team.UnitsMap {
+		out[k] = string(v)
+	}
+	return out
+}
+
 // teamMatches reports whether a Gitea team already has the settings the spec
 // asks for.
 func teamMatches(existing *g.Team, team *hyperv1.Team, perm g.AccessMode) bool {
 	return existing.Description == team.Description &&
 		existing.CanCreateOrgRepo == team.CreateOrgRepo &&
 		existing.IncludesAllRepositories == team.IncludeAllRepos &&
-		existing.Permission == perm
+		existing.Permission == perm &&
+		unitsMatch(existing, team, perm)
+}
+
+// unitsMatch reports whether the team's per-unit access matches the spec.
+// Admin and owner teams get every unit, so there is nothing to compare. With
+// a unitsMap the team has exactly the units it lists, at the access it gives.
+// Without one, every unit the team has is at its permission; which units
+// those are isn't compared, since Gitea leaves out units that are disabled
+// on the instance.
+func unitsMatch(existing *g.Team, team *hyperv1.Team, perm g.AccessMode) bool {
+	if perm == g.AccessModeAdmin || perm == g.AccessModeOwner {
+		return true
+	}
+	if len(team.UnitsMap) > 0 {
+		return maps.Equal(existing.UnitsMap, unitsMapOption(team))
+	}
+	for _, access := range existing.UnitsMap {
+		if access != string(perm) {
+			return false
+		}
+	}
+	return true
 }
 
 // listTeams returns every team in the org, following pagination.
@@ -292,6 +360,10 @@ func (r *OrgReconciler) reconcileTeams(ctx context.Context, org *hyperv1.Org) ([
 	var problems []string
 	for i := range org.Spec.Teams {
 		team := &org.Spec.Teams[i]
+		if hasUnknownUnit(team) {
+			// Reported by unknownUnits; leave the team as it is.
+			continue
+		}
 		p, err := r.upsertTeam(ctx, org, team, existing[team.Name])
 		if err != nil {
 			return problems, fmt.Errorf("team %q: %w", team.Name, err)
@@ -359,6 +431,7 @@ func (r *OrgReconciler) upsertTeam(ctx context.Context, org *hyperv1.Org, team *
 			IncludesAllRepositories: team.IncludeAllRepos,
 			Permission:              perm,
 			Units:                   teamUnits,
+			UnitsMap:                unitsMapOption(team),
 		})
 		if err != nil {
 			return nil, err
@@ -374,6 +447,7 @@ func (r *OrgReconciler) upsertTeam(ctx context.Context, org *hyperv1.Org, team *
 			IncludesAllRepositories: &team.IncludeAllRepos,
 			Permission:              perm,
 			Units:                   teamUnits,
+			UnitsMap:                unitsMapOption(team),
 		}); err != nil {
 			return nil, err
 		}
@@ -401,10 +475,14 @@ func (r *OrgReconciler) listMembers(id int64) ([]*g.User, error) {
 	}
 }
 
-// reconcileMembers makes the team's members match the spec. Members that
-// don't exist in Gitea are returned as problems rather than errors.
+// reconcileMembers applies the team's member policy: Exact makes the members
+// match the spec, Additive only adds, and Ignore leaves them alone. Members
+// that don't exist in Gitea are returned as problems rather than errors.
 func (r *OrgReconciler) reconcileMembers(ctx context.Context, org *hyperv1.Org, team *hyperv1.Team, id int64) ([]string, error) {
 	logger := log.FromContext(ctx)
+	if team.MemberPolicy == hyperv1.TeamMembersIgnore {
+		return nil, nil
+	}
 	users, err := r.listMembers(id)
 	if err != nil {
 		return nil, err
@@ -434,7 +512,7 @@ func (r *OrgReconciler) reconcileMembers(ctx context.Context, org *hyperv1.Org, 
 		added = append(added, u)
 	}
 	for _, u := range users {
-		if want[u.UserName] {
+		if want[u.UserName] || team.MemberPolicy == hyperv1.TeamMembersAdditive {
 			continue
 		}
 		if _, err := r.h.RemoveTeamMember(id, u.UserName); err != nil {
