@@ -36,6 +36,9 @@ import (
 // The forge images default to the ones the operator deploys: the Gitea CRD's
 // default image and the Forgejo image in gitea.yaml. GITEA_IMAGE and
 // FORGEJO_IMAGE override them.
+// iniTrue is true in the forge's app.ini, set through GITEA__ variables.
+const iniTrue = "true"
+
 const (
 	defaultGiteaImage   = "gitea/gitea:1.26.2"
 	defaultForgejoImage = "codeberg.org/forgejo/forgejo:17.0.2"
@@ -75,17 +78,17 @@ func startForge(ctx context.Context, kind forgeKind) (*forge, error) {
 		testcontainers.WithExposedPorts(forgeHTTPPort),
 		testcontainers.WithEnv(map[string]string{
 			// Forgejo reads GITEA__ variables as well as FORGEJO__ ones.
-			"GITEA__security__INSTALL_LOCK":        "true",
+			"GITEA__security__INSTALL_LOCK":        iniTrue,
 			"GITEA__database__DB_TYPE":             "sqlite3",
-			"GITEA__server__OFFLINE_MODE":          "true",
-			"GITEA__service__DISABLE_REGISTRATION": "true",
+			"GITEA__server__OFFLINE_MODE":          iniTrue,
+			"GITEA__service__DISABLE_REGISTRATION": iniTrue,
 			"GITEA__log__LEVEL":                    "Warn",
 			// MigrateRepo specs migrate from the forge itself, over plain
 			// HTTP at localhost. Both forges refuse local network sources by
 			// default, as they would an in-cluster one, and Forgejo refuses
 			// unencrypted ones.
-			"GITEA__migrations__ALLOW_LOCALNETWORKS": "true",
-			"GITEA__migrations__ALLOW_UNENCRYPTED":   "true",
+			"GITEA__migrations__ALLOW_LOCALNETWORKS": iniTrue,
+			"GITEA__migrations__ALLOW_UNENCRYPTED":   iniTrue,
 		}),
 		testcontainers.WithWaitStrategyAndDeadline(3*time.Minute,
 			wait.ForHTTP("/api/healthz").WithPort(forgeHTTPPort).WithStatusCodeMatcher(func(s int) bool { return s == 200 }),
