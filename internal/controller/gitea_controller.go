@@ -307,87 +307,7 @@ else
 	# can chmod; tighten the ones this user owns.
 	find /data/git/.ssh -user "$(id -u)" -exec chmod go-rwx {} +
 fi`,
-		"configure_gitea.sh": `#!/usr/bin/env bash
-
-set -euo pipefail
-
-echo '==== BEGIN GITEA CONFIGURATION ===='
-
-{ # try
-	gitea migrate
-} || { # catch
-	echo "Gitea migrate might fail due to database connection...This init-container will try again in a few seconds"
-	exit 1
-}
-
-function test_redis_connection() {
-	local RETRY=0
-	local MAX=30
-
-	echo 'Wait for redis to become available...'
-	until [ "${RETRY}" -ge "${MAX}" ]; do
-		nc -vz -w2 gitea-redis-cluster-headless.default.svc.cluster.local 6379 && break
-		RETRY=$[${RETRY}+1]
-		echo "...not ready yet (${RETRY}/${MAX})"
-	done
-
-	if [ "${RETRY}" -ge "${MAX}" ]; then
-		echo "Redis not reachable after '${MAX}' attempts!"
-		exit 1
-	fi
-}
-
-# test_redis_connection
-
-function configure_admin_user() {
-	local full_admin_list=$(gitea admin user list --admin)
-	local actual_user_table=''
-
-	# We might have distorted output due to warning logs, so we have to detect the actual user table by its headline and trim output above that line
-	local regex="(.*)(ID\s+Username\s+Email\s+IsActive.*)"
-	if [[ "${full_admin_list}" =~ $regex ]]; then
-		actual_user_table=$(echo "${BASH_REMATCH[2]}" | tail -n+2) # tail'ing to drop the table headline
-	else
-		# This code block should never be reached, as long as the output table header remains the same.
-		# If this code block is reached, the regex doesn't match anymore and we probably have to adjust this script.
-
-		echo "ERROR: 'configure_admin_user' was not able to determine the current list of admin users."
-		echo "       Please review the output of 'gitea admin user list --admin' shown below."
-		echo "       If you think it is an issue with the Helm Chart provisioning, file an issue at https://gitea.com/gitea/helm-chart/issues."
-		echo "DEBUG: Output of 'gitea admin user list --admin'"
-		echo "--"
-		echo "${full_admin_list}"
-		echo "--"
-		exit 1
-	fi
-
-	local ACCOUNT_ID=$(echo "${actual_user_table}" | grep -E "\s+${GITEA_ADMIN_USERNAME}\s+" | awk -F " " "{printf \$1}")
-	if [[ -z "${ACCOUNT_ID}" ]]; then
-		echo "No admin user '${GITEA_ADMIN_USERNAME}' found. Creating now..."
-		gitea admin user create --admin --username "${GITEA_ADMIN_USERNAME}" --password "${GITEA_ADMIN_PASSWORD}" --email "gitea@local.domain" --must-change-password=false
-		echo '...created.'
-	else
-		echo "Admin account '${GITEA_ADMIN_USERNAME}' already exist. Running update to sync password..."
-		gitea admin user change-password --username "${GITEA_ADMIN_USERNAME}" --password "${GITEA_ADMIN_PASSWORD} --must-change-password=false"
-		echo '...password sync done.'
-	fi
-}
-
-configure_admin_user
-
-function configure_ldap() {
-        echo 'no ldap configuration... skipping.'
-}
-
-configure_ldap
-
-function configure_oauth() {
-        echo 'no oauth configuration... skipping.'
-}
-
-configure_oauth
-
-echo '==== END GITEA CONFIGURATION ===='`,
+		"configure_gitea.sh": configureGiteaScript,
 	}
 	if err := r.upsertSecret(ctx, gitea, gitea.Name+"-init", initScripts, false); err != nil {
 		return ctrl.Result{}, err
@@ -700,32 +620,7 @@ func (r *GiteaReconciler) upsertCNPG(ctx context.Context, gitea *hyperv1.Gitea) 
 // upsertPG - Create or update a postgres cluster {{{
 func (r *GiteaReconciler) upsertPG(ctx context.Context, gitea *hyperv1.Gitea) error {
 	logger := log.FromContext(ctx)
-	crb := &rbacv1.ClusterRoleBinding{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:   gitea.Name,
-			Labels: labels(gitea.Name),
-		},
-		Subjects: []rbacv1.Subject{
-			{
-				Kind:      "ServiceAccount",
-				Name:      "postgres-pod",
-				Namespace: gitea.Namespace,
-			},
-		},
-		RoleRef: rbacv1.RoleRef{
-			APIGroup: "rbac.authorization.k8s.io",
-			Kind:     "ClusterRole",
-			Name:     "postgres-pod",
-		},
-	}
-	// dont set owner here
-	err := r.Get(ctx, types.NamespacedName{Name: gitea.Name, Namespace: gitea.Namespace}, crb)
-	if err != nil && errors.IsNotFound(err) {
-		if err := r.Create(ctx, crb); err != nil {
-			logger.Error(err, "failed to create postgres crb")
-			return err
-		}
-	} else {
+	if err := r.upsertPostgresPodBinding(ctx, gitea); err != nil {
 		return err
 	}
 	l := labels(gitea.Name)
@@ -816,7 +711,7 @@ func (r *GiteaReconciler) upsertPG(ctx context.Context, gitea *hyperv1.Gitea) er
 	if err := controllerutil.SetControllerReference(gitea, pg, r.Scheme); err != nil {
 		return err
 	}
-	err = r.Get(ctx, types.NamespacedName{Name: gitea.Name + "-" + gitea.Name, Namespace: gitea.Namespace}, pg)
+	err := r.Get(ctx, types.NamespacedName{Name: gitea.Name + "-" + gitea.Name, Namespace: gitea.Namespace}, pg)
 	if err != nil && errors.IsNotFound(err) {
 		r.Recorder.Eventf(gitea, nil, corev1.EventTypeNormal, "Creating",
 			"CreateDB", "Postgres %s is being created", gitea.Name+"-"+gitea.Name)
@@ -1097,37 +992,48 @@ func (r *GiteaReconciler) getCertManagerIp(ctx context.Context) (string, error) 
 	return "", nil
 }
 
-func (r *GiteaReconciler) detectClusterDomain(ctx context.Context, gitea *hyperv1.Gitea) (string, error) {
+// clusterDomain returns spec.clusterDomain when set. Otherwise it detects the
+// domain from cert-manager's reverse DNS, falling back to $CLUSTER_DOMAIN or
+// cluster.local when that fails. The result is never written to the spec, so
+// GitOps tools don't see the operator changing it.
+func (r *GiteaReconciler) clusterDomain(ctx context.Context, gitea *hyperv1.Gitea) string {
+	if gitea.Spec.ClusterDomain != "" {
+		return gitea.Spec.ClusterDomain
+	}
 	logger := log.FromContext(ctx)
-
-	logger.Info("detecting cluster domain")
-	clusterDomain := os.Getenv("CLUSTER_DOMAIN")
-	if clusterDomain == "" {
-		clusterDomain = "cluster.local"
+	fallback := os.Getenv("CLUSTER_DOMAIN")
+	if fallback == "" {
+		fallback = "cluster.local"
 	}
 	ip, err := r.getCertManagerIp(ctx)
 	if err != nil {
-		return "", err
+		logger.Info("could not find cert-manager to detect the cluster domain, using the default",
+			"clusterDomain", fallback, "error", err.Error())
+		return fallback
 	}
+	if ip == "" {
+		return fallback
+	}
+	addrs, err := net.LookupAddr(ip)
+	if err != nil || len(addrs) == 0 {
+		logger.Info("reverse lookup of cert-manager failed, using the default cluster domain",
+			"ip", ip, "clusterDomain", fallback, "error", fmt.Sprint(err))
+		return fallback
+	}
+	if domain, ok := domainFromPTR(addrs[0]); ok {
+		return domain
+	}
+	logger.Info("cert-manager's DNS name has no cluster domain, using the default",
+		"name", addrs[0], "clusterDomain", fallback)
+	return fallback
+}
 
-	if ip != "" {
-		addrs, err := net.LookupAddr(ip)
-		if err != nil {
-			logger.Error(err, "failed to lookup addr", "ip", ip)
-		} else {
-			logger.Info("detected addrs", "addrs", addrs)
-			clusterDomain = addrs[0]
-			clusterDomain = clusterDomain[strings.Index(clusterDomain, ".svc.")+5:]
-			clusterDomain = strings.TrimSuffix(clusterDomain, ".")
-			logger.Info("detected cluster domain", "clusterDomain", clusterDomain)
-		}
-	}
-	gitea.Spec.ClusterDomain = clusterDomain
-	if err := r.Update(ctx, gitea); err != nil {
-		logger.Error(err, "failed to update gitea")
-		return "", err
-	}
-	return clusterDomain, nil
+// domainFromPTR extracts the cluster domain from a reverse DNS name such as
+// "10-0-0-1.cert-manager.cert-manager.svc.cluster.local.".
+func domainFromPTR(name string) (string, bool) {
+	_, domain, ok := strings.Cut(name, ".svc.")
+	domain = strings.TrimSuffix(domain, ".")
+	return domain, ok && domain != ""
 }
 
 func (r *GiteaReconciler) getCACertificate(ctx context.Context, gitea *hyperv1.Gitea) ([]byte, error) {
@@ -1167,11 +1073,7 @@ func (r *GiteaReconciler) upsertCertificate(ctx context.Context, gitea *hyperv1.
 
 	logger.Info("upserting certificate")
 
-	clusterDomain, err := r.detectClusterDomain(ctx, gitea)
-	if err != nil {
-		logger.Error(err, "failed to detect cluster domain")
-		return err
-	}
+	clusterDomain := r.clusterDomain(ctx, gitea)
 	logger.Info("using cluster domain " + clusterDomain)
 	cert := &certv1.Certificate{
 		ObjectMeta: metav1.ObjectMeta{
@@ -1201,7 +1103,7 @@ func (r *GiteaReconciler) upsertCertificate(ctx context.Context, gitea *hyperv1.
 	if err := controllerutil.SetControllerReference(gitea, cert, r.Scheme); err != nil {
 		return err
 	}
-	err = r.Get(ctx, types.NamespacedName{Namespace: gitea.Namespace, Name: gitea.Name}, cert)
+	err := r.Get(ctx, types.NamespacedName{Namespace: gitea.Namespace, Name: gitea.Name}, cert)
 	if err != nil && errors.IsNotFound(err) {
 		if err := r.Create(ctx, cert); err != nil {
 			logger.Error(err, "failed to create certificate")
