@@ -5,11 +5,14 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"code.gitea.io/sdk/gitea"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
 	rclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -63,8 +66,20 @@ func BuildFromOrg(ctx context.Context, r rclient.Client, instance *hyperv1.OrgRe
 	return c, forge, org, err
 }
 
+// Build returns a client for instance, with the Gitea resource it refers
+// to. For a connection there is no Gitea resource, so it is nil. A nil
+// client and error mean an operator-managed Gitea isn't ready yet.
 func Build(ctx context.Context, r rclient.Client, instance *hyperv1.InstanceType, ns string) (*Client, *hyperv1.Gitea, error) {
 	logger := log.FromContext(ctx)
+
+	if instance.Connection != nil {
+		namespace := instance.Namespace
+		if namespace == "" {
+			namespace = ns
+		}
+		c, err := buildFromConnection(ctx, r, instance.Connection, namespace)
+		return c, nil, err
+	}
 
 	name := instance.Name
 	namespace := instance.Namespace
@@ -124,6 +139,49 @@ func Build(ctx context.Context, r rclient.Client, instance *hyperv1.InstanceType
 	c.Instance = git
 	c.url = url
 	return &c, git, nil
+}
+
+// buildFromConnection builds a client for a forge the operator doesn't
+// deploy, from the token and CA Secrets in ns, and checks it answers.
+func buildFromConnection(ctx context.Context, r rclient.Client, conn *hyperv1.GiteaConnection, ns string) (*Client, error) {
+	token, err := secretKey(ctx, r, ns, &conn.TokenSecretRef)
+	if err != nil {
+		return nil, err
+	}
+	c := Client{token: string(token), url: strings.TrimSuffix(conn.URL, "/")}
+	if conn.CASecretRef != nil {
+		if c.CA, err = secretKey(ctx, r, ns, conn.CASecretRef); err != nil {
+			return nil, err
+		}
+	}
+	c.httpClient = httpClient(ctx, c.CA)
+	// NewClient asks the forge for its version, so an unreachable or
+	// untrusted forge fails here.
+	g, err := gitea.NewClient(c.url, gitea.SetContext(ctx), gitea.SetToken(c.token), gitea.SetHTTPClient(c.httpClient))
+	if err != nil {
+		return nil, fmt.Errorf("connecting to %s: %w", c.url, err)
+	}
+	c.Client = g
+	return &c, nil
+}
+
+// secretKey reads the value at ref in ns. A missing key is reported as
+// NotFound, like a missing Secret.
+func secretKey(ctx context.Context, r rclient.Client, ns string, ref *corev1.SecretKeySelector) ([]byte, error) {
+	secret := &corev1.Secret{}
+	if err := r.Get(ctx, types.NamespacedName{Name: ref.Name, Namespace: ns}, secret); err != nil {
+		return nil, err
+	}
+	v := secret.Data[ref.Key]
+	if len(v) == 0 {
+		return nil, apierrors.NewNotFound(corev1.Resource("secrets"), ref.Name+"/"+ref.Key)
+	}
+	return v, nil
+}
+
+// URL is the forge's base URL, as the operator reaches it.
+func (c *Client) URL() string {
+	return c.url
 }
 
 // Sudo returns a client that acts as user, through the admin token and the

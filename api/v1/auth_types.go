@@ -65,6 +65,8 @@ type AuthSpec struct {
 
 	// instance is the Gitea to add the login source to.
 	// +required
+	// +kubebuilder:validation:XValidation:rule="!has(self.connection)",message="Auth login sources are managed inside the forge's pod, so need a Gitea the operator deploys"
+	// +kubebuilder:validation:XValidation:rule="has(self.name)",message="instance needs a name"
 	Instance InstanceType `json:"instance"`
 }
 

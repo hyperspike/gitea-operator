@@ -24,7 +24,7 @@ import (
 
 // RunnerSpec is the desired state of a set of Actions runners.
 // +kubebuilder:validation:XValidation:rule="!has(self.userNamespaces) || !self.userNamespaces || self.rootless",message="userNamespaces requires rootless"
-// +kubebuilder:validation:XValidation:rule="(has(self.org) ? 1 : 0) + (has(self.instance) && size(self.instance.name) > 0 ? 1 : 0) + (has(self.remote) ? 1 : 0) == 1",message="set exactly one of org, instance and remote"
+// +kubebuilder:validation:XValidation:rule="(has(self.org) ? 1 : 0) + (has(self.instance) && ((has(self.instance.name) && size(self.instance.name) > 0) || has(self.instance.connection)) ? 1 : 0) + (has(self.remote) ? 1 : 0) == 1",message="set exactly one of org, instance and remote"
 type RunnerSpec struct {
 	// replicas is the number of runners. Defaults to 1.
 	// +kubebuilder:default:=1
@@ -86,8 +86,8 @@ type RunnerSpec struct {
 	Org *OrgRef `json:"org,omitempty"`
 
 	// instance registers the runners instance-wide on a Gitea, so every
-	// repository on it can use them. An instance with an empty name is
-	// treated as unset.
+	// repository on it can use them. An instance with neither a name nor a
+	// connection is treated as unset.
 	// +optional
 	Instance *InstanceType `json:"instance,omitempty"`
 

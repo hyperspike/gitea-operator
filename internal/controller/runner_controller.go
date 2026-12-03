@@ -93,7 +93,7 @@ func (r *RunnerReconciler) reconcileRunner(ctx context.Context, runner *hyperv1.
 		return res, nil
 	}
 	t := managedTarget(runner, m)
-	runner.Status.TLS = m.git.Spec.TLS
+	runner.Status.TLS = strings.HasPrefix(t.url, "https://")
 	runner.Status.URL = t.url
 	err = r.upsertRunner(ctx, runner, m, t)
 	if err == nil {
@@ -138,7 +138,7 @@ func (r *RunnerReconciler) upsertRunner(ctx context.Context, runner *hyperv1.Run
 		if err := r.upsertRunnerSecret(ctx, runner, m); err != nil {
 			return fmt.Errorf("registration token: %w", err)
 		}
-		if m.git.Spec.TLS {
+		if len(m.h.CA) > 0 {
 			if err := r.upsertRunnerCA(ctx, runner, m.h.CA); err != nil {
 				return fmt.Errorf("CA ConfigMap: %w", err)
 			}
@@ -191,7 +191,7 @@ func (r *RunnerReconciler) upsertRunner(ctx context.Context, runner *hyperv1.Run
 // for scope.
 func registrationToken(ctx context.Context, h *hyperspikeClient.Client, scope runnerScope) (string, error) {
 	logger := log.FromContext(ctx)
-	base := hyperspikeClient.ServiceURL(h.Instance)
+	base := h.URL()
 	post, get := scope.tokenPaths()
 	resp, err := requestRegistrationToken(h, base+post, base+get)
 	if err != nil {
@@ -278,7 +278,7 @@ func (r *RunnerReconciler) upsertRunnerSA(ctx context.Context, runner *hyperv1.R
 // to register (the StatefulSet is created or scaled up), or the Runner
 // moved to another org or instance.
 func (r *RunnerReconciler) upsertRunnerSecret(ctx context.Context, runner *hyperv1.Runner, m *managedRunner) error {
-	scope := m.scope.key(m.git)
+	scope := m.scope.key(m.h.URL())
 	secret := &corev1.Secret{}
 	err := r.Get(ctx, types.NamespacedName{Name: runner.Name, Namespace: runner.Namespace}, secret)
 	if err != nil && !errors.IsNotFound(err) {
@@ -700,13 +700,19 @@ func (r *RunnerReconciler) SetupWithManager(mgr ctrl.Manager) error {
 }
 
 // runnerSecretRefs lists the Secrets spec.remote reads its registration
-// token and CA from.
+// token and CA from, or spec.instance's connection its API token and CA.
 func runnerSecretRefs(obj client.Object) []string {
 	runner, ok := obj.(*hyperv1.Runner)
-	if !ok || runner.Spec.Remote == nil {
+	if !ok {
 		return nil
 	}
-	return secretNames(&runner.Spec.Remote.RegistrationTokenSecretRef, runner.Spec.Remote.CASecretRef)
+	if remote := runner.Spec.Remote; remote != nil {
+		return secretNames(&remote.RegistrationTokenSecretRef, remote.CASecretRef)
+	}
+	if i := runnerInstance(runner); i != nil {
+		return secretNames(connectionSecretRefs(*i)...)
+	}
+	return nil
 }
 
 // runnerPodLabels labels runner pods: the selector labels plus their role.

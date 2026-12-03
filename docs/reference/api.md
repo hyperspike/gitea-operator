@@ -542,6 +542,25 @@ _Appears in:_
 | `lastSuccessfulTime` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | lastSuccessfulTime is when it completed. |  | Optional: \{\} <br /> |
 
 
+#### GiteaConnection
+
+
+
+GiteaConnection is how the operator reaches a forge it doesn't deploy.
+Its Secrets are in the namespace of the resource that holds it.
+
+
+
+_Appears in:_
+- [InstanceType](#instancetype)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `url` _string_ | url of the forge's web root, such as https://git.example.com, as the<br />operator reaches it. |  | MaxLength: 2048 <br />MinLength: 1 <br />Pattern: `^https?://` <br />Required: \{\} <br /> |
+| `tokenSecretRef` _[SecretKeySelector](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#secretkeyselector-v1-core)_ | tokenSecretRef is the key of a Secret holding an access token of a<br />site administrator, with the write:admin, write:organization,<br />write:repository and write:user scopes (all, to manage everything the<br />operator can). A change applies on the next reconcile, so it can be<br />rotated in place. |  | Required: \{\} <br /> |
+| `caSecretRef` _[SecretKeySelector](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#secretkeyselector-v1-core)_ | caSecretRef is the key of a Secret holding the PEM CA certificates<br />that signed the forge's certificate, when they aren't publicly<br />trusted. |  | Optional: \{\} <br /> |
+
+
 #### GiteaRestoreSpec
 
 
@@ -692,7 +711,8 @@ _Appears in:_
 
 
 
-InstanceType refers to a Gitea.
+InstanceType refers to a Gitea: a Gitea resource by name, or a forge the
+operator doesn't manage through connection.
 
 
 
@@ -705,8 +725,9 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `name` _string_ | name of the Gitea. |  | Required: \{\} <br /> |
-| `namespace` _string_ | namespace of the Gitea. Defaults to the referring object's namespace. |  | Optional: \{\} <br /> |
+| `name` _string_ | name of the Gitea. Required unless connection is set. |  | MaxLength: 253 <br />Optional: \{\} <br /> |
+| `namespace` _string_ | namespace of the Gitea. Defaults to the referring object's namespace. |  | MaxLength: 63 <br />Optional: \{\} <br /> |
+| `connection` _[GiteaConnection](#giteaconnection)_ | connection reaches a Gitea or Forgejo the operator doesn't deploy,<br />such as one outside the cluster, through its API with an admin<br />token. The operator manages users, orgs, repositories and runners in<br />it as in its own; features that run inside the forge's pod, such as<br />Auth login sources and backups, aren't available. |  | Optional: \{\} <br /> |
 | `labels` _object (keys:string, values:string)_ | labels is not read. |  | Optional: \{\} <br /> |
 
 
@@ -1186,7 +1207,7 @@ _Appears in:_
 | `daemonResources` _[ResourceRequirements](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#resourcerequirements-v1-core)_ | daemonResources for the privileged Docker daemon sidecar that runs<br />the jobs when the runner isn't rootless. Not read when rootless. |  | Optional: \{\} <br /> |
 | `config` _[RunnerConfig](#runnerconfig)_ | config sets act_runner's config.yaml. A change rolls the runner pods. |  | Optional: \{\} <br /> |
 | `org` _[OrgRef](#orgref)_ | org to register the runners in, on the org's Gitea. Exactly one of<br />org, instance and remote is set. |  | Optional: \{\} <br /> |
-| `instance` _[InstanceType](#instancetype)_ | instance registers the runners instance-wide on a Gitea, so every<br />repository on it can use them. An instance with an empty name is<br />treated as unset. |  | Optional: \{\} <br /> |
+| `instance` _[InstanceType](#instancetype)_ | instance registers the runners instance-wide on a Gitea, so every<br />repository on it can use them. An instance with neither a name nor a<br />connection is treated as unset. |  | Optional: \{\} <br /> |
 | `remote` _[RunnerRemote](#runnerremote)_ | remote registers the runners with a forge the operator doesn't<br />manage, such as a Gitea in another cluster, using a registration token<br />minted there. The operator makes no API calls to that forge, so it<br />can't remove the runners' registrations when replicas are scaled away<br />or the Runner is deleted. |  | Optional: \{\} <br /> |
 
 

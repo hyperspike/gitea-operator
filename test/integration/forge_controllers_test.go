@@ -554,6 +554,69 @@ var _ = Describe("Forge controllers", func() {
 				})
 			})
 
+			// A connection reaches the same forge without a Gitea resource,
+			// through a URL and an admin token Secret.
+			Describe("Connection", func() {
+				const (
+					connOrg    = "external-org"
+					connUser   = "external-user"
+					connRunner = "external-runners"
+					tokenName  = "external-admin-token"
+				)
+				conn := func() hyperv1.InstanceType {
+					return hyperv1.InstanceType{Connection: &hyperv1.GiteaConnection{
+						URL: f.URL,
+						TokenSecretRef: corev1.SecretKeySelector{
+							LocalObjectReference: corev1.LocalObjectReference{Name: tokenName}, Key: adminTokenKey},
+					}}
+				}
+
+				It("manages an org and a user on a forge it doesn't deploy", func() {
+					Expect(k8sClient.Create(ctx, &corev1.Secret{
+						ObjectMeta: metav1.ObjectMeta{Name: tokenName, Namespace: ns},
+						Data:       map[string][]byte{adminTokenKey: []byte(f.Token)},
+					})).To(Succeed())
+					Expect(k8sClient.Create(ctx, &hyperv1.Org{
+						ObjectMeta: metav1.ObjectMeta{Name: connOrg, Namespace: ns},
+						Spec:       hyperv1.OrgSpec{Instance: conn()},
+					})).To(Succeed())
+					mustReconcile(ctx, orgs, key(connOrg))
+					_, _, err := api.GetOrg(connOrg)
+					Expect(err).NotTo(HaveOccurred())
+
+					Expect(k8sClient.Create(ctx, &hyperv1.User{
+						ObjectMeta: metav1.ObjectMeta{Name: connUser, Namespace: ns},
+						Spec:       hyperv1.UserSpec{Email: connUser + "@example.com", Instance: conn()},
+					})).To(Succeed())
+					mustReconcile(ctx, users, key(connUser))
+					_, _, err = api.GetUserInfo(connUser)
+					Expect(err).NotTo(HaveOccurred())
+
+					mustDelete(ctx, orgs, &hyperv1.Org{}, key(connOrg))
+					_, resp, err := api.GetOrg(connOrg)
+					Expect(err).To(HaveOccurred())
+					Expect(resp.StatusCode).To(Equal(http.StatusNotFound))
+					mustDelete(ctx, users, &hyperv1.User{}, key(connUser))
+				})
+
+				It("registers runners instance-wide through a connection", func() {
+					inst := conn()
+					Expect(k8sClient.Create(ctx, &hyperv1.Runner{
+						ObjectMeta: metav1.ObjectMeta{Name: connRunner, Namespace: ns},
+						Spec:       hyperv1.RunnerSpec{Replicas: new(int32(1)), Instance: &inst},
+					})).To(Succeed())
+					mustReconcile(ctx, runrs, key(connRunner))
+
+					secret := &corev1.Secret{}
+					Expect(k8sClient.Get(ctx, key(connRunner), secret)).To(Succeed())
+					Expect(secret.Data).To(HaveKeyWithValue(adminTokenKey, Not(BeEmpty())))
+					runner := &hyperv1.Runner{}
+					Expect(k8sClient.Get(ctx, key(connRunner), runner)).To(Succeed())
+					Expect(runner.Status.URL).To(Equal(f.URL))
+					mustDelete(ctx, runrs, &hyperv1.Runner{}, key(connRunner))
+				})
+			})
+
 			Describe("Repo settings", func() {
 				const (
 					gadgets      = "gadgets"
@@ -938,6 +1001,9 @@ func teamID(api *g.Client, org, name string) int64 {
 // mustReconcile reconciles name until the reconciler stops asking to be
 // requeued, failing on any error. Reconcilers that add a finalizer, or wait
 // for a dependency, return early on the first pass.
+// adminTokenKey is the key of the Secrets holding forge tokens.
+const adminTokenKey = "token"
+
 func mustReconcile(ctx context.Context, r reconcile.Reconciler, name types.NamespacedName) {
 	GinkgoHelper()
 	for range 5 {

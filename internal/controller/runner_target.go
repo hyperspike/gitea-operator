@@ -54,10 +54,11 @@ const (
 	offlineStatus = "offline"
 )
 
-// runnerInstance returns spec.instance when it names a Gitea. Runners
-// written before instance was read may carry an empty one.
+// runnerInstance returns spec.instance when it names a Gitea or has a
+// connection. Runners written before instance was read may carry an empty
+// one.
 func runnerInstance(runner *hyperv1.Runner) *hyperv1.InstanceType {
-	if i := runner.Spec.Instance; i != nil && i.Name != "" {
+	if i := runner.Spec.Instance; i != nil && (i.Name != "" || i.Connection != nil) {
 		return i
 	}
 	return nil
@@ -82,9 +83,9 @@ func (s runnerScope) String() string {
 	return "org " + s.org
 }
 
-// key identifies the scope on a forge, for runnerScopeAnnotation.
-func (s runnerScope) key(git *hyperv1.Gitea) string {
-	k := git.Namespace + "/" + git.Name
+// key identifies the scope on the forge at url, for runnerScopeAnnotation.
+func (s runnerScope) key(url string) string {
+	k := url
 	if s.org == "" {
 		return k + ":instance"
 	}
@@ -116,11 +117,10 @@ func (s runnerScope) tokenPaths() (post, get string) {
 	return p, p
 }
 
-// managedRunner is a Runner's forge when the operator manages it: its
-// client, Gitea, and where the runners register.
+// managedRunner is a Runner's forge when the operator talks to its API:
+// its client and where the runners register.
 type managedRunner struct {
 	h     *hyperspikeClient.Client
-	git   *hyperv1.Gitea
 	scope runnerScope
 }
 
@@ -129,22 +129,22 @@ type managedRunner struct {
 // its Ready condition saying why.
 func (r *RunnerReconciler) resolveManagedRunner(ctx context.Context, runner *hyperv1.Runner) (*managedRunner, ctrl.Result, error) {
 	if instance := runnerInstance(runner); instance != nil {
-		h, git, err := hyperspikeClient.Build(ctx, r.Client, instance, runner.Namespace)
+		h, _, err := hyperspikeClient.Build(ctx, r.Client, instance, runner.Namespace)
 		switch {
 		case errors.IsNotFound(err) && giteaGone(ctx, r.Client, *instance, runner.Namespace):
 			markCondition(runner, &runner.Status.Conditions, conditionReady, metav1.ConditionFalse, reasonGiteaNotFound, err.Error())
 			return nil, ctrl.Result{}, nil
 		case err != nil:
 			return nil, ctrl.Result{}, err
-		case h == nil || git == nil:
+		case h == nil:
 			markCondition(runner, &runner.Status.Conditions, conditionReady, metav1.ConditionFalse, reasonGiteaNotReady,
 				fmt.Sprintf("waiting for gitea instance %q to be ready", instance.Name))
 			return nil, waitForGitea(ctx, r.Client, instanceKey(*instance, runner.Namespace)), nil
 		}
-		return &managedRunner{h: h, git: git}, ctrl.Result{}, nil
+		return &managedRunner{h: h}, ctrl.Result{}, nil
 	}
 
-	h, git, org, err := hyperspikeClient.BuildFromOrg(ctx, r.Client, runner.Spec.Org, runner.Namespace)
+	h, _, org, err := hyperspikeClient.BuildFromOrg(ctx, r.Client, runner.Spec.Org, runner.Namespace)
 	if err != nil {
 		// The Org and its Gitea are watched; their creation requeues the
 		// Runner. Another NotFound, such as the Gitea's admin Secret, isn't,
@@ -159,12 +159,12 @@ func (r *RunnerReconciler) resolveManagedRunner(ctx context.Context, runner *hyp
 		}
 		return nil, ctrl.Result{}, err
 	}
-	if h == nil || git == nil {
+	if h == nil {
 		markCondition(runner, &runner.Status.Conditions, conditionReady, metav1.ConditionFalse, reasonGiteaNotReady,
 			fmt.Sprintf("waiting for the gitea instance of org %q to be ready", runner.Spec.Org.Name))
 		return nil, waitForGitea(ctx, r.Client, instanceKey(org.Spec.Instance, org.Namespace)), nil
 	}
-	return &managedRunner{h: h, git: git, scope: runnerScope{org: org.GiteaName()}}, ctrl.Result{}, nil
+	return &managedRunner{h: h, scope: runnerScope{org: org.GiteaName()}}, ctrl.Result{}, nil
 }
 
 // runnerTarget is what the runner pods need to register: the forge's URL,
@@ -179,18 +179,20 @@ type runnerTarget struct {
 	caHash string
 }
 
-// managedTarget is the target of a managed forge: its in-cluster Service,
-// the token Secret the operator keeps, and, with TLS, its CA copied into
-// the Runner's namespace, since the certificate's Secret may be in another.
+// managedTarget is the target of a forge the operator talks to: the URL
+// the operator reaches it at (a managed Gitea's in-cluster Service), the
+// token Secret the operator keeps, and the forge's private CA, if it has
+// one, copied into the Runner's namespace, since the certificate's Secret
+// may be in another.
 func managedTarget(runner *hyperv1.Runner, m *managedRunner) runnerTarget {
 	t := runnerTarget{
-		url: hyperspikeClient.ServiceURL(m.git),
+		url: m.h.URL(),
 		token: corev1.SecretKeySelector{
 			LocalObjectReference: corev1.LocalObjectReference{Name: runner.Name},
 			Key:                  runnerTokenKey,
 		},
 	}
-	if m.git.Spec.TLS {
+	if len(m.h.CA) > 0 {
 		t.ca = &corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{
 			LocalObjectReference: corev1.LocalObjectReference{Name: runnerCAName(runner)},
 		}}

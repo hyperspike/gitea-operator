@@ -4,17 +4,54 @@ import (
 	corev1 "k8s.io/api/core/v1"
 )
 
-// InstanceType refers to a Gitea.
+// InstanceType refers to a Gitea: a Gitea resource by name, or a forge the
+// operator doesn't manage through connection.
+// +kubebuilder:validation:XValidation:rule="!has(self.connection) || ((!has(self.name) || size(self.name) == 0) && !has(self.namespace))",message="set either name and namespace, or connection"
 type InstanceType struct {
-	// name of the Gitea.
-	// +required
-	Name string `json:"name"`
+	// name of the Gitea. Required unless connection is set.
+	// +kubebuilder:validation:MaxLength=253
+	// +optional
+	Name string `json:"name,omitempty"`
 	// namespace of the Gitea. Defaults to the referring object's namespace.
+	// +kubebuilder:validation:MaxLength=63
 	// +optional
 	Namespace string `json:"namespace,omitempty"`
+	// connection reaches a Gitea or Forgejo the operator doesn't deploy,
+	// such as one outside the cluster, through its API with an admin
+	// token. The operator manages users, orgs, repositories and runners in
+	// it as in its own; features that run inside the forge's pod, such as
+	// Auth login sources and backups, aren't available.
+	// +optional
+	Connection *GiteaConnection `json:"connection,omitempty"`
 	// labels is not read.
 	// +optional
 	Labels map[string]string `json:"labels,omitempty"`
+}
+
+// GiteaConnection is how the operator reaches a forge it doesn't deploy.
+// Its Secrets are in the namespace of the resource that holds it.
+type GiteaConnection struct {
+	// url of the forge's web root, such as https://git.example.com, as the
+	// operator reaches it.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=2048
+	// +kubebuilder:validation:Pattern=`^https?://`
+	// +required
+	URL string `json:"url"`
+
+	// tokenSecretRef is the key of a Secret holding an access token of a
+	// site administrator, with the write:admin, write:organization,
+	// write:repository and write:user scopes (all, to manage everything the
+	// operator can). A change applies on the next reconcile, so it can be
+	// rotated in place.
+	// +required
+	TokenSecretRef corev1.SecretKeySelector `json:"tokenSecretRef"`
+
+	// caSecretRef is the key of a Secret holding the PEM CA certificates
+	// that signed the forge's certificate, when they aren't publicly
+	// trusted.
+	// +optional
+	CASecretRef *corev1.SecretKeySelector `json:"caSecretRef,omitempty"`
 }
 
 // UserRef refers to a User.

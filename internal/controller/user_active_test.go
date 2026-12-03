@@ -47,6 +47,7 @@ var _ = Describe("User activation", func() {
 			Spec: hyperspikeiov1.UserSpec{
 				Email:    email,
 				Password: corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: name}, Key: PASSWORD},
+				Instance: hyperspikeiov1.InstanceType{Name: "activation-forge"},
 			},
 		}
 	}
