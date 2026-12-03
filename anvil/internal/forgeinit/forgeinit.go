@@ -61,7 +61,8 @@ func InitDirs(d Dirs) error {
 	// /data/git/.ssh is under /data, so one walk makes both private.
 	if err := walkNoFollow(d.Data, func(path string, info fs.FileInfo) error {
 		if info.Mode()&fs.ModeSymlink == 0 {
-			if err := os.Chmod(path, 0o700); err != nil {
+			// Owner only; files keep the execute bit git hooks need.
+			if err := os.Chmod(path, 0o700); err != nil { // #nosec G302 -- private to the git user; hooks must stay executable
 				return err
 			}
 		}

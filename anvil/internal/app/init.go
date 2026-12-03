@@ -61,7 +61,7 @@ var initCommands = map[string]func(backend.Backend) error{
 // runInit runs an init subcommand and returns the exit code.
 func runInit(name string, b backend.Backend) int {
 	if err := initCommands[name](b); err != nil {
-		slog.Error(name+" failed", slog.String("backend", b.Name()), slog.String("error", err.Error()))
+		slog.Error("init failed", slog.String("command", name), slog.String("backend", b.Name()), slog.String("error", err.Error()))
 		return 1
 	}
 	return 0
