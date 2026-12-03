@@ -177,24 +177,105 @@ spec:
               instance:
                 description: |-
                   instance registers the runners instance-wide on a Gitea, so every
-                  repository on it can use them. An instance with an empty name is
-                  treated as unset.
+                  repository on it can use them. An instance with neither a name nor a
+                  connection is treated as unset.
                 properties:
+                  connection:
+                    description: |-
+                      connection reaches a Gitea or Forgejo the operator doesn't deploy,
+                      such as one outside the cluster, through its API with an admin
+                      token. The operator manages users, orgs, repositories and runners in
+                      it as in its own; features that run inside the forge's pod, such as
+                      Auth login sources and backups, aren't available.
+                    properties:
+                      caSecretRef:
+                        description: |-
+                          caSecretRef is the key of a Secret holding the PEM CA certificates
+                          that signed the forge's certificate, when they aren't publicly
+                          trusted.
+                        properties:
+                          key:
+                            description: The key of the secret to select from.  Must
+                              be a valid secret key.
+                            type: string
+                          name:
+                            default: ""
+                            description: |-
+                              Name of the referent.
+                              This field is effectively required, but due to backwards compatibility is
+                              allowed to be empty. Instances of this type with an empty value here are
+                              almost certainly wrong.
+                              More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                            type: string
+                          optional:
+                            description: Specify whether the Secret or its key must
+                              be defined
+                            type: boolean
+                        required:
+                        - key
+                        type: object
+                        x-kubernetes-map-type: atomic
+                      tokenSecretRef:
+                        description: |-
+                          tokenSecretRef is the key of a Secret holding an access token of a
+                          site administrator, with the write:admin, write:organization,
+                          write:repository and write:user scopes (all, to manage everything the
+                          operator can). A change applies on the next reconcile, so it can be
+                          rotated in place.
+                        properties:
+                          key:
+                            description: The key of the secret to select from.  Must
+                              be a valid secret key.
+                            type: string
+                          name:
+                            default: ""
+                            description: |-
+                              Name of the referent.
+                              This field is effectively required, but due to backwards compatibility is
+                              allowed to be empty. Instances of this type with an empty value here are
+                              almost certainly wrong.
+                              More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                            type: string
+                          optional:
+                            description: Specify whether the Secret or its key must
+                              be defined
+                            type: boolean
+                        required:
+                        - key
+                        type: object
+                        x-kubernetes-map-type: atomic
+                      url:
+                        description: |-
+                          url of the forge's web root, such as https://git.example.com, as the
+                          operator reaches it.
+                        maxLength: 2048
+                        minLength: 1
+                        pattern: ^https?://
+                        type: string
+                    required:
+                    - tokenSecretRef
+                    - url
+                    type: object
                   labels:
                     additionalProperties:
                       type: string
                     description: labels is not read.
                     type: object
                   name:
-                    description: name of the Gitea.
+                    description: name of the Gitea. Required unless connection is
+                      set.
+                    maxLength: 253
                     type: string
                   namespace:
                     description: namespace of the Gitea. Defaults to the referring
                       object's namespace.
+                    maxLength: 63
                     type: string
-                required:
-                - name
                 type: object
+                x-kubernetes-validations:
+                - message: set either name and namespace, or connection
+                  rule: '!has(self.connection) || ((!has(self.name) || size(self.name)
+                    == 0) && !has(self.namespace))'
               labels:
                 description: |-
                   labels the runners offer to jobs' runs-on, each a name and how jobs
@@ -409,8 +490,9 @@ spec:
             - message: userNamespaces requires rootless
               rule: '!has(self.userNamespaces) || !self.userNamespaces || self.rootless'
             - message: set exactly one of org, instance and remote
-              rule: '(has(self.org) ? 1 : 0) + (has(self.instance) && size(self.instance.name)
-                > 0 ? 1 : 0) + (has(self.remote) ? 1 : 0) == 1'
+              rule: '(has(self.org) ? 1 : 0) + (has(self.instance) && ((has(self.instance.name)
+                && size(self.instance.name) > 0) || has(self.instance.connection))
+                ? 1 : 0) + (has(self.remote) ? 1 : 0) == 1'
           status:
             description: status is the observed state of the Runner.
             properties:

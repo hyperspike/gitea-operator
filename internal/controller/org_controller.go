@@ -222,6 +222,10 @@ func (r *orgSync) syncOrgSettings(ctx context.Context, org *hyperv1.Org) error {
 // giteaGone reports whether the Gitea instance has been deleted, as opposed
 // to some other object hclient.Build needs being missing.
 func giteaGone(ctx context.Context, c client.Client, instance hyperv1.InstanceType, ns string) bool {
+	if instance.Connection != nil {
+		// A connection's NotFound is one of its Secrets.
+		return false
+	}
 	err := c.Get(ctx, instanceKey(instance, ns), &hyperv1.Gitea{})
 	return apierrors.IsNotFound(err)
 }
@@ -259,7 +263,7 @@ func orgVisibility(v string) g.VisibleType {
 func (r *orgSync) upsertOrg(org *hyperv1.Org, gitea *hyperv1.Gitea) (created, updated bool, err error) {
 	vis := orgVisibility(org.Spec.Visibility)
 	website := org.Spec.Website
-	if website == "" && gitea.Spec.Ingress.Host != "" {
+	if website == "" && gitea != nil && gitea.Spec.Ingress.Host != "" {
 		website = "https://" + gitea.Spec.Ingress.Host + "/" + org.GiteaName()
 	}
 	want := &g.Organization{

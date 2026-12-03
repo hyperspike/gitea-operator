@@ -69,24 +69,107 @@ spec:
                   instance is the Gitea to back up. It must be in the Backup's namespace
                   and have spec.backup set.
                 properties:
+                  connection:
+                    description: |-
+                      connection reaches a Gitea or Forgejo the operator doesn't deploy,
+                      such as one outside the cluster, through its API with an admin
+                      token. The operator manages users, orgs, repositories and runners in
+                      it as in its own; features that run inside the forge's pod, such as
+                      Auth login sources and backups, aren't available.
+                    properties:
+                      caSecretRef:
+                        description: |-
+                          caSecretRef is the key of a Secret holding the PEM CA certificates
+                          that signed the forge's certificate, when they aren't publicly
+                          trusted.
+                        properties:
+                          key:
+                            description: The key of the secret to select from.  Must
+                              be a valid secret key.
+                            type: string
+                          name:
+                            default: ""
+                            description: |-
+                              Name of the referent.
+                              This field is effectively required, but due to backwards compatibility is
+                              allowed to be empty. Instances of this type with an empty value here are
+                              almost certainly wrong.
+                              More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                            type: string
+                          optional:
+                            description: Specify whether the Secret or its key must
+                              be defined
+                            type: boolean
+                        required:
+                        - key
+                        type: object
+                        x-kubernetes-map-type: atomic
+                      tokenSecretRef:
+                        description: |-
+                          tokenSecretRef is the key of a Secret holding an access token of a
+                          site administrator, with the write:admin, write:organization,
+                          write:repository and write:user scopes (all, to manage everything the
+                          operator can). A change applies on the next reconcile, so it can be
+                          rotated in place.
+                        properties:
+                          key:
+                            description: The key of the secret to select from.  Must
+                              be a valid secret key.
+                            type: string
+                          name:
+                            default: ""
+                            description: |-
+                              Name of the referent.
+                              This field is effectively required, but due to backwards compatibility is
+                              allowed to be empty. Instances of this type with an empty value here are
+                              almost certainly wrong.
+                              More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                            type: string
+                          optional:
+                            description: Specify whether the Secret or its key must
+                              be defined
+                            type: boolean
+                        required:
+                        - key
+                        type: object
+                        x-kubernetes-map-type: atomic
+                      url:
+                        description: |-
+                          url of the forge's web root, such as https://git.example.com, as the
+                          operator reaches it.
+                        maxLength: 2048
+                        minLength: 1
+                        pattern: ^https?://
+                        type: string
+                    required:
+                    - tokenSecretRef
+                    - url
+                    type: object
                   labels:
                     additionalProperties:
                       type: string
                     description: labels is not read.
                     type: object
                   name:
-                    description: name of the Gitea.
+                    description: name of the Gitea. Required unless connection is
+                      set.
+                    maxLength: 253
                     type: string
                   namespace:
                     description: namespace of the Gitea. Defaults to the referring
                       object's namespace.
+                    maxLength: 63
                     type: string
-                required:
-                - name
                 type: object
                 x-kubernetes-validations:
                 - message: instance is immutable
                   rule: self == oldSelf
+                - message: Backups are managed inside the forge's pod, so need a Gitea
+                    the operator deploys
+                  rule: '!has(self.connection)'
+                - message: set either name and namespace, or connection
+                  rule: '!has(self.connection) || ((!has(self.name) || size(self.name)
+                    == 0) && !has(self.namespace))'
             required:
             - instance
             type: object

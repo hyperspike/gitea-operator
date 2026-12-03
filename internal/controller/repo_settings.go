@@ -24,6 +24,7 @@ import (
 	"strings"
 
 	g "code.gitea.io/sdk/gitea"
+	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	hyperv1 "hyperspike.io/gitea-operator/api/v1"
@@ -523,21 +524,33 @@ func repoSecretRefs(obj client.Object) []string {
 	return secretNames(refs...)
 }
 
-// orgSecretRefs lists the Secrets an Org's webhooks and Actions secrets
-// read.
+// orgSecretRefs lists the Secrets an Org's webhooks, Actions secrets and
+// instance connection read.
 func orgSecretRefs(obj client.Object) []string {
 	org, ok := obj.(*hyperv1.Org)
 	if !ok {
 		return nil
 	}
-	return secretNames(append(webhookSecretRefs(org.Spec.Webhooks), actionsSecretRefs(org.Spec.Actions)...)...)
+	refs := append(webhookSecretRefs(org.Spec.Webhooks), actionsSecretRefs(org.Spec.Actions)...)
+	return secretNames(append(refs, connectionSecretRefs(org.Spec.Instance)...)...)
 }
 
-// userSecretRefs lists the Secrets a User's Actions secrets read.
+// userSecretRefs lists the Secrets a User's Actions secrets and instance
+// connection read.
 func userSecretRefs(obj client.Object) []string {
 	user, ok := obj.(*hyperv1.User)
 	if !ok {
 		return nil
 	}
-	return secretNames(actionsSecretRefs(user.Spec.Actions)...)
+	return secretNames(append(actionsSecretRefs(user.Spec.Actions), connectionSecretRefs(user.Spec.Instance)...)...)
+}
+
+// connectionSecretRefs lists the Secrets an instance's connection reads
+// its token and CA from, so a rotated token or a Secret created after the
+// resource applies straight away.
+func connectionSecretRefs(instance hyperv1.InstanceType) []*corev1.SecretKeySelector {
+	if c := instance.Connection; c != nil {
+		return []*corev1.SecretKeySelector{&c.TokenSecretRef, c.CASecretRef}
+	}
+	return nil
 }

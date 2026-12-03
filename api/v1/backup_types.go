@@ -26,6 +26,7 @@ type BackupSpec struct {
 	// and have spec.backup set.
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="instance is immutable"
 	// +required
+	// +kubebuilder:validation:XValidation:rule="!has(self.connection)",message="Backups are managed inside the forge's pod, so need a Gitea the operator deploys"
 	Instance InstanceType `json:"instance"`
 }
 

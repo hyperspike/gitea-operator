@@ -277,3 +277,66 @@ func TestRequestHelpersSendTheToken(t *testing.T) {
 		}
 	}
 }
+
+func connection(url string, ca bool) *hyperv1.InstanceType {
+	conn := &hyperv1.GiteaConnection{
+		URL: url + "/",
+		TokenSecretRef: corev1.SecretKeySelector{
+			LocalObjectReference: corev1.LocalObjectReference{Name: "external"}, Key: "token"},
+	}
+	if ca {
+		conn.CASecretRef = &corev1.SecretKeySelector{
+			LocalObjectReference: corev1.LocalObjectReference{Name: "external-ca"}, Key: "ca.crt"}
+	}
+	return &hyperv1.InstanceType{Connection: conn}
+}
+
+func buildConnection(t *testing.T, instance *hyperv1.InstanceType, objs ...rclient.Object) (*Client, *hyperv1.Gitea, error) {
+	t.Helper()
+	c := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(objs...).Build()
+	return Build(context.Background(), c, instance, testNS)
+}
+
+func TestBuildConnectsWithTheTokenAndCA(t *testing.T) {
+	f := newForgeServer(t)
+	h, git, err := buildConnection(t, connection(f.URL, true),
+		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "external", Namespace: testNS},
+			Data: map[string][]byte{"token": []byte(testToken)}},
+		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "external-ca", Namespace: testNS},
+			Data: map[string][]byte{"ca.crt": f.caPEM()}},
+	)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if git != nil {
+		t.Errorf("a connection has no Gitea resource, got %v", git)
+	}
+	if h.URL() != f.URL {
+		t.Errorf("URL() = %q, want %q without the trailing slash", h.URL(), f.URL)
+	}
+	if got := f.authorizations(); len(got) == 0 || got[0] != "token "+testToken {
+		t.Errorf("the forge saw %v, want the connection's token", got)
+	}
+}
+
+func TestBuildConnectionNeedsItsSecrets(t *testing.T) {
+	f := newForgeServer(t)
+	if _, _, err := buildConnection(t, connection(f.URL, false)); !apierrors.IsNotFound(err) {
+		t.Errorf("no token Secret: got %v, want NotFound", err)
+	}
+	empty := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "external", Namespace: testNS},
+		Data: map[string][]byte{"other": []byte("x")}}
+	if _, _, err := buildConnection(t, connection(f.URL, false), empty); !apierrors.IsNotFound(err) {
+		t.Errorf("no token key: got %v, want NotFound", err)
+	}
+}
+
+func TestBuildConnectionRejectsAnUntrustedCertificate(t *testing.T) {
+	f := newForgeServer(t)
+	_, _, err := buildConnection(t, connection(f.URL, false),
+		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "external", Namespace: testNS},
+			Data: map[string][]byte{"token": []byte(testToken)}})
+	if err == nil || !strings.Contains(err.Error(), "certificate") {
+		t.Errorf("got %v, want an error reaching the forge", err)
+	}
+}

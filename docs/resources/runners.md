@@ -6,7 +6,7 @@ run Actions workflows. They register in one of three places:
 | `spec` | Registered to | Token |
 |--------|---------------|-------|
 | `org` | an `Org`, for its repositories | minted by the operator |
-| `instance` | a whole `Gitea`, for every repository on it | minted by the operator |
+| `instance` | a whole `Gitea`, or an [external instance](external.md) through `connection`, for every repository on it | minted by the operator |
 | `remote` | any forge, such as a Gitea in another cluster | one you mint there |
 
 Set exactly one.
@@ -60,8 +60,9 @@ for instances it deploys.
   pods without registering again.
 - **Config** sets the parts of act_runner's `config.yaml` above, kept in the
   ConfigMap `<runner>-config`; a change rolls the pods.
-- **TLS.** With `spec.tls` on the instance, the operator copies its CA into
-  the ConfigMap `<runner>-ca` in the `Runner`'s namespace, and the runners
+- **TLS.** When the instance's certificate is signed by a private CA (its
+  own with `spec.tls`, or a connection's `caSecretRef`), the operator copies
+  the CA into the ConfigMap `<runner>-ca` in the `Runner`'s namespace, and the runners
   trust it on top of the public CAs, so the `Runner` can be in any
   namespace. A new CA rolls the pods.
 
