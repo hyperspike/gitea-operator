@@ -271,7 +271,17 @@ create CRDs, and read and change only its own; it can't delete any. Wait for
 the operator to be ready before creating resources:
 
 ```sh
-kubectl -n gitea-operator-system rollout status deployment/gitea-operator-controller-manager
+kubectl -n gitea-operator-system rollout status deployment -l control-plane=controller-manager
+```
+
+To move from `install.yaml` to the chart, delete the bundle first, since
+Helm won't adopt the objects it created. Delete the latest release's bundle,
+which names the same objects but has no CRDs, so your Gitea instances stay.
+Don't delete the older bundle you installed: it contains the CRDs, and
+deleting them deletes every Gitea, User, Org and Repo with them.
+
+```sh
+kubectl delete -f https://github.com/hyperspike/gitea-operator/releases/download/$LATEST/install.yaml
 ```
 
 The chart's [values](dist/chart/values.yaml) cover replicas, resources,

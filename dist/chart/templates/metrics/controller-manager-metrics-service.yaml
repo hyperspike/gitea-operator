@@ -17,5 +17,5 @@ spec:
     protocol: TCP
     targetPort: {{ .Values.metrics.port }}
   selector:
-    control-plane: controller-manager
+    {{- include "gitea-operator.selectorLabels" . | nindent 4 }}
 {{- end }}

@@ -50,6 +50,36 @@ Dynamically calculates safe truncation to ensure total name length <= 63 chars.
 {{- end }}
 
 {{/*
+Labels that select the manager's pods. The release name keeps two releases
+in one namespace from selecting each other's pods.
+*/}}
+{{- define "gitea-operator.selectorLabels" -}}
+control-plane: controller-manager
+app.kubernetes.io/name: {{ include "gitea-operator.name" . }}
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end }}
+
+{{/*
+The Secret cert-manager writes the metrics certificate to, named per release.
+*/}}
+{{- define "gitea-operator.metricsCertSecretName" -}}
+{{- include "gitea-operator.resourceName" (dict "suffix" "metrics-server-cert" "context" .) }}
+{{- end }}
+
+{{/*
+Whether the manager runs with --leader-elect: on unless
+manager.leaderElection is false, which is refused with more than one replica
+since the replicas would all reconcile at once. Renders "true" or nothing.
+*/}}
+{{- define "gitea-operator.leaderElect" -}}
+{{- $enabled := or (not (hasKey .Values.manager "leaderElection")) .Values.manager.leaderElection }}
+{{- if and (not $enabled) (gt (int .Values.manager.replicas) 1) }}
+{{- fail "manager.leaderElection=false needs manager.replicas=1: without leader election every replica reconciles at once." }}
+{{- end }}
+{{- if $enabled }}true{{ end }}
+{{- end }}
+
+{{/*
 ServiceAccount name to use.
 When enabled, use the chart's ServiceAccount name.
 When disabled, serviceAccount.name must be set; use "default" to pick the namespace default ServiceAccount.

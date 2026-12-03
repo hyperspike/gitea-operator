@@ -20,7 +20,7 @@ spec:
       protocol: TCP
   podSelector:
     matchLabels:
-      control-plane: controller-manager
+      {{- include "gitea-operator.selectorLabels" . | nindent 6 }}
   policyTypes:
   - Ingress
 {{- end }}

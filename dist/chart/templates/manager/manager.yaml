@@ -26,7 +26,7 @@ spec:
   replicas: {{ .Values.manager.replicas }}
   selector:
     matchLabels:
-      control-plane: controller-manager
+      {{- include "gitea-operator.selectorLabels" . | nindent 6 }}
   template:
     metadata:
       annotations:
@@ -39,10 +39,10 @@ spec:
         {{- end }}
         {{- end }}
       labels:
-        control-plane: controller-manager
+        {{- include "gitea-operator.selectorLabels" . | nindent 8 }}
         {{- with .Values.manager.pod }}
         {{- with .labels }}
-        {{- with omit . "control-plane" }}
+        {{- with omit . "control-plane" "app.kubernetes.io/name" "app.kubernetes.io/instance" }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
         {{- end }}
@@ -79,6 +79,9 @@ spec:
         - --metrics-bind-address=0
         {{- end }}
         - --health-probe-bind-address=:{{ .Values.manager.healthProbe.port }}
+        {{- if include "gitea-operator.leaderElect" . }}
+        - --leader-elect
+        {{- end }}
         {{- range .Values.manager.args }}
         - {{ tpl . $ }}
         {{- end }}
@@ -150,6 +153,6 @@ spec:
             - key: tls.key
               path: tls.key
             optional: false
-            secretName: metrics-server-cert
+            secretName: {{ include "gitea-operator.metricsCertSecretName" . }}
         {{- end }}
 {{- end }}

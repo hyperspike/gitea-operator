@@ -53,7 +53,9 @@ See `README.md` for the user-facing overview.
 - `dist/chart/` — Helm chart. Its templates are generated from `config/helm`
   by `make helm-chart` (Kubebuilder's helm/v2-alpha plugin); `Chart.yaml`,
   `values.yaml`, `NOTES.txt`, `_helpers.tpl` and the ServiceMonitor template
-  are kept across regenerations, so customise those or `config/`.
+  are kept across regenerations, so customise those or `config/`. Edits to
+  the other templates go in `hack/helm-chart-patch.sh`, which `make
+  helm-chart` runs after the plugin.
 
 ## Commands
 

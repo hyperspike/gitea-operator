@@ -175,11 +175,14 @@ build-installer: manifests generate kustomize ## Generate dist/install.yaml (no 
 # The chart's templates are regenerated from config/helm by Kubebuilder's
 # helm/v2-alpha plugin; Chart.yaml, values.yaml, NOTES.txt, _helpers.tpl and
 # the ServiceMonitor template are kept, so customise those (or config/).
+# hack/helm-chart-patch.sh then applies the chart's own edits to the
+# regenerated templates.
 .PHONY: helm-chart
 helm-chart: manifests kustomize kubebuilder ## Regenerate the Helm chart in dist/chart from config/helm.
 	mkdir -p dist
 	$(KUSTOMIZE) build config/helm > dist/chart-manifests.yaml
 	$(KUBEBUILDER) edit --plugins=helm/v2-alpha --manifests=dist/chart-manifests.yaml
+	hack/helm-chart-patch.sh $(HELM_CHART_DIR)
 
 .PHONY: helm-lint
 helm-lint: helm ## Lint the Helm chart and render it with every option on.
@@ -188,6 +191,12 @@ helm-lint: helm ## Lint the Helm chart and render it with every option on.
 	$(HELM) template test $(HELM_CHART_DIR) --set certManager.enabled=true --set prometheus.enabled=true \
 		--set rbac.helpers.enabled=true >/dev/null
 	$(HELM) template test $(HELM_CHART_DIR) --set metrics.enabled=false --set networkPolicy.enabled=false >/dev/null
+	@# Overriding args keeps leader election, which can only be turned off
+	@# with one replica, and prometheus without metrics renders no ServiceMonitor.
+	$(HELM) template test $(HELM_CHART_DIR) --set 'manager.args={--watch-namespaces=git}' | grep -q -- '- --leader-elect'
+	! $(HELM) template test $(HELM_CHART_DIR) --set manager.leaderElection=false >/dev/null 2>&1
+	$(HELM) template test $(HELM_CHART_DIR) --set manager.leaderElection=false --set manager.replicas=1 >/dev/null
+	! $(HELM) template test $(HELM_CHART_DIR) --set metrics.enabled=false --set prometheus.enabled=true | grep -q 'kind: ServiceMonitor'
 
 # CHART_VERSION is the release's chart version: VERSION without its "v".
 CHART_VERSION = $(patsubst v%,%,$(VERSION))
@@ -384,11 +393,16 @@ HELM_EXTRA_ARGS ?=
 
 .PHONY: helm-deploy
 helm-deploy: helm ## Deploy manager to the K8s cluster via Helm. Specify an image with IMG.
-	IMG="$(IMG)"; $(HELM) upgrade --install $(HELM_RELEASE) $(HELM_CHART_DIR) \
+	@# Split IMG into repository and tag: a ":" is a tag only after the last
+	@# "/" (before it, it is a registry port), and a digest stays whole in
+	@# repository, which the chart then uses without a tag.
+	IMG="$(IMG)"; repo="$$IMG"; tag=""; \
+	case "$$IMG" in *@*) ;; *) case "$${IMG##*/}" in *:*) repo="$${IMG%:*}"; tag="$${IMG##*:}";; esac;; esac; \
+	$(HELM) upgrade --install $(HELM_RELEASE) $(HELM_CHART_DIR) \
 		--namespace $(HELM_NAMESPACE) \
 		--create-namespace \
-		--set manager.image.repository=$${IMG%:*} \
-		--set manager.image.tag=$${IMG##*:} \
+		--set manager.image.repository="$$repo" \
+		--set manager.image.tag="$$tag" \
 		--wait \
 		--timeout 5m \
 		$(HELM_EXTRA_ARGS)

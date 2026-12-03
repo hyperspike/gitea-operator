@@ -23,14 +23,23 @@ manager:
     ## Image tag (defaults to Chart.appVersion if not set)
     ##
     # tag: ""
-    pullPolicy: IfNotPresent
+    ## Pull policy. Left unset, Kubernetes pulls the default "latest" tag on
+    ## every start, so a node never runs an old cached build, and pulls a
+    ## release tag only when it is missing.
+    ##
+    # pullPolicy: IfNotPresent
 
-  ## Arguments. To restrict the namespaces the operator watches, add a
+  ## Leader election, so only one replica reconciles at a time. It is set
+  ## apart from args because Helm replaces lists: overriding args keeps it.
+  ## Turning it off needs replicas: 1.
+  ##
+  leaderElection: true
+
+  ## Extra arguments. To restrict the namespaces the operator watches, add a
   ## comma-separated list (the cert-manager namespace is always added):
   ##   - --watch-namespaces=git,default
   ##
-  args:
-    - --leader-elect
+  args: []
 
   ## Health probes.
   ## The manager serves the liveness (/healthz) and readiness (/readyz) endpoints on this port.

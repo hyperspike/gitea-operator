@@ -1,4 +1,5 @@
-{{- if .Values.prometheus.enabled }}
+{{- /* The ServiceMonitor scrapes the metrics Service, which only exists with metrics on. */}}
+{{- if and .Values.prometheus.enabled .Values.metrics.enabled }}
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
@@ -33,14 +34,14 @@ spec:
       {{- if .Values.certManager.enabled }}
       ca:
         secret:
-          name: metrics-server-cert
+          name: {{ include "gitea-operator.metricsCertSecretName" . }}
           key: ca.crt
       cert:
         secret:
-          name: metrics-server-cert
+          name: {{ include "gitea-operator.metricsCertSecretName" . }}
           key: tls.crt
       keySecret:
-        name: metrics-server-cert
+        name: {{ include "gitea-operator.metricsCertSecretName" . }}
         key: tls.key
       {{- else }}
       insecureSkipVerify: true
@@ -48,6 +49,5 @@ spec:
     {{- end }}
   selector:
     matchLabels:
-      app.kubernetes.io/name: {{ include "gitea-operator.name" . }}
-      control-plane: controller-manager
+      {{- include "gitea-operator.selectorLabels" . | nindent 6 }}
 {{- end }}

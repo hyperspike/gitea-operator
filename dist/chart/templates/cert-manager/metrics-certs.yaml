@@ -16,5 +16,5 @@ spec:
   issuerRef:
     kind: Issuer
     name: {{ include "gitea-operator.resourceName" (dict "suffix" "selfsigned-issuer" "context" $) }}
-  secretName: metrics-server-cert
+  secretName: {{ include "gitea-operator.metricsCertSecretName" . }}
 {{- end }}
