@@ -190,14 +190,14 @@ func (r *GiteaReconciler) markRestored(gitea *hyperv1.Gitea) {
 
 // addRestoreContainer puts the anvil init container that restores the backup
 // into the pod, after init-app-ini has written app.ini (the database and
-// object storage settings anvil connects with) and before configure-gitea
-// migrates the database and creates the admin user.
+// object storage settings anvil connects with) and before migrate brings the
+// restored database up to the forge's schema.
 func addRestoreContainer(gitea *hyperv1.Gitea, spec *corev1.PodSpec, src *hyperv1.BackupDestination) {
 	c := corev1.Container{
 		Name:  restoreContainer,
 		Image: anvilImage(gitea),
 		Env: env(map[string]string{
-			"HOME":                   "/data/gitea/git",
+			homeEnv:                  gitHome,
 			"TMPDIR":                 "/tmp/gitea",
 			"ANVIL_RESTORE_BUCKET":   src.Bucket,
 			"ANVIL_RESTORE_PATH":     src.Path,
@@ -205,14 +205,14 @@ func addRestoreContainer(gitea *hyperv1.Gitea, spec *corev1.PodSpec, src *hyperv
 			"ANVIL_RESTORE_REGION":   src.Region,
 		}),
 		VolumeMounts: volumes(nil),
-		Command:      []string{"/manager", "restore"},
+		Command:      []string{anvilBinary, "restore"},
 		SecurityContext: &corev1.SecurityContext{
 			RunAsUser:                nonRootID(),
 			AllowPrivilegeEscalation: new(false),
-			Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+			Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{dropAll}},
 		},
 	}
-	at := slices.IndexFunc(spec.InitContainers, func(c corev1.Container) bool { return c.Name == "configure-gitea" })
+	at := slices.IndexFunc(spec.InitContainers, func(c corev1.Container) bool { return c.Name == migrateContainer })
 	if at < 0 {
 		at = len(spec.InitContainers)
 	}

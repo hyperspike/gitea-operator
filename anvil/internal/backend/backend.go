@@ -98,7 +98,23 @@ type Backend interface {
 	// under that name, and would use the old settings if a source with the
 	// same name were created again.
 	DeleteOAuth2Source(ctx context.Context, name string) (SourceChange, error)
+
+	// NewSecrets generates the secrets a new app.ini needs (the internal
+	// token, secret key and JWT secrets), as GITEA__section__KEY settings
+	// in the form EnvironmentToConfig takes.
+	NewSecrets() ([]string, error)
+	// ApplyConfig sets each GITEA__section__KEY=value setting in the app.ini
+	// at path, creating the file when it's missing, the way the forge's own
+	// environment-to-ini does. Later settings win.
+	ApplyConfig(path string, settings []string) error
+	// EnsureAdmin creates username as an active admin with password, or,
+	// when the user exists, makes it an admin, sets its password and clears
+	// must_change_password. The database schema must already be migrated.
+	EnsureAdmin(ctx context.Context, username, password string) error
 }
+
+// AdminEmail is the email address the admin account is created with.
+const AdminEmail = "gitea@local.domain"
 
 // SourceChange says what EnsureOAuth2Source wrote.
 type SourceChange struct {

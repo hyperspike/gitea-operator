@@ -116,10 +116,7 @@ if err != nil && errors.IsNotFound(err) {
 
 ### Configuration & Secrets
 
-**Gitea Configuration**: Split across three secrets in [internal/controller/gitea_controller.go](internal/controller/gitea_controller.go):
-- `{name}-init`: Init container scripts
-- `{name}-config`: env2ini configuration script
-- `{name}-inline-config`: INI section overrides (cache, database, server, etc.)
+**Gitea Configuration**: `{name}-inline-config` holds the INI section overrides (cache, server, storage, etc.). anvil's init subcommands (`init-dirs`, `env-to-ini`, `configure`) prepare the data volume, write `app.ini` from it and the `GITEA__` variables, and create the admin; the forge image only runs `gitea migrate` ([internal/controller/gitea_init.go](internal/controller/gitea_init.go)).
 
 **Admin Credentials**: Stored in `{name}-admin` secret with `username`, `password`, and `token` (token generated post-deployment)
 

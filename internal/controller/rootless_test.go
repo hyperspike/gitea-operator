@@ -97,8 +97,11 @@ var _ = Describe("rootless", func() {
 				Expect(c.SecurityContext.ReadOnlyRootFilesystem).To(HaveValue(BeTrue()), c.Name)
 				Expect(c.SecurityContext.Capabilities.Drop).To(ConsistOf(corev1.Capability("ALL")), c.Name)
 				Expect(c.SecurityContext.Capabilities.Add).To(BeEmpty(), c.Name)
-				if c.Name != anvilContainer {
+				// anvil runs the sidecar and every init container but migrate.
+				if c.Name == Gitea || c.Name == migrateContainer {
 					Expect(c.Image).To(Equal(gitea.Spec.Image+"-rootless"), c.Name)
+				} else {
+					Expect(c.Image).To(Equal(anvilImage(gitea)), c.Name)
 				}
 			}
 		})

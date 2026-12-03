@@ -106,7 +106,7 @@ func applyRestricted(pod *corev1.PodSpec, openShift bool) {
 				RunAsNonRoot:             new(true),
 				AllowPrivilegeEscalation: new(false),
 				ReadOnlyRootFilesystem:   new(true),
-				Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+				Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{dropAll}},
 			}
 		}
 	}

@@ -17,70 +17,105 @@ limitations under the License.
 package controller
 
 import (
-	"os"
-	"os/exec"
-	"path/filepath"
-	"strings"
+	"context"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
+
+	hyperv1 "hyperspike.io/gitea-operator/api/v1"
 )
 
-// fakeGiteaCLI is a gitea CLI stand-in: it lists ADMINS as admin users and
-// appends each other invocation's arguments, one per line, to CALLS.
-const fakeGiteaCLI = `#!/usr/bin/env bash
-if [ "$1 $2 $3" = "admin user list" ]; then
-	echo "ID   Username     Email                IsActive IsAdmin"
-	for u in $ADMINS; do echo "1    $u   gitea@local.domain   true     true"; done
-	exit 0
-fi
-printf '%s\n' "$@" >> "$CALLS"
-echo "--" >> "$CALLS"
-`
-
-var _ = Describe("configure-gitea script", func() {
-	// run executes the script with admins already in Gitea and returns the
-	// gitea invocations it made, each as its argument list.
-	run := func(admins string) [][]string {
-		if _, err := exec.LookPath("bash"); err != nil {
-			Skip("bash is not available")
+var _ = Describe("init containers", func() {
+	gitea := func(image string) *hyperv1.Gitea {
+		return &hyperv1.Gitea{
+			ObjectMeta: metav1.ObjectMeta{Name: "forge", Namespace: "default"},
+			Spec:       hyperv1.GiteaSpec{Image: image},
 		}
-		dir := GinkgoT().TempDir()
-		Expect(os.WriteFile(filepath.Join(dir, "gitea"), []byte(fakeGiteaCLI), 0o700)).To(Succeed())
-		script := filepath.Join(dir, "configure_gitea.sh")
-		Expect(os.WriteFile(script, []byte(configureGiteaScript), 0o600)).To(Succeed())
-		calls := filepath.Join(dir, "calls")
-
-		cmd := exec.Command("bash", script)
-		cmd.Env = append(os.Environ(),
-			"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"),
-			"CALLS="+calls,
-			"ADMINS="+admins,
-			"GITEA_ADMIN_USERNAME=gitea",
-			"GITEA_ADMIN_PASSWORD=p@ss word",
-		)
-		out, err := cmd.CombinedOutput()
-		Expect(err).NotTo(HaveOccurred(), string(out))
-
-		b, err := os.ReadFile(calls)
-		Expect(err).NotTo(HaveOccurred())
-		blocks := strings.Split(strings.TrimSuffix(string(b), "--\n"), "--\n")
-		invocations := make([][]string, 0, len(blocks))
-		for _, block := range blocks {
-			invocations = append(invocations, strings.Split(strings.TrimSuffix(block, "\n"), "\n"))
-		}
-		return invocations
 	}
 
-	It("creates a missing admin with the Secret's password", func() {
-		want := append(strings.Fields("admin user create --admin --username gitea --password"),
-			"p@ss word", "--email", "gitea@local.domain", "--must-change-password=false")
-		Expect(run("")).To(ContainElement(want))
+	for _, img := range []string{"gitea/gitea:1.27.3", "codeberg.org/forgejo/forgejo:17.0.2"} {
+		It("runs everything but the migration in anvil for "+img, func() {
+			g := gitea(img)
+			cs := initContainers(g)
+			names := make([]string, 0, len(cs))
+			for _, c := range cs {
+				names = append(names, c.Name)
+			}
+			Expect(names).To(Equal([]string{initDirsContainer, initAppIniContainer, migrateContainer, configureContainer}))
+
+			for _, c := range cs {
+				if c.Name == migrateContainer {
+					// The forge's own binary, run directly: no shell.
+					Expect(c.Image).To(Equal(img))
+					Expect(c.Command).To(Equal([]string{"gitea", "migrate"}))
+					continue
+				}
+				Expect(c.Image).To(Equal(anvilImage(g)), c.Name)
+				Expect(c.Command[0]).To(Equal("/manager"), c.Name)
+			}
+			Expect(containerNamed(cs, initDirsContainer).Command).To(Equal([]string{"/manager", "init-dirs"}))
+			Expect(containerNamed(cs, initAppIniContainer).Command).To(Equal([]string{"/manager", "env-to-ini"}))
+			Expect(containerNamed(cs, configureContainer).Command).To(Equal([]string{"/manager", "configure"}))
+		})
+	}
+
+	It("runs init-directories as root, to hand the volume to the git user, and the rest as git", func() {
+		cs := initContainers(gitea("gitea/gitea:1.27.3"))
+		Expect(*containerNamed(cs, initDirsContainer).SecurityContext.RunAsUser).To(BeZero())
+		for _, name := range []string{initAppIniContainer, migrateContainer, configureContainer} {
+			Expect(containerNamed(cs, name).SecurityContext.RunAsUser).To(Equal(nonRootID()), name)
+		}
 	})
 
-	It("resets an existing admin's password to exactly the Secret's", func() {
-		want := append(strings.Fields("admin user change-password --username gitea --password"),
-			"p@ss word", "--must-change-password=false")
-		Expect(run("gitea")).To(ContainElement(want))
+	It("mounts the inline config only where app.ini is written", func() {
+		cs := initContainers(gitea("gitea/gitea:1.27.3"))
+		for _, c := range cs {
+			mounts := make([]string, 0, len(c.VolumeMounts))
+			for _, m := range c.VolumeMounts {
+				mounts = append(mounts, m.Name)
+			}
+			if c.Name == initAppIniContainer {
+				Expect(mounts).To(ContainElement("inline-config-sources"))
+			} else {
+				Expect(mounts).NotTo(ContainElement("inline-config-sources"), c.Name)
+			}
+		}
+	})
+})
+
+var _ = Describe("deleteStaleInitSecrets", func() {
+	ctx := context.Background()
+	const giteaName = "stale-init-test"
+	initKey := types.NamespacedName{Name: giteaName + "-init", Namespace: DEFAULT}
+	configKey := types.NamespacedName{Name: giteaName + "-config", Namespace: DEFAULT}
+
+	AfterEach(func() {
+		cleanup(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: initKey.Name, Namespace: DEFAULT}})
+		cleanup(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: configKey.Name, Namespace: DEFAULT}})
+		cleanup(ctx, &hyperv1.Gitea{ObjectMeta: metav1.ObjectMeta{Name: giteaName, Namespace: DEFAULT}})
+	})
+
+	It("deletes the script Secrets the Gitea controls and leaves others alone", func() {
+		newGitea(ctx, giteaName)
+		gitea := mustGetGitea(ctx, types.NamespacedName{Name: giteaName, Namespace: DEFAULT})
+		r := &GiteaReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(10)}
+		Expect(r.upsertSecret(ctx, gitea, initKey.Name, map[string]string{"init_directory_structure.sh": "#!/bin/bash"}, false)).To(Succeed())
+		Expect(k8sClient.Create(ctx, &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: configKey.Name, Namespace: DEFAULT},
+			StringData: map[string]string{"mine": "yes"},
+		})).To(Succeed())
+
+		Expect(r.deleteStaleInitSecrets(ctx, gitea)).To(Succeed())
+		err := k8sClient.Get(ctx, initKey, &corev1.Secret{})
+		Expect(apierrors.IsNotFound(err)).To(BeTrue(), "the operator's -init Secret is deleted")
+		Expect(k8sClient.Get(ctx, configKey, &corev1.Secret{})).To(Succeed(), "a Secret the Gitea doesn't control is kept")
+
+		Expect(r.deleteStaleInitSecrets(ctx, gitea)).To(Succeed(), "nothing left to delete")
 	})
 })

@@ -503,7 +503,7 @@ func rootlessRunnerPod(runner *hyperv1.Runner, common []corev1.EnvVar) corev1.Po
 		SeccompProfile:           &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeUnconfined},
 		AppArmorProfile:          &corev1.AppArmorProfile{Type: corev1.AppArmorProfileTypeUnconfined},
 		Capabilities: &corev1.Capabilities{
-			Drop: []corev1.Capability{"ALL"},
+			Drop: []corev1.Capability{dropAll},
 			Add:  []corev1.Capability{"SETUID", "SETGID"},
 		},
 	}

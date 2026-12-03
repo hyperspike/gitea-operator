@@ -16,91 +16,131 @@ limitations under the License.
 
 package controller
 
-// ConfigureGiteaScript returns the configure-gitea init container's script,
-// for tests that run it against a real forge.
-func ConfigureGiteaScript() string { return configureGiteaScript }
+import (
+	"context"
 
-// configureGiteaScript runs in the configure-gitea init container. It
-// migrates the database and creates the admin account from the <name>-admin
-// Secret, or resets its password to the Secret's on every start.
-const configureGiteaScript = `#!/usr/bin/env bash
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 
-set -euo pipefail
+	hyperv1 "hyperspike.io/gitea-operator/api/v1"
+)
 
-echo '==== BEGIN GITEA CONFIGURATION ===='
+// The init containers that prepare the forge pod, in the order they run. The
+// anvil image runs all but migrate, so the forge image needs no shell or
+// tools beyond its own binary.
+const (
+	// initDirsContainer creates the data volume's directories and, in a
+	// rootful pod, gives the volume to the git user.
+	initDirsContainer = "init-directories"
+	// initAppIniContainer writes app.ini from the <gitea>-inline-config
+	// Secret and the GITEA__ variables.
+	initAppIniContainer = "init-app-ini"
+	// migrateContainer migrates the database with the forge's own binary, so
+	// the schema always matches the forge's version. A restore runs before
+	// it.
+	migrateContainer = "migrate"
+	// configureContainer creates the admin account from the <gitea>-admin
+	// Secret, or resets its password to the Secret's on every start.
+	configureContainer = "configure-gitea"
+)
 
-{ # try
-	gitea migrate
-} || { # catch
-	echo "Gitea migrate might fail due to database connection...This init-container will try again in a few seconds"
-	exit 1
+const (
+	// anvilBinary is anvil's entrypoint in its image.
+	anvilBinary = "/manager"
+	// homeEnv names the home directory variable; gitHome is the git user's
+	// home on the data volume.
+	homeEnv = "HOME"
+	gitHome = "/data/gitea/git"
+	// dropAll drops every capability.
+	dropAll corev1.Capability = "ALL"
+)
+
+// initContainers returns the forge pod's init containers. Rootless pods
+// replace their security contexts (applyRestricted).
+func initContainers(gitea *hyperv1.Gitea) []corev1.Container {
+	// anvil's image runs as a user of its own; the init containers act as
+	// the git user the forge runs as.
+	asGit := &corev1.SecurityContext{
+		RunAsUser:                nonRootID(),
+		AllowPrivilegeEscalation: new(false),
+		Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{dropAll}},
+	}
+	return []corev1.Container{
+		{
+			Name:         initDirsContainer,
+			Env:          env(nil),
+			Image:        anvilImage(gitea),
+			VolumeMounts: volumes(nil),
+			Command:      []string{anvilBinary, "init-dirs"},
+			// Root, to give a volume a previous pod or image left to root
+			// to the git user.
+			SecurityContext: &corev1.SecurityContext{RunAsUser: new(int64(0))},
+		},
+		{
+			Name:            initAppIniContainer,
+			Env:             env(nil),
+			Image:           anvilImage(gitea),
+			VolumeMounts:    volumes(map[string]string{"inline-config-sources": "/env-to-ini-mounts/inlines/"}),
+			Command:         []string{anvilBinary, "env-to-ini"},
+			SecurityContext: asGit.DeepCopy(),
+		},
+		{
+			Name:         migrateContainer,
+			Env:          env(map[string]string{homeEnv: gitHome}),
+			Image:        image(gitea),
+			VolumeMounts: volumes(nil),
+			// Forgejo's image ships gitea as an alias of its binary.
+			Command:         []string{"gitea", "migrate"},
+			SecurityContext: &corev1.SecurityContext{RunAsUser: nonRootID()},
+		},
+		{
+			Name:            configureContainer,
+			Env:             env(map[string]string{homeEnv: gitHome}),
+			Image:           anvilImage(gitea),
+			VolumeMounts:    volumes(nil),
+			Command:         []string{anvilBinary, "configure"},
+			SecurityContext: asGit.DeepCopy(),
+		},
+	}
 }
 
-function test_redis_connection() {
-	local RETRY=0
-	local MAX=30
-
-	echo 'Wait for redis to become available...'
-	until [ "${RETRY}" -ge "${MAX}" ]; do
-		nc -vz -w2 gitea-redis-cluster-headless.default.svc.cluster.local 6379 && break
-		RETRY=$[${RETRY}+1]
-		echo "...not ready yet (${RETRY}/${MAX})"
-	done
-
-	if [ "${RETRY}" -ge "${MAX}" ]; then
-		echo "Redis not reachable after '${MAX}' attempts!"
-		exit 1
-	fi
+// containerNamed returns the container called name in list, or nil.
+func containerNamed(list []corev1.Container, name string) *corev1.Container {
+	for i := range list {
+		if list[i].Name == name {
+			return &list[i]
+		}
+	}
+	return nil
 }
 
-# test_redis_connection
+// staleInitSecrets held the init containers' bash scripts before anvil ran
+// them.
+var staleInitSecrets = []string{"-init", "-config"}
 
-function configure_admin_user() {
-	local full_admin_list=$(gitea admin user list --admin)
-	local actual_user_table=''
-
-	# We might have distorted output due to warning logs, so we have to detect the actual user table by its headline and trim output above that line
-	local regex="(.*)(ID[[:space:]]+Username[[:space:]]+Email[[:space:]]+IsActive.*)"
-	if [[ "${full_admin_list}" =~ $regex ]]; then
-		actual_user_table=$(echo "${BASH_REMATCH[2]}" | tail -n+2) # tail'ing to drop the table headline
-	else
-		# This code block should never be reached, as long as the output table header remains the same.
-		# If this code block is reached, the regex doesn't match anymore and we probably have to adjust this script.
-
-		echo "ERROR: 'configure_admin_user' was not able to determine the current list of admin users."
-		echo "       Please review the output of 'gitea admin user list --admin' shown below."
-		echo "       If you think it is an issue with the Helm Chart provisioning, file an issue at https://gitea.com/gitea/helm-chart/issues."
-		echo "DEBUG: Output of 'gitea admin user list --admin'"
-		echo "--"
-		echo "${full_admin_list}"
-		echo "--"
-		exit 1
-	fi
-
-	local ACCOUNT_ID=$(echo "${actual_user_table}" | grep -E "[[:space:]]+${GITEA_ADMIN_USERNAME}[[:space:]]+" | awk -F " " "{printf \$1}")
-	if [[ -z "${ACCOUNT_ID}" ]]; then
-		echo "No admin user '${GITEA_ADMIN_USERNAME}' found. Creating now..."
-		gitea admin user create --admin --username "${GITEA_ADMIN_USERNAME}" --password "${GITEA_ADMIN_PASSWORD}" --email "gitea@local.domain" --must-change-password=false
-		echo '...created.'
-	else
-		echo "Admin account '${GITEA_ADMIN_USERNAME}' already exist. Running update to sync password..."
-		gitea admin user change-password --username "${GITEA_ADMIN_USERNAME}" --password "${GITEA_ADMIN_PASSWORD}" --must-change-password=false
-		echo '...password sync done.'
-	fi
+// deleteStaleInitSecrets deletes the init script Secrets an earlier version
+// of the operator created for this Gitea.
+func (r *GiteaReconciler) deleteStaleInitSecrets(ctx context.Context, gitea *hyperv1.Gitea) error {
+	for _, suffix := range staleInitSecrets {
+		s := &corev1.Secret{}
+		err := r.Get(ctx, types.NamespacedName{Name: gitea.Name + suffix, Namespace: gitea.Namespace}, s)
+		if apierrors.IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !metav1.IsControlledBy(s, gitea) {
+			continue
+		}
+		if err := client.IgnoreNotFound(r.Delete(ctx, s)); err != nil {
+			return err
+		}
+		log.FromContext(ctx).Info("deleted the init script Secret anvil replaced", "secret", s.Name)
+	}
+	return nil
 }
-
-configure_admin_user
-
-function configure_ldap() {
-        echo 'no ldap configuration... skipping.'
-}
-
-configure_ldap
-
-function configure_oauth() {
-        echo 'no oauth configuration... skipping.'
-}
-
-configure_oauth
-
-echo '==== END GITEA CONFIGURATION ===='`
