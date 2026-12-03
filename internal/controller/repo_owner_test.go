@@ -122,7 +122,7 @@ var _ = Describe("Repo owner Gitea calls", func() {
 			})
 			defer f.Close()
 
-			Expect(ensureRepo(ctx, f.client(), alice, repo("things", true))).To(Succeed())
+			Expect(ensureRepo(ctx, f.client(), alice, repo("things", true), nil)).To(Succeed())
 
 			w := f.writes()
 			Expect(w).To(HaveLen(1))
@@ -139,7 +139,7 @@ var _ = Describe("Repo owner Gitea calls", func() {
 			})
 			defer f.Close()
 
-			Expect(ensureRepo(ctx, f.client(), acme, repo("", false))).To(Succeed())
+			Expect(ensureRepo(ctx, f.client(), acme, repo("", false), nil)).To(Succeed())
 
 			w := f.writes()
 			Expect(w).To(HaveLen(1))
@@ -156,7 +156,7 @@ var _ = Describe("Repo owner Gitea calls", func() {
 			r := repo("", false)
 			r.Spec.Mirror = &hyperspikeiov1.MirrorSpec{RemoteURL: "https://example.com/widgets.git"}
 
-			Expect(ensureRepo(ctx, f.client(), alice, r)).To(Succeed())
+			Expect(ensureRepo(ctx, f.client(), alice, r, nil)).To(Succeed())
 
 			w := f.writes()
 			Expect(w).To(HaveLen(2))
@@ -185,7 +185,7 @@ var _ = Describe("Repo owner Gitea calls", func() {
 				})
 				defer f.Close()
 
-				Expect(ensureRepo(ctx, f.client(), alice, mirrored())).To(Succeed())
+				Expect(ensureRepo(ctx, f.client(), alice, mirrored(), nil)).To(Succeed())
 				w := f.writes()
 				Expect(w).To(HaveLen(1))
 				Expect(w[0].route).To(Equal("POST " + mirrors))
@@ -198,7 +198,7 @@ var _ = Describe("Repo owner Gitea calls", func() {
 				})
 				defer f.Close()
 
-				Expect(ensureRepo(ctx, f.client(), alice, mirrored())).To(Succeed())
+				Expect(ensureRepo(ctx, f.client(), alice, mirrored(), nil)).To(Succeed())
 				Expect(f.writes()).To(BeEmpty())
 			})
 
@@ -212,7 +212,7 @@ var _ = Describe("Repo owner Gitea calls", func() {
 				})
 				defer f.Close()
 
-				Expect(ensureRepo(ctx, f.client(), alice, mirrored())).To(MatchError(ContainSubstring("mirror refused")))
+				Expect(ensureRepo(ctx, f.client(), alice, mirrored(), nil)).To(MatchError(ContainSubstring("mirror refused")))
 			})
 		})
 
@@ -222,7 +222,7 @@ var _ = Describe("Repo owner Gitea calls", func() {
 			})
 			defer f.Close()
 
-			Expect(ensureRepo(ctx, f.client(), alice, repo("things", true))).To(Succeed())
+			Expect(ensureRepo(ctx, f.client(), alice, repo("things", true), nil)).To(Succeed())
 			Expect(f.writes()).To(BeEmpty())
 		})
 
@@ -233,7 +233,7 @@ var _ = Describe("Repo owner Gitea calls", func() {
 			})
 			defer f.Close()
 
-			Expect(ensureRepo(ctx, f.client(), alice, repo("new", true))).To(Succeed())
+			Expect(ensureRepo(ctx, f.client(), alice, repo("new", true), nil)).To(Succeed())
 
 			w := f.writes()
 			Expect(w).To(HaveLen(1))
@@ -249,7 +249,7 @@ var _ = Describe("Repo owner Gitea calls", func() {
 			})
 			defer f.Close()
 
-			Expect(ensureRepo(ctx, f.client(), alice, repo("new", true))).To(Succeed())
+			Expect(ensureRepo(ctx, f.client(), alice, repo("new", true), nil)).To(Succeed())
 
 			w := f.writes()
 			Expect(w).To(HaveLen(1))
@@ -265,7 +265,7 @@ var _ = Describe("Repo owner Gitea calls", func() {
 			r := repo("things", false)
 			r.Spec.Archived = true
 
-			Expect(ensureRepo(ctx, f.client(), alice, r)).To(Succeed())
+			Expect(ensureRepo(ctx, f.client(), alice, r, nil)).To(Succeed())
 			Expect(f.writes()).To(HaveLen(1))
 			Expect(setFields(f.writes()[0].body)).To(Equal(map[string]any{"archived": true}))
 
@@ -274,7 +274,7 @@ var _ = Describe("Repo owner Gitea calls", func() {
 				patchWidgets: {http.StatusOK, g.Repository{Name: testRepoName}},
 			})
 			defer f2.Close()
-			Expect(ensureRepo(ctx, f2.client(), alice, repo("things", false))).To(Succeed())
+			Expect(ensureRepo(ctx, f2.client(), alice, repo("things", false), nil)).To(Succeed())
 			Expect(setFields(f2.writes()[0].body)).To(Equal(map[string]any{"archived": false}))
 		})
 
@@ -287,7 +287,7 @@ var _ = Describe("Repo owner Gitea calls", func() {
 			r := repo("", false)
 			r.Spec.Archived = true
 
-			Expect(ensureRepo(ctx, f.client(), alice, r)).To(Succeed())
+			Expect(ensureRepo(ctx, f.client(), alice, r, nil)).To(Succeed())
 			w := f.writes()
 			Expect(w).To(HaveLen(2))
 			Expect(w[1].route).To(Equal(patchWidgets))
@@ -303,7 +303,7 @@ var _ = Describe("Repo owner Gitea calls", func() {
 			r.Name = "acme-docs"
 			r.Spec.Name = "docs"
 
-			Expect(ensureRepo(ctx, f.client(), acme, r)).To(Succeed())
+			Expect(ensureRepo(ctx, f.client(), acme, r, nil)).To(Succeed())
 			w := f.writes()
 			Expect(w).To(HaveLen(1))
 			Expect(w[0].body).To(HaveKeyWithValue("name", "docs"))
@@ -318,7 +318,7 @@ var _ = Describe("Repo owner Gitea calls", func() {
 			})
 			defer f.Close()
 
-			Expect(ensureRepo(ctx, f.client(), alice, repo("", false))).NotTo(Succeed())
+			Expect(ensureRepo(ctx, f.client(), alice, repo("", false), nil)).NotTo(Succeed())
 			Expect(f.writes()).To(BeEmpty())
 		})
 	})

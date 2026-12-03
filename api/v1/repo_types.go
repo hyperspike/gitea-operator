@@ -17,6 +17,7 @@ limitations under the License.
 package v1
 
 import (
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -70,6 +71,63 @@ type RepoSpec struct {
 	// +optional
 	Mirror *MirrorSpec `json:"push_mirror,omitempty"`
 
+	// topics of the repository. While the list is non-empty the
+	// repository's topics are exactly these; emptying it removes the topics
+	// the operator set.
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=25
+	// +kubebuilder:validation:items:MaxLength=35
+	// +kubebuilder:validation:items:Pattern=`^[a-z0-9][a-z0-9-]*$`
+	// +optional
+	Topics []string `json:"topics,omitempty"`
+
+	// collaborators are users given access to the repository. While the
+	// list is non-empty the repository's collaborators are exactly these,
+	// and others are removed; emptying it removes the ones the operator
+	// added.
+	// +listType=map
+	// +listMapKey=user
+	// +kubebuilder:validation:MaxItems=256
+	// +optional
+	Collaborators []RepoCollaborator `json:"collaborators,omitempty"`
+
+	// branchProtections are branch protection rules. The operator removes
+	// the rules it created once the spec drops them.
+	// +listType=map
+	// +listMapKey=rule
+	// +kubebuilder:validation:MaxItems=64
+	// +optional
+	BranchProtections []BranchProtection `json:"branchProtections,omitempty"`
+
+	// deployKeys are SSH keys with access to this repository alone. A key
+	// can't be edited in the forge, so changing one replaces it. The
+	// operator removes the keys it created once the spec drops them.
+	// +listType=map
+	// +listMapKey=title
+	// +kubebuilder:validation:MaxItems=64
+	// +optional
+	DeployKeys []DeployKey `json:"deployKeys,omitempty"`
+
+	// webhooks deliver the repository's events. Hooks the operator didn't
+	// create are left alone.
+	// +listType=map
+	// +listMapKey=url
+	// +kubebuilder:validation:MaxItems=64
+	// +optional
+	Webhooks []Webhook `json:"webhooks,omitempty"`
+
+	// labels are issue and pull request labels. Labels are matched by name;
+	// the operator removes the ones it created once the spec drops them.
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MaxItems=256
+	// +optional
+	Labels []Label `json:"labels,omitempty"`
+
+	// actions sets the repository's Actions secrets and variables.
+	// +optional
+	Actions *ActionsSpec `json:"actions,omitempty"`
+
 	// user owns the repository. Set user or org.
 	// +optional
 	User *UserRef `json:"user,omitempty"`
@@ -103,6 +161,188 @@ type MirrorSpec struct {
 	Password string `json:"password,omitempty"`
 }
 
+// RepoCollaborator is a user with access to a repository.
+type RepoCollaborator struct {
+	// user is the forge username, which for a User is its metadata.name.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=40
+	// +required
+	User string `json:"user"`
+
+	// permission the user has: read, write or admin.
+	// +kubebuilder:validation:Enum=read;write;admin
+	// +kubebuilder:default:=write
+	// +optional
+	Permission string `json:"permission,omitempty"`
+}
+
+// BranchProtection is a branch protection rule.
+type BranchProtection struct {
+	// rule is the branch name, or a glob such as release/*, the rule
+	// protects. It can't change: a new rule is a new entry.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=255
+	// +required
+	Rule string `json:"rule"`
+
+	// enablePush allows pushing to matching branches. Without it changes
+	// land only through pull requests.
+	// +optional
+	EnablePush bool `json:"enablePush,omitempty"`
+
+	// pushAllowlistUsers limits pushing, when enablePush is set, to these
+	// users.
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=256
+	// +kubebuilder:validation:items:MaxLength=40
+	// +optional
+	PushAllowlistUsers []string `json:"pushAllowlistUsers,omitempty"`
+
+	// pushAllowlistTeams limits pushing, when enablePush is set, to members
+	// of these teams of the owning org.
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=256
+	// +kubebuilder:validation:items:MaxLength=255
+	// +optional
+	PushAllowlistTeams []string `json:"pushAllowlistTeams,omitempty"`
+
+	// requiredApprovals is the number of approving reviews a pull request
+	// needs to merge.
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=100
+	// +optional
+	RequiredApprovals int64 `json:"requiredApprovals,omitempty"`
+
+	// enableStatusCheck requires statusCheckContexts to pass before merging.
+	// +optional
+	EnableStatusCheck bool `json:"enableStatusCheck,omitempty"`
+
+	// statusCheckContexts are the commit status contexts, or globs, that
+	// must pass.
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:items:MaxLength=255
+	// +optional
+	StatusCheckContexts []string `json:"statusCheckContexts,omitempty"`
+
+	// dismissStaleApprovals dismisses approvals when new commits are pushed.
+	// +optional
+	DismissStaleApprovals bool `json:"dismissStaleApprovals,omitempty"`
+
+	// blockOnRejectedReviews blocks merging while a review requests changes.
+	// +optional
+	BlockOnRejectedReviews bool `json:"blockOnRejectedReviews,omitempty"`
+
+	// blockOnOutdatedBranch blocks merging a pull request behind its base.
+	// +optional
+	BlockOnOutdatedBranch bool `json:"blockOnOutdatedBranch,omitempty"`
+
+	// requireSignedCommits rejects unsigned or unverified commits.
+	// +optional
+	RequireSignedCommits bool `json:"requireSignedCommits,omitempty"`
+
+	// protectedFilePatterns are semicolon-separated globs of files that
+	// can't be changed by a push, even when pushing is allowed.
+	// +kubebuilder:validation:MaxLength=1024
+	// +optional
+	ProtectedFilePatterns string `json:"protectedFilePatterns,omitempty"`
+}
+
+// DeployKey is an SSH key with access to one repository.
+// +kubebuilder:validation:XValidation:rule="has(self.publicKey) != has(self.publicKeySecretRef)",message="set one of publicKey and publicKeySecretRef"
+type DeployKey struct {
+	// title of the key in the forge.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=50
+	// +required
+	Title string `json:"title"`
+
+	// readOnly keeps the key from pushing. Defaults to true.
+	// +optional
+	ReadOnly *bool `json:"readOnly,omitempty"`
+
+	// publicKey is the key in OpenSSH authorized_keys format.
+	// +kubebuilder:validation:MaxLength=16384
+	// +optional
+	PublicKey string `json:"publicKey,omitempty"`
+
+	// publicKeySecretRef is the key of a Secret, in the same namespace,
+	// holding the public key, such as one written next to its private key.
+	// +optional
+	PublicKeySecretRef *corev1.SecretKeySelector `json:"publicKeySecretRef,omitempty"`
+}
+
+// Label is an issue and pull request label.
+type Label struct {
+	// name of the label.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=50
+	// +required
+	Name string `json:"name"`
+
+	// color of the label, as a hex RGB value such as #ee0701.
+	// +kubebuilder:validation:Pattern=`^#?[0-9a-fA-F]{6}$`
+	// +kubebuilder:validation:MaxLength=7
+	// +required
+	Color string `json:"color"`
+
+	// description of the label.
+	// +kubebuilder:validation:MaxLength=200
+	// +optional
+	Description string `json:"description,omitempty"`
+
+	// exclusive makes the label exclusive within its scope: an issue can
+	// have one label named scope/*.
+	// +optional
+	Exclusive bool `json:"exclusive,omitempty"`
+}
+
+// RepoManagedStatus records what the operator created in the forge for a
+// repository, so it can remove what the spec drops.
+type RepoManagedStatus struct {
+	// topics the operator set.
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=25
+	// +kubebuilder:validation:items:MaxLength=35
+	// +optional
+	Topics []string `json:"topics,omitempty"`
+
+	// collaborators the operator added.
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=256
+	// +kubebuilder:validation:items:MaxLength=40
+	// +optional
+	Collaborators []string `json:"collaborators,omitempty"`
+
+	// branchProtections are the rules the operator created.
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:items:MaxLength=255
+	// +optional
+	BranchProtections []string `json:"branchProtections,omitempty"`
+
+	// deployKeys are the titles of the keys the operator created.
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:items:MaxLength=50
+	// +optional
+	DeployKeys []string `json:"deployKeys,omitempty"`
+
+	// webhooks the operator created.
+	// +listType=map
+	// +listMapKey=url
+	// +kubebuilder:validation:MaxItems=64
+	// +optional
+	Webhooks []WebhookStatus `json:"webhooks,omitempty"`
+
+	// labels the operator created.
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=256
+	// +kubebuilder:validation:items:MaxLength=50
+	// +optional
+	Labels []string `json:"labels,omitempty"`
+}
+
 // RepoStatus defines the observed state of Repo
 type RepoStatus struct {
 	// provisioned is true once the repository exists in the forge.
@@ -110,6 +350,16 @@ type RepoStatus struct {
 	// and will be removed in a later release.
 	// +optional
 	Provisioned bool `json:"provisioned,omitempty"`
+
+	// managed records the topics, collaborators, branch protections,
+	// deploy keys, webhooks and labels the operator created.
+	// +optional
+	Managed *RepoManagedStatus `json:"managed,omitempty"`
+
+	// actions records the Actions secrets and variables the operator
+	// created.
+	// +optional
+	Actions *ActionsStatus `json:"actions,omitempty"`
 
 	// conditions report the repository's state. "Ready" is True once it exists in the forge and matches the spec,
 	// and False, with a reason, while it waits for its Gitea instance or

@@ -7,6 +7,23 @@ metadata:
   name: repo-sample
 spec:
   private: true
+  topics: [infra, terraform]
+  branchProtections:
+  - rule: main
+    requiredApprovals: 1
+    dismissStaleApprovals: true
+  labels:
+  - name: bug
+    color: "#ee0701"
+  actions:
+    variables:
+    - name: REGISTRY
+      value: ghcr.io/hyperspike
+  # webhooks and Actions secrets read Secrets in the Repo's namespace:
+  # webhooks:
+  # - url: https://ci.example.com/hook
+  #   events: [push, pull_request]
+  #   secretRef: {name: hook, key: secret}
   org:
     name: test
 ---

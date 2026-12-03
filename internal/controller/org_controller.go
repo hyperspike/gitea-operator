@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -155,6 +156,11 @@ func (r *OrgReconciler) reconcileOrg(ctx context.Context, org *hyperv1.Org) (ctr
 	// The org is ready whatever happens to its teams, so repos owned by it
 	// can proceed even if a team is waiting on a missing user.
 	org.Status.Provisioned = true
+	if err := s.syncOrgSettings(ctx, org); err != nil {
+		r.warn(org, "SyncFailed", "Sync", err.Error())
+		r.setCondition(org, conditionReady, metav1.ConditionFalse, reasonSyncFailed, err.Error())
+		return ctrl.Result{}, err
+	}
 	r.setCondition(org, conditionReady, metav1.ConditionTrue, reasonSynced, "org exists in Gitea and matches the spec")
 
 	mapped, err := r.groupMappedTeams(ctx, org)
@@ -189,6 +195,15 @@ func (r *OrgReconciler) reconcileOrg(ctx context.Context, org *hyperv1.Org) (ctr
 	r.setCondition(org, conditionTeamsSynced, metav1.ConditionTrue, reasonSynced,
 		fmt.Sprintf("%d team(s) in sync", len(org.Spec.Teams)))
 	return ctrl.Result{}, nil
+}
+
+// syncOrgSettings applies the org's webhooks and Actions settings.
+func (r *orgSync) syncOrgSettings(ctx context.Context, org *hyperv1.Org) error {
+	name := org.GiteaName()
+	return errors.Join(
+		syncWebhooks(ctx, r.Client, org.Namespace, orgHooks{h: r.h.Client, org: name}, org.Spec.Webhooks, &org.Status.Webhooks),
+		syncActions(ctx, r.Client, org.Namespace, orgActions{h: r.h.Client, org: name}, org.Spec.Actions, &org.Status.Actions),
+	)
 }
 
 // giteaGone reports whether the Gitea instance has been deleted, as opposed
@@ -576,7 +591,11 @@ func compare(fetch, req *g.Organization) bool {
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *OrgReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewControllerManagedBy(mgr).
+	b, err := watchSecretRefs(mgr, ctrl.NewControllerManagedBy(mgr), &hyperv1.Org{}, &hyperv1.OrgList{}, orgSecretRefs)
+	if err != nil {
+		return err
+	}
+	return b.
 		For(&hyperv1.Org{}).
 		// An Auth's groupTeamMap decides which teams' members are left to
 		// group sync.

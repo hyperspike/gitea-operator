@@ -51,6 +51,19 @@ type OrgSpec struct {
 	// +optional
 	Teams []Team `json:"teams,omitempty"`
 
+	// webhooks deliver the events of every repository in the org. Hooks the
+	// operator didn't create are left alone.
+	// +listType=map
+	// +listMapKey=url
+	// +kubebuilder:validation:MaxItems=64
+	// +optional
+	Webhooks []Webhook `json:"webhooks,omitempty"`
+
+	// actions sets the org's Actions secrets and variables, which every
+	// repository in the org can use.
+	// +optional
+	Actions *ActionsSpec `json:"actions,omitempty"`
+
 	// visibility of the organization: public, limited or private. Anything
 	// else is private.
 	// +optional
@@ -67,6 +80,18 @@ type OrgStatus struct {
 	// and will be removed in a later release.
 	// +optional
 	Provisioned bool `json:"provisioned,omitempty"`
+
+	// webhooks the operator created.
+	// +listType=map
+	// +listMapKey=url
+	// +kubebuilder:validation:MaxItems=64
+	// +optional
+	Webhooks []WebhookStatus `json:"webhooks,omitempty"`
+
+	// actions records the Actions secrets and variables the operator
+	// created.
+	// +optional
+	Actions *ActionsStatus `json:"actions,omitempty"`
 
 	// conditions report the state of the org in Gitea. "Ready" is True once
 	// the org exists and matches the spec; "TeamsSynced" is True once every

@@ -10,6 +10,10 @@ spec:
   password:
     name: demo-password
     key: password
+  # Written to the Secret demo-ci-token, under "token".
+  tokens:
+  - name: ci
+    scopes: [read:repository]
   instance:
     name: gitea
 ---

@@ -105,7 +105,8 @@ func (r *RepoReconciler) reconcileRepo(ctx context.Context, repo *hyperv1.Repo) 
 		}
 	}
 
-	err = ensureRepo(ctx, h.Client, owner, repo)
+	settings := &repoSettings{c: r.Client, h: h.Client, owner: owner.name, name: repo.GiteaName(), repo: repo}
+	err = ensureRepo(ctx, h.Client, owner, repo, func() error { return settings.sync(ctx) })
 	if err == nil {
 		repo.Status.Provisioned = true
 	}
@@ -123,8 +124,19 @@ func (r *RepoReconciler) removeFinalizer(ctx context.Context, repo *hyperv1.Repo
 
 // ensureRepo creates owner/repo in Gitea if it does not exist, and otherwise
 // brings its description, visibility and archived state in line with the
-// spec, sending only the fields that differ.
-func ensureRepo(ctx context.Context, h *g.Client, owner repoOwner, repo *hyperv1.Repo) error {
+// spec, sending only the fields that differ. settings, when set, applies
+// the rest of the spec (repoSettings); like the push mirror, it runs while
+// the repository is writable: before archiving it, or after unarchiving it.
+func ensureRepo(ctx context.Context, h *g.Client, owner repoOwner, repo *hyperv1.Repo, settings func() error) error {
+	extras := func() error {
+		if err := ensurePushMirror(h, owner, repo.GiteaName(), repo.Spec.Mirror); err != nil {
+			return err
+		}
+		if settings == nil {
+			return nil
+		}
+		return settings()
+	}
 	logger := log.FromContext(ctx)
 	name := repo.GiteaName()
 
@@ -142,7 +154,7 @@ func ensureRepo(ctx context.Context, h *g.Client, owner repoOwner, repo *hyperv1
 		// An archived repository is read-only, so the push mirror is set up
 		// before archiving it, or after unarchiving it.
 		if repo.Spec.Archived {
-			if err := ensurePushMirror(h, owner, name, repo.Spec.Mirror); err != nil {
+			if err := extras(); err != nil {
 				return err
 			}
 			return edit()
@@ -150,7 +162,7 @@ func ensureRepo(ctx context.Context, h *g.Client, owner repoOwner, repo *hyperv1
 		if err := edit(); err != nil {
 			return err
 		}
-		return ensurePushMirror(h, owner, name, repo.Spec.Mirror)
+		return extras()
 	}
 	if resp == nil || resp.StatusCode != http.StatusNotFound {
 		return err
@@ -171,7 +183,7 @@ func ensureRepo(ctx context.Context, h *g.Client, owner repoOwner, repo *hyperv1
 	}); err != nil {
 		return err
 	}
-	if err := ensurePushMirror(h, owner, name, repo.Spec.Mirror); err != nil {
+	if err := extras(); err != nil {
 		return err
 	}
 	// A repository can't be created archived; archive it once it exists, after
@@ -237,7 +249,11 @@ func repoEdits(existing *g.Repository, repo *hyperv1.Repo) (g.EditRepoOption, bo
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *RepoReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewControllerManagedBy(mgr).
+	b, err := watchSecretRefs(mgr, ctrl.NewControllerManagedBy(mgr), &hyperv1.Repo{}, &hyperv1.RepoList{}, repoSecretRefs)
+	if err != nil {
+		return err
+	}
+	return b.
 		For(&hyperv1.Repo{}).
 		Watches(&hyperv1.User{}, reposForOwner(mgr.GetClient(), listRepos), readinessChanged).
 		Watches(&hyperv1.Org{}, reposForOwner(mgr.GetClient(), listRepos), readinessChanged).
