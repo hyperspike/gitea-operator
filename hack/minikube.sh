@@ -1,7 +1,8 @@
 #!/bin/sh
 
 export CILIUM_CLI_MODE=classic
-export SCRIPT_DIR=$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )
+# $0, not BASH_SOURCE, and no &>: /bin/sh may be dash, where neither works.
+export SCRIPT_DIR=$( cd -- "$( dirname -- "$0" )" >/dev/null 2>&1 && pwd )
 
 
 bootcluster_linux() {
@@ -106,6 +107,8 @@ data:
 	minikube kubectl  -p $name --  apply -f .cni-$name.yaml
 	minikube node add -p $name
 	minikube node add -p $name
+	# PVCs on the worker nodes aren't writable by rootless pods without this.
+	minikube kubectl -p $name -- apply -f ${SCRIPT_DIR}/storage.yaml
 	# sleep 15 #@TODO build a watch loop
 }
 
