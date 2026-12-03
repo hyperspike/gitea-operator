@@ -41,7 +41,9 @@ Gitea 1.20 or Forgejo 11, whose databases anvil can't drive.
 the field that owns it; see [keys the operator owns](gitea/configuration.md#keys-the-operator-owns).
 
 **The admin password changed back.** anvil keeps the site administrator's
-password matching `<name>-admin`. Change the Secret, not the web UI.
+password matching `<name>-admin` and logs a warning when it resets it.
+Change the Secret, not the web UI; the new password applies within a minute
+or two, as the kubelet refreshes the mounted Secret.
 
 **Collaborators or topics disappear.** On a `Repo`, `collaborators` and
 `topics` are exact while their lists are non-empty: ones added in the web UI

@@ -68,9 +68,9 @@ func (l *Local) reconcileAdminPassword() error {
 	if username == "" {
 		return fmt.Errorf("GITEA_ADMIN_USERNAME is not set")
 	}
-	password := os.Getenv("GITEA_ADMIN_PASSWORD")
-	if password == "" {
-		return fmt.Errorf("GITEA_ADMIN_PASSWORD is not set")
+	password, err := adminPassword()
+	if err != nil {
+		return err
 	}
 	if err := l.backend.InitDB(l.ctx); err != nil {
 		return err
@@ -84,8 +84,29 @@ func (l *Local) reconcileAdminPassword() error {
 	if err := l.backend.SetUserPassword(l.ctx, username, password); err != nil {
 		return err
 	}
-	slog.Info("updated admin password", slog.String("username", sanitizeInput(username))) // #nosec G706 - sanitizeInput is used to prevent log injection
+	slog.Warn("reset the admin password to the one in its Secret; change the Secret, not the forge",
+		slog.String("username", sanitizeInput(username))) // #nosec G706 - sanitizeInput is used to prevent log injection
 	return nil
+}
+
+// adminPassword reads the admin password from GITEA_ADMIN_PASSWORD_FILE, a
+// mounted Secret the kubelet updates in place, so a change to the Secret
+// applies without restarting the pod. GITEA_ADMIN_PASSWORD, read once when
+// the container starts, is the fallback.
+func adminPassword() (string, error) {
+	if path := os.Getenv("GITEA_ADMIN_PASSWORD_FILE"); path != "" {
+		b, err := os.ReadFile(path) // #nosec G304 G703 - the path is the operator's mount
+		if err == nil && strings.TrimSpace(string(b)) != "" {
+			return strings.TrimSpace(string(b)), nil
+		}
+		if err != nil && !os.IsNotExist(err) {
+			return "", fmt.Errorf("reading %s: %w", path, err)
+		}
+	}
+	if password := os.Getenv("GITEA_ADMIN_PASSWORD"); password != "" {
+		return password, nil
+	}
+	return "", fmt.Errorf("GITEA_ADMIN_PASSWORD is not set")
 }
 
 func (l *Local) validateAdminPassword(username, password string) error {

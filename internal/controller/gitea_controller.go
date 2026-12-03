@@ -1631,6 +1631,13 @@ func (r *GiteaReconciler) upsertSecret(ctx context.Context, gitea *hyperv1.Gitea
 	return nil
 }
 
+// adminVolume mounts the admin's password into the anvil sidecar, at
+// adminMountPath.
+const (
+	adminVolume    = "admin"
+	adminMountPath = "/etc/anvil/admin"
+)
+
 // dataVolume is the name of the persistent volume Gitea and the runners
 // keep their state on.
 const dataVolume = "data"
@@ -2074,7 +2081,22 @@ func (r *GiteaReconciler) upsertGiteaSts(ctx context.Context, gitea *hyperv1.Git
 	inits := sts.Spec.Template.Spec.InitContainers
 	configure := containerNamed(inits, configureContainer)
 	configure.Env = append(configure.Env, admins...)
-	sts.Spec.Template.Spec.Containers[1].Env = append(sts.Spec.Template.Spec.Containers[1].Env, admins...)
+	// The sidecar keeps the admin's password matching the Secret. It reads
+	// it from a mount, which the kubelet updates in place, so changing the
+	// Secret applies without rolling the pod; the env var is the fallback.
+	anvil := &sts.Spec.Template.Spec.Containers[1]
+	anvil.Env = append(anvil.Env, admins...)
+	anvil.Env = append(anvil.Env, corev1.EnvVar{Name: "GITEA_ADMIN_PASSWORD_FILE", Value: adminMountPath + "/" + PASSWORD})
+	anvil.VolumeMounts = append(anvil.VolumeMounts, corev1.VolumeMount{Name: adminVolume, MountPath: adminMountPath, ReadOnly: true})
+	sts.Spec.Template.Spec.Volumes = append(sts.Spec.Template.Spec.Volumes, corev1.Volume{
+		Name: adminVolume,
+		VolumeSource: corev1.VolumeSource{
+			Secret: &corev1.SecretVolumeSource{
+				SecretName: gitea.Name + "-admin",
+				Items:      []corev1.KeyToPath{{Key: PASSWORD, Path: PASSWORD}},
+			},
+		},
+	})
 	if gitea.Spec.TLS {
 		sts.Spec.Template.Spec.Volumes = append(sts.Spec.Template.Spec.Volumes, corev1.Volume{
 			Name: TLS,
