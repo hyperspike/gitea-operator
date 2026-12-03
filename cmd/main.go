@@ -261,6 +261,24 @@ func main() {
 		setupLog.Error(err, "unable to create controller", "controller", "Runner")
 		os.Exit(1)
 	}
+	if err = (&controller.WoodpeckerReconciler{
+		Client:    mgr.GetClient(),
+		Scheme:    mgr.GetScheme(),
+		Recorder:  mgr.GetEventRecorder("gitea-woodpecker-controller"),
+		OpenShift: openShift,
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "Woodpecker")
+		os.Exit(1)
+	}
+	if err = (&controller.WoodpeckerAgentReconciler{
+		Client:    mgr.GetClient(),
+		Scheme:    mgr.GetScheme(),
+		Recorder:  mgr.GetEventRecorder("gitea-woodpecker-agent-controller"),
+		OpenShift: openShift,
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "WoodpeckerAgent")
+		os.Exit(1)
+	}
 	if err = (&controller.AuthReconciler{
 		Client: mgr.GetClient(),
 		Scheme: mgr.GetScheme(),

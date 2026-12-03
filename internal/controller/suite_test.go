@@ -77,6 +77,9 @@ var _ = BeforeSuite(func() {
 			filepath.Join(moduleDir("sigs.k8s.io/gateway-api"), "config", "crd", "standard"),
 			// Certificates for spec.tls and spec.gateway.certificate.
 			filepath.Join(moduleDir("github.com/cert-manager/cert-manager"), "deploy", "crds", "cert-manager.io_certificates.yaml"),
+			// The databases and roles a Woodpecker keeps on a Gitea's cluster.
+			filepath.Join(moduleDir("github.com/cloudnative-pg/cloudnative-pg"), "config", "crd", "bases", "postgresql.cnpg.io_databases.yaml"),
+			filepath.Join(moduleDir("github.com/cloudnative-pg/cloudnative-pg"), "config", "crd", "bases", "postgresql.cnpg.io_databaseroles.yaml"),
 		},
 		ErrorIfCRDPathMissing: true,
 	}

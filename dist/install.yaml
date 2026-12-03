@@ -244,26 +244,7 @@ rules:
   - ""
   resources:
   - persistentvolumeclaims
-  verbs:
-  - get
-  - list
-  - patch
-  - update
-  - watch
-- apiGroups:
-  - ""
-  resources:
   - pods
-  verbs:
-  - delete
-  - get
-  - list
-  - patch
-  - update
-  - watch
-- apiGroups:
-  - ""
-  resources:
   - secrets
   - serviceaccounts
   - services
@@ -275,6 +256,12 @@ rules:
   - patch
   - update
   - watch
+- apiGroups:
+  - ""
+  resources:
+  - pods/log
+  verbs:
+  - get
 - apiGroups:
   - ""
   - events.k8s.io
@@ -310,6 +297,8 @@ rules:
   - repoes.hyperspike.io
   - runners.hyperspike.io
   - users.hyperspike.io
+  - woodpeckeragents.hyperspike.io
+  - woodpeckers.hyperspike.io
   resources:
   - customresourcedefinitions
   verbs:
@@ -318,6 +307,7 @@ rules:
 - apiGroups:
   - apps
   resources:
+  - deployments
   - statefulsets
   verbs:
   - create
@@ -373,6 +363,8 @@ rules:
   - runners
   - users
   - valkeys
+  - woodpeckeragents
+  - woodpeckers
   verbs:
   - create
   - delete
@@ -392,6 +384,8 @@ rules:
   - repoes/finalizers
   - runners/finalizers
   - users/finalizers
+  - woodpeckeragents/finalizers
+  - woodpeckers/finalizers
   verbs:
   - update
 - apiGroups:
@@ -405,6 +399,8 @@ rules:
   - repoes/status
   - runners/status
   - users/status
+  - woodpeckeragents/status
+  - woodpeckers/status
   verbs:
   - get
   - patch
@@ -465,6 +461,18 @@ rules:
   - delete
   - get
   - list
+  - watch
+- apiGroups:
+  - postgresql.cnpg.io
+  resources:
+  - databaseroles
+  - databases
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - update
   - watch
 - apiGroups:
   - rbac.authorization.k8s.io
@@ -791,6 +799,106 @@ rules:
   - hyperspike.io
   resources:
   - users/status
+  verbs:
+  - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: gitea-operator
+  name: gitea-operator-woodpecker-editor-role
+rules:
+- apiGroups:
+  - hyperspike.io
+  resources:
+  - woodpeckers
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - hyperspike.io
+  resources:
+  - woodpeckers/status
+  verbs:
+  - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: gitea-operator
+  name: gitea-operator-woodpecker-viewer-role
+rules:
+- apiGroups:
+  - hyperspike.io
+  resources:
+  - woodpeckers
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - hyperspike.io
+  resources:
+  - woodpeckers/status
+  verbs:
+  - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: gitea-operator
+  name: gitea-operator-woodpeckeragent-editor-role
+rules:
+- apiGroups:
+  - hyperspike.io
+  resources:
+  - woodpeckeragents
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - hyperspike.io
+  resources:
+  - woodpeckeragents/status
+  verbs:
+  - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: gitea-operator
+  name: gitea-operator-woodpeckeragent-viewer-role
+rules:
+- apiGroups:
+  - hyperspike.io
+  resources:
+  - woodpeckeragents
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - hyperspike.io
+  resources:
+  - woodpeckeragents/status
   verbs:
   - get
 ---

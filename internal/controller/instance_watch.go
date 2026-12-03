@@ -79,6 +79,9 @@ func readiness(obj client.Object) string {
 		return fmt.Sprint(o.Status.Provisioned, readyStatus(o.Status.Conditions))
 	case *hyperv1.Org:
 		return fmt.Sprint(o.Status.Provisioned, readyStatus(o.Status.Conditions))
+	case *hyperv1.Woodpecker:
+		// Agents read the server's address and agent secret from status.
+		return fmt.Sprint(o.Status.GRPCAddress, o.Status.AgentSecretName, readyStatus(o.Status.Conditions))
 	}
 	return ""
 }

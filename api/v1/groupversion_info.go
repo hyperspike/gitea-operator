@@ -15,8 +15,8 @@ limitations under the License.
 */
 
 // Package v1 contains the hyperspike.io/v1 API: Gitea and Forgejo instances,
-// their backups, and the users, orgs, repositories, runners and login sources
-// in them.
+// their backups, the users, orgs, repositories, runners and login sources
+// in them, and Woodpecker CI servers and agents for them.
 // +kubebuilder:object:generate=true
 // +groupName=hyperspike.io
 package v1
@@ -47,6 +47,8 @@ func addKnownTypes(scheme *runtime.Scheme) error {
 		&Repo{}, &RepoList{},
 		&Runner{}, &RunnerList{},
 		&User{}, &UserList{},
+		&Woodpecker{}, &WoodpeckerList{},
+		&WoodpeckerAgent{}, &WoodpeckerAgentList{},
 	)
 
 	metav1.AddToGroupVersion(scheme, SchemeGroupVersion)

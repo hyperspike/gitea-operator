@@ -1,0 +1,23 @@
+# A Woodpecker CI server for the sample Gitea, which needs
+# spec.postgres.provider: cnpg and CloudNativePG 1.30+.
+apiVersion: hyperspike.io/v1
+kind: Woodpecker
+metadata:
+  name: ci
+spec:
+  instance:
+    name: gitea
+  url: https://ci.local
+  open: true
+  ingress: {}
+---
+apiVersion: hyperspike.io/v1
+kind: WoodpeckerAgent
+metadata:
+  name: ci-agents
+spec:
+  woodpecker:
+    name: ci
+  replicas: 1
+  pipelines:
+    readWriteMany: false

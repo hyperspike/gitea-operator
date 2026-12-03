@@ -42,6 +42,7 @@ Kubernetes resources.
 | [Actions secrets and variables](resources/actions.md) | `Repo`, `Org` and `User` `spec.actions` |
 | [Actions runners](resources/runners.md) | `Runner` |
 | [Single sign-on](resources/auth.md) | `Auth` |
+| [Woodpecker CI](resources/woodpecker.md) | `Woodpecker`, `WoodpeckerAgent` |
 | [External instances](resources/external.md) | `instance.connection` on `User`, `Org` and `Runner` |
 
 ## Reference

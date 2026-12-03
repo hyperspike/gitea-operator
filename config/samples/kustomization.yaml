@@ -8,4 +8,5 @@ resources:
 - v1_auth.yaml
 - v1_migraterepo.yaml
 - v1_backup.yaml
+- woodpecker.yaml
 # +kubebuilder:scaffold:manifestskustomizesamples

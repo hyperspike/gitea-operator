@@ -50,10 +50,13 @@ mirrors, migrations and webhooks. They need a CNI that enforces them.
 
 | Port | Accepts |
 |------|---------|
-| Gitea HTTP | `ingressFrom`, runners (pods labelled `hyperspike.io/role: runner`, any namespace), the operator's namespace, `clientsFrom` |
+| Gitea HTTP | `ingressFrom`, runners (pods labelled `hyperspike.io/role: runner`, any namespace), Woodpecker servers (`hyperspike.io/role: woodpecker`, any namespace), the operator's namespace, `clientsFrom` |
 | Gitea SSH | runners and `clientsFrom`; plus `ingressFrom` with `gateway.ssh`, or everyone with `externalSSH` |
-| Postgres, Valkey | Gitea, their own cluster's pods, `operatorsFrom` |
+| Postgres, Valkey | Gitea, their own cluster's pods, `operatorsFrom`; Postgres also Woodpecker servers |
 | Metrics (with `prometheus`) | `metricsFrom` |
+
+Woodpecker's workflow pods clone over Gitea's HTTP port and aren't
+labelled by the operator; admit their namespace with `clientsFrom`.
 
 `ingressFrom` defaults by ingress class: the `ingress-nginx` namespace for
 `nginx`, and namespaces labelled `network.openshift.io/policy-group: ingress`

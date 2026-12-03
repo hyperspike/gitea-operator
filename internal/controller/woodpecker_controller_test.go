@@ -1,0 +1,379 @@
+/*
+Copyright 2026 Dan Molik.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package controller
+
+import (
+	"context"
+	"net/http"
+	"strings"
+
+	g "code.gitea.io/sdk/gitea"
+	cnpgv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+
+	hyperspikeiov1 "hyperspike.io/gitea-operator/api/v1"
+	hclient "hyperspike.io/gitea-operator/internal/client"
+)
+
+const testWoodpeckerURL = "https://ci.example.com"
+
+var _ = Describe("Woodpecker", func() {
+	ctx := context.Background()
+	key := types.NamespacedName{Name: "ci", Namespace: DEFAULT}
+	const giteaName = "wp-gitea"
+	newWoodpecker := func(spec hyperspikeiov1.WoodpeckerSpec) *hyperspikeiov1.Woodpecker {
+		return &hyperspikeiov1.Woodpecker{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace}, Spec: spec}
+	}
+	instance := &hyperspikeiov1.InstanceType{Name: giteaName}
+	reconciler := func() *WoodpeckerReconciler {
+		return &WoodpeckerReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(100)}
+	}
+
+	AfterEach(func() {
+		cleanup(ctx, &hyperspikeiov1.Woodpecker{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace}})
+		cleanup(ctx, &hyperspikeiov1.Gitea{ObjectMeta: metav1.ObjectMeta{Name: giteaName, Namespace: DEFAULT}})
+		for _, obj := range []client.Object{&cnpgv1.Database{}, &cnpgv1.DatabaseRole{}, &corev1.Secret{}} {
+			Expect(k8sClient.DeleteAllOf(ctx, obj, client.InNamespace(DEFAULT),
+				client.HasLabels{woodpeckerOwnerLabel})).To(Succeed())
+		}
+		cleanup(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: key.Name + "-db", Namespace: DEFAULT}})
+		cleanup(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: key.Name + "-oauth", Namespace: DEFAULT}})
+	})
+
+	It("validates its spec", func() {
+		for spec, msg := range map[*hyperspikeiov1.WoodpeckerSpec]string{
+			{URL: testWoodpeckerURL}: "exactly one of instance and org",
+			{URL: testWoodpeckerURL, Instance: instance, Org: &hyperspikeiov1.OrgRef{Name: testOrgName}}: "exactly one of instance and org",
+			{URL: "https://ci.example.com/path", Instance: instance}:                                     "spec.url",
+			{URL: testWoodpeckerURL, Instance: &hyperspikeiov1.InstanceType{Connection: &hyperspikeiov1.GiteaConnection{
+				URL: "https://git.example.com", TokenSecretRef: corev1.SecretKeySelector{Key: runnerTokenKey}}}}: "a Gitea the operator deploys",
+		} {
+			Expect(k8sClient.Create(ctx, newWoodpecker(*spec))).To(MatchError(ContainSubstring(msg)))
+		}
+	})
+
+	It("waits while its Gitea is not ready", func() {
+		newGitea(ctx, giteaName)
+		Expect(k8sClient.Create(ctx, newWoodpecker(hyperspikeiov1.WoodpeckerSpec{URL: testWoodpeckerURL, Instance: instance}))).To(Succeed())
+		res, err := reconciler().Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		wp := &hyperspikeiov1.Woodpecker{}
+		Expect(k8sClient.Get(ctx, key, wp)).To(Succeed())
+		expectWaiting(res, err, wp.Status.Conditions, reasonGiteaNotReady)
+		Expect(wp.Finalizers).To(ContainElement(woodpeckerFinalizer))
+	})
+
+	It("keeps its database and role on the Gitea's cluster, and removes them with it", func() {
+		git := &hyperspikeiov1.Gitea{ObjectMeta: metav1.ObjectMeta{Name: giteaName, Namespace: DEFAULT},
+			Spec: hyperspikeiov1.GiteaSpec{Postgres: hyperspikeiov1.PostgresSpec{Provider: Cnpg}}}
+		Expect(k8sClient.Create(ctx, git)).To(Succeed())
+		wp := newWoodpecker(hyperspikeiov1.WoodpeckerSpec{URL: testWoodpeckerURL, Instance: instance})
+		Expect(k8sClient.Create(ctx, wp)).To(Succeed())
+		r := reconciler()
+
+		ready, err := r.upsertWoodpeckerDatabase(ctx, wp, git)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ready).To(BeFalse())
+		Expect(meta.FindStatusCondition(wp.Status.Conditions, conditionReady).Reason).To(Equal("DatabaseNotReady"))
+
+		pgName, objName := woodpeckerDBName(wp)
+		Expect(pgName).To(HavePrefix("woodpecker_"))
+		objKey := types.NamespacedName{Name: objName, Namespace: DEFAULT}
+		role := &cnpgv1.DatabaseRole{}
+		Expect(k8sClient.Get(ctx, objKey, role)).To(Succeed())
+		Expect(role.Spec.Name).To(Equal(pgName))
+		Expect(role.Spec.Login).To(BeTrue())
+		Expect(role.Spec.ClusterRef.Name).To(Equal(giteaName + "-db"))
+		Expect(role.Spec.ReclaimPolicy).To(Equal(cnpgv1.DatabaseRoleReclaimDelete))
+		db := &cnpgv1.Database{}
+		Expect(k8sClient.Get(ctx, objKey, db)).To(Succeed())
+		Expect(db.Spec.Owner).To(Equal(pgName))
+		Expect(db.Spec.ReclaimPolicy).To(Equal(cnpgv1.DatabaseReclaimDelete))
+		roleSecret := &corev1.Secret{}
+		Expect(k8sClient.Get(ctx, objKey, roleSecret)).To(Succeed())
+		Expect(roleSecret.Type).To(Equal(corev1.SecretTypeBasicAuth))
+
+		// CloudNativePG reports both applied.
+		role.Status.Applied = new(true)
+		Expect(k8sClient.Status().Update(ctx, role)).To(Succeed())
+		db.Status.Applied = new(true)
+		Expect(k8sClient.Status().Update(ctx, db)).To(Succeed())
+		ready, err = r.upsertWoodpeckerDatabase(ctx, wp, git)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ready).To(BeTrue())
+		dsn := &corev1.Secret{}
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: key.Name + "-db", Namespace: DEFAULT}, dsn)).To(Succeed())
+		Expect(string(dsn.Data[woodpeckerDatasourceKey])).To(And(
+			HavePrefix("postgres://"+pgName+":"),
+			ContainSubstring("@"+giteaName+"-db-rw."+DEFAULT+".svc:5432/"+pgName),
+			HaveSuffix("sslmode=require")))
+
+		// The password is kept across reconciles.
+		before := string(roleSecret.Data[corev1.BasicAuthPasswordKey])
+		_, err = r.upsertWoodpeckerDatabase(ctx, wp, git)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Get(ctx, objKey, roleSecret)).To(Succeed())
+		Expect(string(roleSecret.Data[corev1.BasicAuthPasswordKey])).To(Equal(before))
+
+		Expect(k8sClient.Get(ctx, key, wp)).To(Succeed())
+		wp.Finalizers = []string{woodpeckerFinalizer}
+		Expect(r.finalizeWoodpecker(ctx, wp)).To(Succeed())
+		for _, obj := range []client.Object{&cnpgv1.DatabaseRole{}, &cnpgv1.Database{}, &corev1.Secret{}} {
+			err := k8sClient.Get(ctx, objKey, obj)
+			if err == nil {
+				// The API server keeps objects with CloudNativePG's own
+				// finalizers until it runs; envtest has no CloudNativePG.
+				Expect(obj.GetDeletionTimestamp()).NotTo(BeNil())
+				continue
+			}
+			Expect(apierrors.IsNotFound(err)).To(BeTrue())
+		}
+	})
+
+	It("keeps the forge's OAuth2 application and its credentials", func() {
+		wp := newWoodpecker(hyperspikeiov1.WoodpeckerSpec{URL: "https://ci.example.com/", Instance: instance})
+		Expect(k8sClient.Create(ctx, wp)).To(Succeed())
+		name := woodpeckerOAuthName(wp)
+		app := g.Oauth2{ID: 7, Name: name, ClientID: "cid", ClientSecret: "csecret",
+			RedirectURIs: []string{"https://ci.example.com/authorize"}}
+		f := newFakeGitea(map[string]fakeResponse{
+			"GET /api/v1/user/applications/oauth2":  {http.StatusOK, []g.Oauth2{}},
+			"POST /api/v1/user/applications/oauth2": {http.StatusCreated, app},
+		})
+		defer f.Close()
+		h := &hclient.Client{Client: f.client()}
+		r := reconciler()
+
+		oauth, err := r.upsertWoodpeckerOAuth(ctx, wp, h)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(oauth.clientID).To(Equal("cid"))
+		Expect(wp.Status.OAuthApplicationID).To(Equal(int64(7)))
+		w := f.writes()
+		Expect(w).To(HaveLen(1))
+		Expect(w[0].body).To(HaveKeyWithValue("redirect_uris", ConsistOf("https://ci.example.com/authorize")))
+		Expect(w[0].body).To(HaveKeyWithValue("confidential_client", true))
+		secret := &corev1.Secret{}
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: key.Name + "-oauth", Namespace: DEFAULT}, secret)).To(Succeed())
+		Expect(secret.Data).To(HaveKeyWithValue(woodpeckerClientSecret, []byte("csecret")))
+		Expect(secret.Annotations).To(HaveKeyWithValue(woodpeckerOAuthIDAnnotation, "7"))
+
+		// A new url updates the redirect in place.
+		moved := app
+		moved.RedirectURIs = []string{"https://old.example.com/authorize"}
+		f2 := newFakeGitea(map[string]fakeResponse{
+			"GET /api/v1/user/applications/oauth2/7":   {http.StatusOK, moved},
+			"PATCH /api/v1/user/applications/oauth2/7": {http.StatusOK, app},
+		})
+		defer f2.Close()
+		_, err = r.upsertWoodpeckerOAuth(ctx, wp, &hclient.Client{Client: f2.client()})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(f2.writes()).To(HaveLen(1))
+		Expect(f2.writes()[0].route).To(Equal("PATCH /api/v1/user/applications/oauth2/7"))
+
+		// Without the Secret, the application is replaced, since the forge
+		// doesn't return its secret again.
+		Expect(k8sClient.Delete(ctx, secret)).To(Succeed())
+		f3 := newFakeGitea(map[string]fakeResponse{
+			"GET /api/v1/user/applications/oauth2":      {http.StatusOK, []g.Oauth2{app}},
+			"DELETE /api/v1/user/applications/oauth2/7": {http.StatusNoContent, nil},
+			"POST /api/v1/user/applications/oauth2":     {http.StatusCreated, app},
+		})
+		defer f3.Close()
+		_, err = r.upsertWoodpeckerOAuth(ctx, wp, &hclient.Client{Client: f3.client()})
+		Expect(err).NotTo(HaveOccurred())
+		writes := f3.writes()
+		routes := make([]string, 0, len(writes))
+		for _, w := range writes {
+			routes = append(routes, w.route)
+		}
+		Expect(routes).To(Equal([]string{"DELETE /api/v1/user/applications/oauth2/7", "POST /api/v1/user/applications/oauth2"}))
+	})
+
+	It("configures the server through files, not its environment", func() {
+		wp := newWoodpecker(hyperspikeiov1.WoodpeckerSpec{URL: testWoodpeckerURL, Admins: []string{"alice", "bob"}, Open: true})
+		wp.Name = key.Name
+		git := &hyperspikeiov1.Gitea{ObjectMeta: metav1.ObjectMeta{Name: giteaName, Namespace: DEFAULT},
+			Spec: hyperspikeiov1.GiteaSpec{Ingress: hyperspikeiov1.IngressSpec{Host: "git.wp.example"}}}
+		tmpl := woodpeckerServerPod(wp, &woodpeckerForge{h: &hclient.Client{}, git: git, org: testOrgName}, woodpeckerOAuth{clientID: "cid"}, false)
+		env := map[string]string{}
+		for _, e := range tmpl.Spec.Containers[0].Env {
+			Expect(e.ValueFrom).To(BeNil(), e.Name)
+			env[e.Name] = e.Value
+		}
+		Expect(env).To(HaveKeyWithValue("WOODPECKER_HOST", testWoodpeckerURL))
+		Expect(env).To(HaveKeyWithValue("WOODPECKER_ORGS", testOrgName))
+		Expect(env).To(HaveKeyWithValue("WOODPECKER_ADMIN", "alice,bob"))
+		Expect(env).To(HaveKeyWithValue("WOODPECKER_OPEN", "true"))
+		Expect(env).To(HaveKeyWithValue("WOODPECKER_EXPERT_FORGE_OAUTH_HOST", "https://git.wp.example"))
+		Expect(env).To(HaveKeyWithValue("WOODPECKER_DATABASE_DRIVER", "postgres"))
+		for k, v := range env {
+			if strings.HasSuffix(k, "_FILE") {
+				Expect(v).To(HavePrefix(woodpeckerSecretsDir + "/"))
+			}
+		}
+		Expect(tmpl.Labels).To(HaveKeyWithValue(roleLabel, roleWoodpecker))
+		Expect(*tmpl.Spec.Containers[0].SecurityContext.ReadOnlyRootFilesystem).To(BeTrue())
+	})
+
+	It("serves TLS on the Ingress only for an https url", func() {
+		wp := newWoodpecker(hyperspikeiov1.WoodpeckerSpec{URL: testWoodpeckerURL, Ingress: &hyperspikeiov1.WoodpeckerIngress{}})
+		ing, err := woodpeckerIngress(wp)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ing.Spec.Rules[0].Host).To(Equal("ci.example.com"))
+		Expect(ing.Spec.TLS).To(HaveLen(1))
+		Expect(*ing.Spec.IngressClassName).To(Equal("nginx"))
+		wp.Spec.URL = "http://ci.example.com"
+		ing, err = woodpeckerIngress(wp)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ing.Spec.TLS).To(BeEmpty())
+	})
+})
+
+var _ = Describe("WoodpeckerAgent", func() {
+	ctx := context.Background()
+	key := types.NamespacedName{Name: "agents", Namespace: DEFAULT}
+	const pipelines = "wp-pipelines"
+	tokenRef := corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "agent-token"}, Key: runnerTokenKey}
+	reconciler := func() *WoodpeckerAgentReconciler {
+		return &WoodpeckerAgentReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(100)}
+	}
+
+	BeforeEach(func() {
+		ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: pipelines}}
+		Expect(client.IgnoreAlreadyExists(k8sClient.Create(ctx, ns))).To(Succeed())
+	})
+	AfterEach(func() {
+		cleanup(ctx, &hyperspikeiov1.WoodpeckerAgent{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace}})
+		cleanup(ctx, &hyperspikeiov1.Woodpecker{ObjectMeta: metav1.ObjectMeta{Name: "ci", Namespace: DEFAULT}})
+		cleanup(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: tokenRef.Name, Namespace: DEFAULT}})
+		cleanup(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "ci-agent", Namespace: DEFAULT}})
+		cleanup(ctx, &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: DEFAULT}})
+		for _, ns := range []string{DEFAULT, pipelines} {
+			Expect(k8sClient.DeleteAllOf(ctx, &rbacv1.Role{}, client.InNamespace(ns), client.HasLabels{woodpeckerAgentOwnerLabel})).To(Succeed())
+			Expect(k8sClient.DeleteAllOf(ctx, &rbacv1.RoleBinding{}, client.InNamespace(ns), client.HasLabels{woodpeckerAgentOwnerLabel})).To(Succeed())
+		}
+	})
+
+	It("validates its spec", func() {
+		server := &hyperspikeiov1.WoodpeckerServer{Address: "grpc.example.com:443", TokenSecretRef: tokenRef}
+		for spec, msg := range map[*hyperspikeiov1.WoodpeckerAgentSpec]string{
+			{}: "exactly one of woodpecker and server",
+			{Server: server, Woodpecker: &hyperspikeiov1.WoodpeckerRef{Name: "ci"}}: "exactly one of woodpecker and server",
+			{Server: server, Replicas: new(int32(2))}:                               "at most one replica",
+		} {
+			err := k8sClient.Create(ctx, &hyperspikeiov1.WoodpeckerAgent{
+				ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace}, Spec: *spec})
+			Expect(err).To(MatchError(ContainSubstring(msg)))
+		}
+	})
+
+	It("runs agents against a remote server, with pipeline RBAC in another namespace", func() {
+		Expect(k8sClient.Create(ctx, &hyperspikeiov1.WoodpeckerAgent{
+			ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace},
+			Spec: hyperspikeiov1.WoodpeckerAgentSpec{
+				Server:       &hyperspikeiov1.WoodpeckerServer{Address: "grpc.example.com:443", TokenSecretRef: tokenRef, Secure: true},
+				Labels:       map[string]string{"zone": "b", "cluster": "east"},
+				MaxWorkflows: new(int32(3)),
+				Pipelines:    &hyperspikeiov1.WoodpeckerPipelines{Namespace: pipelines, ReadWriteMany: new(false)},
+			},
+		})).To(Succeed())
+		r := reconciler()
+		res, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		agent := &hyperspikeiov1.WoodpeckerAgent{}
+		Expect(k8sClient.Get(ctx, key, agent)).To(Succeed())
+		expectWaiting(res, err, agent.Status.Conditions, "SecretNotFound")
+
+		Expect(k8sClient.Create(ctx, &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: tokenRef.Name, Namespace: DEFAULT},
+			Data:       map[string][]byte{runnerTokenKey: []byte("t")},
+		})).To(Succeed())
+		_, err = r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Get(ctx, key, agent)).To(Succeed())
+		Expect(meta.IsStatusConditionTrue(agent.Status.Conditions, conditionReady)).To(BeTrue())
+
+		sts := &appsv1.StatefulSet{}
+		Expect(k8sClient.Get(ctx, key, sts)).To(Succeed())
+		env := map[string]string{}
+		for _, e := range sts.Spec.Template.Spec.Containers[0].Env {
+			env[e.Name] = e.Value
+		}
+		Expect(env).To(HaveKeyWithValue("WOODPECKER_SERVER", "grpc.example.com:443"))
+		Expect(env).To(HaveKeyWithValue("WOODPECKER_GRPC_SECURE", "true"))
+		Expect(env).To(HaveKeyWithValue("WOODPECKER_GRPC_SKIP_VERIFY", "false"))
+		Expect(env).To(HaveKeyWithValue("WOODPECKER_AGENT_LABELS", "cluster=east,zone=b"))
+		Expect(env).To(HaveKeyWithValue("WOODPECKER_MAX_WORKFLOWS", "3"))
+		Expect(env).To(HaveKeyWithValue("WOODPECKER_BACKEND_K8S_NAMESPACE", pipelines))
+		Expect(env).To(HaveKeyWithValue("WOODPECKER_BACKEND_K8S_STORAGE_RWX", "false"))
+		Expect(sts.Spec.Template.Spec.Volumes).To(ContainElement(HaveField("Secret.SecretName", tokenRef.Name)))
+
+		name := pipelineRBACName(agent)
+		role := &rbacv1.Role{}
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: name, Namespace: pipelines}, role)).To(Succeed())
+		Expect(role.Rules).To(Equal(woodpeckerPipelineRules()))
+		rb := &rbacv1.RoleBinding{}
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: name, Namespace: pipelines}, rb)).To(Succeed())
+		Expect(rb.Subjects).To(ConsistOf(rbacv1.Subject{Kind: "ServiceAccount", Name: key.Name, Namespace: DEFAULT}))
+
+		Expect(k8sClient.Delete(ctx, agent)).To(Succeed())
+		_, err = r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		Expect(err).NotTo(HaveOccurred())
+		err = k8sClient.Get(ctx, types.NamespacedName{Name: name, Namespace: pipelines}, &rbacv1.Role{})
+		Expect(apierrors.IsNotFound(err)).To(BeTrue())
+	})
+
+	It("registers with a managed Woodpecker through its agent secret", func() {
+		wp := &hyperspikeiov1.Woodpecker{ObjectMeta: metav1.ObjectMeta{Name: "ci", Namespace: DEFAULT},
+			Spec: hyperspikeiov1.WoodpeckerSpec{URL: testWoodpeckerURL, Instance: &hyperspikeiov1.InstanceType{Name: "git"}}}
+		Expect(k8sClient.Create(ctx, wp)).To(Succeed())
+		Expect(k8sClient.Create(ctx, &hyperspikeiov1.WoodpeckerAgent{
+			ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace},
+			Spec:       hyperspikeiov1.WoodpeckerAgentSpec{Woodpecker: &hyperspikeiov1.WoodpeckerRef{Name: "ci"}},
+		})).To(Succeed())
+		r := reconciler()
+		res, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		agent := &hyperspikeiov1.WoodpeckerAgent{}
+		Expect(k8sClient.Get(ctx, key, agent)).To(Succeed())
+		expectWaiting(res, err, agent.Status.Conditions, "WoodpeckerNotReady")
+
+		Expect(k8sClient.Create(ctx, &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: "ci-agent", Namespace: DEFAULT},
+			Data:       map[string][]byte{woodpeckerAgentSecretKey: []byte("shared")},
+		})).To(Succeed())
+		wp.Status.GRPCAddress = "ci.default.svc:9000"
+		wp.Status.AgentSecretName = "ci-agent"
+		Expect(k8sClient.Status().Update(ctx, wp)).To(Succeed())
+		_, err = r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		Expect(err).NotTo(HaveOccurred())
+
+		copied := &corev1.Secret{}
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: key.Name + "-secret", Namespace: DEFAULT}, copied)).To(Succeed())
+		Expect(copied.Data).To(HaveKeyWithValue(woodpeckerAgentSecretKey, []byte("shared")))
+		Expect(k8sClient.Get(ctx, key, agent)).To(Succeed())
+		Expect(agent.Status.Server).To(Equal("ci.default.svc:9000"))
+	})
+})
