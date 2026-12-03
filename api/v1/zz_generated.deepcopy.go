@@ -1645,6 +1645,11 @@ func (in *RunnerConfig) DeepCopyInto(out *RunnerConfig) {
 		*out = new(int32)
 		**out = **in
 	}
+	if in.ShutdownTimeoutMinutes != nil {
+		in, out := &in.ShutdownTimeoutMinutes, &out.ShutdownTimeoutMinutes
+		*out = new(int32)
+		**out = **in
+	}
 	if in.Cache != nil {
 		in, out := &in.Cache, &out.Cache
 		*out = new(RunnerCacheConfig)

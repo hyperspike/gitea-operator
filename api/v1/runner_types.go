@@ -152,6 +152,17 @@ type RunnerConfig struct {
 	// +optional
 	TimeoutMinutes *int32 `json:"timeoutMinutes,omitempty"`
 
+	// shutdownTimeoutMinutes is how long a runner pod that is stopping,
+	// because it is scaled down, rolled or evicted from a draining node,
+	// lets its running jobs finish before it cancels them. The runner takes
+	// no new jobs meanwhile, and the pod's termination grace period is a
+	// minute longer, so a node drain waits up to this long for each busy
+	// runner. 0 cancels running jobs at once. Defaults to 60.
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=10080
+	// +optional
+	ShutdownTimeoutMinutes *int32 `json:"shutdownTimeoutMinutes,omitempty"`
+
 	// network is the Docker network job containers join. Empty creates a
 	// network for each job; "host" shares the Docker daemon's.
 	// +kubebuilder:validation:MaxLength=255

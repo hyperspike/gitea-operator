@@ -30,6 +30,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -152,9 +153,6 @@ func (r *RunnerReconciler) upsertRunner(ctx context.Context, runner *hyperv1.Run
 	}
 	if err := r.upsertRunnerSts(ctx, runner, t); err != nil {
 		return fmt.Errorf("statefulset: %w", err)
-	}
-	if err := r.pruneRunnerConfig(ctx, runner); err != nil {
-		return fmt.Errorf("config ConfigMap: %w", err)
 	}
 	// A Runner that moved to a remote forge, or to a Gitea without TLS,
 	// leaves the token Secret or CA it no longer mounts.
@@ -351,10 +349,18 @@ const (
 // runs in its own network namespace, so job containers don't see the pod's
 // resolver; hand the pod's DNS settings to the daemon so jobs can resolve
 // in-cluster names such as the Gitea Service.
+//
+// s6-svscan, which supervises act_runner and dockerd, stops both at once on
+// SIGTERM, killing the jobs act_runner is waiting for. Its SIGTERM hook
+// stops only act_runner instead; once it exits, its finish script stops
+// s6-svscan, and dockerd with it.
 const rootlessRunnerScript = `set -eu
 list() { awk -v key="$1" '$1 == key { for (i = 2; i <= NF; i++) { printf "%s\"%s\"", sep, $i; sep = "," } }' /etc/resolv.conf; }
 mkdir -p "$HOME/.config/docker"
 printf '{"dns":[%s],"dns-search":[%s],"dns-opts":[%s]}\n' "$(list nameserver)" "$(list search)" "$(list options)" > "$HOME/.config/docker/daemon.json"
+mkdir -p /etc/s6/.s6-svscan
+printf '#!/bin/sh\nexec s6-svc -d /etc/s6/act_runner\n' > /etc/s6/.s6-svscan/SIGTERM
+chmod +x /etc/s6/.s6-svscan/SIGTERM
 exec s6-svscan /etc/s6`
 
 // subIDRange is the subordinate ID range rootless Docker maps a job's
@@ -403,6 +409,7 @@ func runnerStatefulSet(runner *hyperv1.Runner, t runnerTarget) *appsv1.StatefulS
 		pod = dindRunnerPod(common)
 	}
 	pod.ServiceAccountName = runner.Name
+	pod.TerminationGracePeriodSeconds = new(runnerGracePeriod(runner))
 	applyRunnerResources(runner, &pod)
 
 	return &appsv1.StatefulSet{
@@ -446,7 +453,9 @@ func runnerStatefulSet(runner *hyperv1.Runner, t runnerTarget) *appsv1.StatefulS
 }
 
 // dindRunnerPod runs act_runner against a root Docker daemon in a privileged
-// sidecar.
+// native sidecar. The kubelet starts the runner once the daemon listens,
+// and on shutdown stops the daemon only after the runner has exited, so the
+// jobs act_runner waits for keep their containers.
 func dindRunnerPod(common []corev1.EnvVar) corev1.PodSpec {
 	return corev1.PodSpec{
 		Volumes: []corev1.Volume{
@@ -457,15 +466,43 @@ func dindRunnerPod(common []corev1.EnvVar) corev1.PodSpec {
 				},
 			},
 		},
+		InitContainers: []corev1.Container{
+			{
+				Name:          "daemon",
+				Image:         dindImage,
+				RestartPolicy: new(corev1.ContainerRestartPolicyAlways),
+				SecurityContext: &corev1.SecurityContext{
+					Privileged: new(true),
+				},
+				Env: []corev1.EnvVar{
+					{
+						Name:  "DOCKER_TLS_CERTDIR",
+						Value: "/certs",
+					},
+				},
+				// The daemon listens once its TLS certificates, which the
+				// runner reads, are written.
+				StartupProbe: &corev1.Probe{
+					ProbeHandler: corev1.ProbeHandler{
+						TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromInt32(2376)},
+					},
+					PeriodSeconds:    2,
+					FailureThreshold: 150,
+				},
+				VolumeMounts: []corev1.VolumeMount{
+					{
+						Name:      "docker-certs",
+						MountPath: "/certs",
+					},
+				},
+			},
+		},
 		Containers: []corev1.Container{
 			{
+				// The image's entrypoint, tini and run.sh, execs act_runner,
+				// so it gets the kubelet's SIGTERM.
 				Name:  "runner",
 				Image: actRunnerImage,
-				Command: []string{
-					"sh",
-					"-c",
-					"while ! nc -z localhost 2376 </dev/null; do echo 'waiting for docker daemon...'; sleep 5; done; /sbin/tini -- /opt/act/run.sh",
-				},
 				Env: append([]corev1.EnvVar{
 					{
 						Name:  "DOCKER_HOST",
@@ -488,25 +525,6 @@ func dindRunnerPod(common []corev1.EnvVar) corev1.PodSpec {
 					{
 						Name:      dataVolume,
 						MountPath: "/data",
-					},
-				},
-			},
-			{
-				Name:  "daemon",
-				Image: dindImage,
-				SecurityContext: &corev1.SecurityContext{
-					Privileged: new(true),
-				},
-				Env: []corev1.EnvVar{
-					{
-						Name:  "DOCKER_TLS_CERTDIR",
-						Value: "/certs",
-					},
-				},
-				VolumeMounts: []corev1.VolumeMount{
-					{
-						Name:      "docker-certs",
-						MountPath: "/certs",
 					},
 				},
 			},
