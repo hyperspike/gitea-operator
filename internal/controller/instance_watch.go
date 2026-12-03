@@ -269,7 +269,8 @@ func runnersForOrg(c client.Client) handler.EventHandler {
 	})
 }
 
-// runnersOnGitea requeues the Runners whose Org is in a Gitea instance.
+// runnersOnGitea requeues the Runners registered instance-wide on a Gitea,
+// or whose Org is in it.
 func runnersOnGitea(c client.Client) handler.EventHandler {
 	return handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, obj client.Object) []reconcile.Request {
 		_, orgs, err := keysOnGitea(ctx, c, client.ObjectKeyFromObject(obj))
@@ -277,8 +278,12 @@ func runnersOnGitea(c client.Client) handler.EventHandler {
 			log.FromContext(ctx).Error(err, "listing runner orgs to requeue")
 			return nil
 		}
+		key := client.ObjectKeyFromObject(obj)
 		runners := &hyperv1.RunnerList{}
 		return requestsFor(ctx, c, runners, func() []hyperv1.Runner { return runners.Items }, func(r *hyperv1.Runner) bool {
+			if i := runnerInstance(r); i != nil {
+				return instanceKey(*i, r.Namespace) == key
+			}
 			return orgs[runnerOrgKey(r)]
 		})
 	})

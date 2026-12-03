@@ -1,7 +1,15 @@
 # Actions runners
 
-A `Runner` runs [act_runner](https://gitea.com/gitea/act_runner) pods
-registered to an org, so the org's repositories can run Actions workflows.
+A `Runner` runs [act_runner](https://gitea.com/gitea/act_runner) pods that
+run Actions workflows. They register in one of three places:
+
+| `spec` | Registered to | Token |
+|--------|---------------|-------|
+| `org` | an `Org`, for its repositories | minted by the operator |
+| `instance` | a whole `Gitea`, for every repository on it | minted by the operator |
+| `remote` | any forge, such as a Gitea in another cluster | one you mint there |
+
+Set exactly one.
 
 ```yaml
 apiVersion: hyperspike.io/v1
@@ -13,6 +21,9 @@ spec:
   org:
     name: platform
     namespace: git           # defaults to the Runner's namespace
+  # instance:                # or every repository on a Gitea
+  #   name: git
+  #   namespace: git
   replicas: 3
   labels:
   - ubuntu-latest:docker://node:20-bookworm
@@ -31,11 +42,17 @@ spec:
     requests: {cpu: "1", memory: 2Gi}
 ```
 
-The operator fetches a registration token from the org once, keeps it in a
-Secret named after the `Runner`, and runs a StatefulSet of `replicas` pods
-that register themselves on first start. Each runner has its own volume.
-Actions must be enabled on the instance (it is by default on current Gitea
-and Forgejo).
+For `org` and `instance`, the operator gets a registration token from the
+forge, keeps it in a Secret named after the `Runner`, and runs a StatefulSet
+of `replicas` pods that register themselves on first start, as
+`<runner>-<n>.<namespace>`. Each runner has its own volume and keeps its
+credentials there, so the token is only used to register. The forge's
+token can be reset in its settings, so the operator fetches the current one
+again whenever runners are about to register: when the StatefulSet is
+created or scaled up, or the `Runner` moves to another org or instance. Actions must be
+enabled on the instance (it is by default on current Gitea and Forgejo).
+Instance-wide runners need the operator's site-admin token, which it has
+for instances it deploys.
 
 - **Labels** are what jobs' `runs-on` matches: a name, then how jobs with it
   run (`docker://<image>`, or `host`). Empty uses act_runner's defaults.
@@ -43,9 +60,51 @@ and Forgejo).
   pods without registering again.
 - **Config** sets the parts of act_runner's `config.yaml` above, kept in the
   ConfigMap `<runner>-config`; a change rolls the pods.
-- **TLS.** With `spec.tls` on the instance, runners trust its CA from the
-  `<instance>-tls` Secret, so the `Runner` must be able to read it: put
-  runners in the instance's namespace, or copy the Secret.
+- **TLS.** With `spec.tls` on the instance, the operator copies its CA into
+  the ConfigMap `<runner>-ca` in the `Runner`'s namespace, and the runners
+  trust it on top of the public CAs, so the `Runner` can be in any
+  namespace. A new CA rolls the pods.
+
+## Remote runners
+
+A `Runner` with `spec.remote` registers with a forge the operator doesn't
+manage, using a registration token you mint there: from the site
+administration, org or repository **Actions → Runners → Create new
+runner** page, or its API. The token decides whether the runners serve the
+instance, an org or a repository. The operator makes no API calls to that
+forge, so the cluster holds no API token for it, only the registration
+token. This is how to run jobs for a Gitea in one cluster on another
+cluster's nodes: the runners only make outbound connections.
+
+```yaml
+apiVersion: hyperspike.io/v1
+kind: Runner
+metadata:
+  name: burst
+  namespace: ci
+spec:
+  remote:
+    url: https://git.example.com     # as the runner pods reach it
+    registrationTokenSecretRef:
+      name: gitea-runner-token
+      key: token
+    caSecretRef:                     # only for a privately signed certificate
+      name: gitea-ca
+      key: ca.crt
+  replicas: 2
+  labels:
+  - cluster-b:docker://node:20-bookworm
+```
+
+Both Secrets must be in the `Runner`'s namespace; `Ready` is False with
+`SecretNotFound` or `SecretKeyNotFound` until they are. The token is read
+only when a runner first registers, so it can be one that has since
+expired, as long as each runner has already registered with it. Give the
+runners a label naming the cluster and pick it with `runs-on`.
+
+The operator can't remove a remote forge's registrations: scaling down or
+deleting the `Runner` leaves offline runners named `<runner>-<n>.<namespace>`
+for the forge's admins to remove.
 
 The runner pods are labelled `hyperspike.io/role: runner`, which the
 instance's [NetworkPolicies](../gitea/security.md#networkpolicies) let
@@ -72,17 +131,19 @@ share a runner between orgs with different trust levels.
 
 ## Deleting
 
-Deleting a `Runner` removes its runners from the org, then deletes its
-StatefulSet, volumes, Secret and ConfigMap. Scaling `replicas` down deletes
-the volumes of the replicas scaled away, and removes their registrations
-once they're offline.
+Deleting a `Runner` removes its runners from the org or instance, then
+deletes its StatefulSet, volumes, Secret and ConfigMaps. Scaling `replicas`
+down deletes the volumes of the replicas scaled away, and removes their
+registrations once they're offline. Remote runners are only deleted from
+the cluster.
 
-Removing registrations needs the forge's org runners API (Gitea 1.25 and
+Removing registrations needs the forge's runners API (Gitea 1.25 and
 later). Without it, a `RunnersNotRemoved` Warning event names the runners
-to remove in the org's settings, and the `Runner` is deleted anyway.
+to remove in the forge's settings, and the `Runner` is deleted anyway.
 
 ## Status
 
 `Ready` is True once the registration token, ServiceAccount and StatefulSet
-are in place. `status.tls` says whether it connects to the instance over
-TLS.
+are in place. `status.url` is the URL the runners connect to (the
+instance's in-cluster Service for `org` and `instance`), and `status.tls`
+says whether that is over TLS.

@@ -1089,8 +1089,9 @@ _Appears in:_
 
 
 
-Runner is a set of act_runner pods registered to an Org, which run its
-repositories' Actions jobs in Docker.
+Runner is a set of act_runner pods that run Actions jobs in Docker,
+registered to an Org, to a whole Gitea instance, or to a forge the
+operator doesn't manage.
 
 
 
@@ -1144,6 +1145,25 @@ _Appears in:_
 | `cache` _[RunnerCacheConfig](#runnercacheconfig)_ | cache configures act_runner's cache server for actions/cache. |  | Optional: \{\} <br /> |
 
 
+#### RunnerRemote
+
+
+
+RunnerRemote is a forge the runners register with using a registration
+token from its Actions settings.
+
+
+
+_Appears in:_
+- [RunnerSpec](#runnerspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `url` _string_ | url of the forge as the runner pods reach it, such as<br />https://git.example.com. |  | MaxLength: 2048 <br />MinLength: 1 <br />Pattern: `^https?://` <br />Required: \{\} <br /> |
+| `registrationTokenSecretRef` _[SecretKeySelector](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#secretkeyselector-v1-core)_ | registrationTokenSecretRef is the key of a Secret, in the Runner's<br />namespace, holding a runner registration token from the forge: the<br />instance's, an org's or a repository's, which decides where the<br />runners are registered. The token is read only when a runner first<br />registers; it keeps its own credentials on its volume after that. |  | Required: \{\} <br /> |
+| `caSecretRef` _[SecretKeySelector](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#secretkeyselector-v1-core)_ | caSecretRef is the key of a Secret, in the Runner's namespace,<br />holding the PEM CA certificates that signed the forge's certificate,<br />when they aren't publicly trusted. The runners trust them on top of<br />the public CAs. A change rolls the runner pods. |  | Optional: \{\} <br /> |
+
+
 #### RunnerSpec
 
 
@@ -1165,8 +1185,9 @@ _Appears in:_
 | `resources` _[ResourceRequirements](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#resourcerequirements-v1-core)_ | resources for the runner container, which runs the jobs' Docker<br />daemon too when rootless. |  | Optional: \{\} <br /> |
 | `daemonResources` _[ResourceRequirements](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#resourcerequirements-v1-core)_ | daemonResources for the privileged Docker daemon sidecar that runs<br />the jobs when the runner isn't rootless. Not read when rootless. |  | Optional: \{\} <br /> |
 | `config` _[RunnerConfig](#runnerconfig)_ | config sets act_runner's config.yaml. A change rolls the runner pods. |  | Optional: \{\} <br /> |
-| `org` _[OrgRef](#orgref)_ | org to register the runners in. |  | Optional: \{\} <br /> |
-| `instance` _[InstanceType](#instancetype)_ | instance is not read: runners are registered in org, on its Gitea. |  | Optional: \{\} <br /> |
+| `org` _[OrgRef](#orgref)_ | org to register the runners in, on the org's Gitea. Exactly one of<br />org, instance and remote is set. |  | Optional: \{\} <br /> |
+| `instance` _[InstanceType](#instancetype)_ | instance registers the runners instance-wide on a Gitea, so every<br />repository on it can use them. An instance with an empty name is<br />treated as unset. |  | Optional: \{\} <br /> |
+| `remote` _[RunnerRemote](#runnerremote)_ | remote registers the runners with a forge the operator doesn't<br />manage, such as a Gitea in another cluster, using a registration token<br />minted there. The operator makes no API calls to that forge, so it<br />can't remove the runners' registrations when replicas are scaled away<br />or the Runner is deleted. |  | Optional: \{\} <br /> |
 
 
 #### RunnerStatus
@@ -1182,7 +1203,8 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `tls` _boolean_ | tls is true when the runner's Gitea instance serves TLS. |  | Optional: \{\} <br /> |
+| `tls` _boolean_ | tls is true when the runners connect to their forge over TLS. |  | Optional: \{\} <br /> |
+| `url` _string_ | url the runners connect to their forge at. |  | MaxLength: 2048 <br />Optional: \{\} <br /> |
 | `provisioned` _boolean_ | provisioned is true once the runner StatefulSet has been created.<br />It is deprecated in favour of the Ready condition: it is still set,<br />and will be removed in a later release. |  | Optional: \{\} <br /> |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#condition-v1-meta) array_ | conditions report the runner's state. "Ready" is True once its registration token, ServiceAccount and StatefulSet are in place,<br />and False, with a reason, while it waits for its Gitea instance or<br />the last attempt failed. |  | Optional: \{\} <br /> |
 

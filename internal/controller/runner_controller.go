@@ -81,45 +81,68 @@ func (r *RunnerReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 }
 
 func (r *RunnerReconciler) reconcileRunner(ctx context.Context, runner *hyperv1.Runner) (ctrl.Result, error) {
-	h, git, org, err := hyperspikeClient.BuildFromOrg(ctx, r.Client, runner.Spec.Org, runner.Namespace)
+	if runner.Spec.Remote != nil {
+		return r.reconcileRemoteRunner(ctx, runner)
+	}
+	m, res, err := r.resolveManagedRunner(ctx, runner)
 	if err != nil {
-		// The Org and its Gitea are watched; their creation requeues the
-		// Runner. Another NotFound, such as the Gitea's admin Secret, isn't,
-		// so it is returned and retried.
-		switch {
-		case errors.IsNotFound(err) && org == nil:
-			markCondition(runner, &runner.Status.Conditions, conditionReady, metav1.ConditionFalse, "OrgNotFound", err.Error())
-			return ctrl.Result{}, nil
-		case errors.IsNotFound(err) && giteaGone(ctx, r.Client, org.Spec.Instance, org.Namespace):
-			markCondition(runner, &runner.Status.Conditions, conditionReady, metav1.ConditionFalse, reasonGiteaNotFound, err.Error())
-			return ctrl.Result{}, nil
-		}
 		markReadyCondition(runner, &runner.Status.Conditions, err, "", "", "")
 		return ctrl.Result{}, err
 	}
-	if h == nil || git == nil {
-		markCondition(runner, &runner.Status.Conditions, conditionReady, metav1.ConditionFalse, reasonGiteaNotReady,
-			fmt.Sprintf("waiting for the gitea instance of org %q to be ready", runner.Spec.Org.Name))
-		return waitForGitea(ctx, r.Client, instanceKey(org.Spec.Instance, org.Namespace)), nil
+	if m == nil {
+		return res, nil
 	}
-	runner.Status.TLS = git.Spec.TLS
-	err = r.upsertRunner(ctx, runner, h, git, org)
+	t := managedTarget(runner, m)
+	runner.Status.TLS = m.git.Spec.TLS
+	runner.Status.URL = t.url
+	err = r.upsertRunner(ctx, runner, m, t)
 	if err == nil {
 		runner.Status.Provisioned = true
 	}
 	markReadyCondition(runner, &runner.Status.Conditions, err, metav1.ConditionTrue, reasonSynced,
-		"the runner is registered with its org and its StatefulSet is in place")
+		fmt.Sprintf("the runner is registered with %s and its StatefulSet is in place", m.scope))
 	return ctrl.Result{}, err
 }
 
-// upsertRunner creates or updates the runner's objects.
+// reconcileRemoteRunner runs runners against spec.remote. The operator makes
+// no API calls to that forge: the pods register with the token the user
+// supplies.
+func (r *RunnerReconciler) reconcileRemoteRunner(ctx context.Context, runner *hyperv1.Runner) (ctrl.Result, error) {
+	t, ok, err := r.remoteTarget(ctx, runner)
+	if err != nil {
+		markReadyCondition(runner, &runner.Status.Conditions, err, "", "", "")
+		return ctrl.Result{}, err
+	}
+	if !ok {
+		return ctrl.Result{}, nil
+	}
+	runner.Status.TLS = strings.HasPrefix(t.url, "https://")
+	runner.Status.URL = t.url
+	err = r.upsertRunner(ctx, runner, nil, t)
+	if err == nil {
+		runner.Status.Provisioned = true
+	}
+	markReadyCondition(runner, &runner.Status.Conditions, err, metav1.ConditionTrue, reasonSynced,
+		"the runner's StatefulSet is in place, registering with "+t.url)
+	return ctrl.Result{}, err
+}
+
+// upsertRunner creates or updates the runner's objects. m is nil for a
+// remote forge.
 func (r *RunnerReconciler) upsertRunner(ctx context.Context, runner *hyperv1.Runner,
-	h *hyperspikeClient.Client, git *hyperv1.Gitea, org *hyperv1.Org) error {
+	m *managedRunner, t runnerTarget) error {
 	if err := r.upsertRunnerSA(ctx, runner); err != nil {
 		return fmt.Errorf("service account: %w", err)
 	}
-	if err := r.upsertRunnerSecret(ctx, runner, h, org); err != nil {
-		return fmt.Errorf("registration token: %w", err)
+	if m != nil {
+		if err := r.upsertRunnerSecret(ctx, runner, m); err != nil {
+			return fmt.Errorf("registration token: %w", err)
+		}
+		if m.git.Spec.TLS {
+			if err := r.upsertRunnerCA(ctx, runner, m.h.CA); err != nil {
+				return fmt.Errorf("CA ConfigMap: %w", err)
+			}
+		}
 	}
 	if err := r.upsertRunnerSubID(ctx, runner); err != nil {
 		return fmt.Errorf("subordinate ID ConfigMap: %w", err)
@@ -127,39 +150,59 @@ func (r *RunnerReconciler) upsertRunner(ctx context.Context, runner *hyperv1.Run
 	if err := r.upsertRunnerConfig(ctx, runner); err != nil {
 		return fmt.Errorf("config ConfigMap: %w", err)
 	}
-	if err := r.upsertRunnerSts(ctx, runner, hyperspikeClient.ServiceURL(git), git.Name); err != nil {
+	if err := r.upsertRunnerSts(ctx, runner, t); err != nil {
 		return fmt.Errorf("statefulset: %w", err)
 	}
 	if err := r.pruneRunnerConfig(ctx, runner); err != nil {
 		return fmt.Errorf("config ConfigMap: %w", err)
 	}
+	// A Runner that moved to a remote forge, or to a Gitea without TLS,
+	// leaves the token Secret or CA it no longer mounts.
+	if m == nil {
+		if err := r.pruneRunnerObject(ctx, runner, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+			Name: runner.Name, Namespace: runner.Namespace}}); err != nil {
+			return fmt.Errorf("registration token: %w", err)
+		}
+	}
+	if t.ca == nil || t.ca.ConfigMap == nil {
+		if err := r.pruneRunnerObject(ctx, runner, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
+			Name: runnerCAName(runner), Namespace: runner.Namespace}}); err != nil {
+			return fmt.Errorf("CA ConfigMap: %w", err)
+		}
+	}
+	if m == nil {
+		return nil
+	}
 	// Replicas scaled away leave offline registrations behind. Removing
 	// them is housekeeping, so a forge without the API doesn't fail the
 	// reconcile.
-	if n, err := pruneRunners(h, org, runner, int(runnerReplicas(runner)), true); err != nil {
+	if n, err := pruneRunners(m.h, m.scope, runner, int(runnerReplicas(runner)), true); err != nil {
 		if !stderrors.Is(err, errRunnerAPIUnsupported) {
 			log.FromContext(ctx).Error(err, "removing runners scaled away")
 		}
 	} else if n > 0 {
 		r.Recorder.Eventf(runner, nil, corev1.EventTypeNormal, "RunnersRemoved", "Scale",
-			"removed %d offline runners scaled away from org %s", n, org.GiteaName())
+			"removed %d offline runners scaled away from %s", n, m.scope)
 	}
 	return nil
 }
 
-// registrationToken asks the org's forge for a runner registration token.
-func registrationToken(ctx context.Context, h *hyperspikeClient.Client, org *hyperv1.Org) (string, error) {
+// registrationToken asks a managed forge for a runner registration token
+// for scope.
+func registrationToken(ctx context.Context, h *hyperspikeClient.Client, scope runnerScope) (string, error) {
 	logger := log.FromContext(ctx)
-	url := hyperspikeClient.ServiceURL(h.Instance) + "/api/v1/orgs/" + org.GiteaName() + "/actions/runners/registration-token"
-	resp, err := requestRegistrationToken(h, url)
+	base := hyperspikeClient.ServiceURL(h.Instance)
+	post, get := scope.tokenPaths()
+	resp, err := requestRegistrationToken(h, base+post, base+get)
 	if err != nil {
-		return "", fmt.Errorf("requesting a registration token from %s: %w", url, err)
+		return "", fmt.Errorf("requesting a registration token for %s: %w", scope, err)
 	}
 	defer func() {
 		if err := resp.Body.Close(); err != nil {
 			logger.Info("failed to close token body")
 		}
 	}()
+	url := resp.Request.URL.String()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return "", fmt.Errorf("reading the registration token from %s: %w", url, err)
@@ -182,11 +225,12 @@ func registrationToken(ctx context.Context, h *hyperspikeClient.Client, org *hyp
 
 // requestRegistrationToken asks the forge for a runner registration token.
 // Gitea creates one with POST, and its GET, deprecated, no longer works in
-// 1.26: the path matches the runner-by-ID route and answers 404. Forgejo
-// serves GET. So POST is tried first, and GET when the forge doesn't route
-// the POST.
-func requestRegistrationToken(h *hyperspikeClient.Client, url string) (*http.Response, error) {
-	resp, err := h.Post(url, "application/json", nil)
+// 1.26: the org path matches the runner-by-ID route and answers 404.
+// Forgejo serves GET, and older forges serve the instance's token at a
+// path outside actions/. So POST is tried first, and GET when the forge
+// doesn't route the POST.
+func requestRegistrationToken(h *hyperspikeClient.Client, postURL, getURL string) (*http.Response, error) {
+	resp, err := h.Post(postURL, "application/json", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -194,7 +238,7 @@ func requestRegistrationToken(h *hyperspikeClient.Client, url string) (*http.Res
 		return resp, nil
 	}
 	_ = resp.Body.Close()
-	return h.GetJSON(url)
+	return h.GetJSON(getURL)
 }
 
 type tokenRunner struct {
@@ -226,42 +270,75 @@ func (r *RunnerReconciler) upsertRunnerSA(ctx context.Context, runner *hyperv1.R
 	return nil
 }
 
-// upsertRunnerSecret creates the Secret holding the runner's registration
-// token. The token is only used to register, after which the runner keeps
-// its credentials on its volume, so one is requested only when the Secret
-// doesn't exist.
-func (r *RunnerReconciler) upsertRunnerSecret(ctx context.Context, runner *hyperv1.Runner,
-	h *hyperspikeClient.Client, org *hyperv1.Org) error {
-	existing := &corev1.Secret{}
-	err := r.Get(ctx, types.NamespacedName{Name: runner.Name, Namespace: runner.Namespace}, existing)
-	if err == nil {
-		return nil
-	}
-	if !errors.IsNotFound(err) {
+// upsertRunnerSecret keeps the Secret holding the runner's registration
+// token. A token is only read when a runner first registers, after which it
+// keeps its credentials on its volume. The forge hands out the scope's
+// active token, which an admin can reset in its settings, deactivating the
+// one stored here; so the token is fetched again whenever runners are about
+// to register (the StatefulSet is created or scaled up), or the Runner
+// moved to another org or instance.
+func (r *RunnerReconciler) upsertRunnerSecret(ctx context.Context, runner *hyperv1.Runner, m *managedRunner) error {
+	scope := m.scope.key(m.git)
+	secret := &corev1.Secret{}
+	err := r.Get(ctx, types.NamespacedName{Name: runner.Name, Namespace: runner.Namespace}, secret)
+	if err != nil && !errors.IsNotFound(err) {
 		return err
 	}
-	token, err := registrationToken(ctx, h, org)
+	exists := err == nil
+	if exists && secret.Annotations[runnerScopeAnnotation] == scope && len(secret.Data[runnerTokenKey]) > 0 {
+		registering, err := r.runnersRegistering(ctx, runner)
+		if err != nil || !registering {
+			return err
+		}
+	}
+	if exists && !metav1.IsControlledBy(secret, runner) {
+		return fmt.Errorf("secret %s exists and isn't owned by the Runner", runner.Name)
+	}
+	token, err := registrationToken(ctx, m.h, m.scope)
 	if err != nil {
 		return err
 	}
-	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      runner.Name,
-			Namespace: runner.Namespace,
-			Labels:    labels(runner.Name),
-		},
-		Data: map[string][]byte{"token": []byte(token)},
-		Type: corev1.SecretTypeOpaque,
+	if !exists {
+		secret = &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: runner.Name, Namespace: runner.Namespace}}
 	}
+	secret.Labels = labels(runner.Name)
+	if secret.Annotations == nil {
+		secret.Annotations = map[string]string{}
+	}
+	secret.Annotations[runnerScopeAnnotation] = scope
+	secret.Data = map[string][]byte{runnerTokenKey: []byte(token)}
+	secret.Type = corev1.SecretTypeOpaque
 	if err := controllerutil.SetControllerReference(runner, secret, r.Scheme); err != nil {
 		return err
 	}
-	if err := r.Create(ctx, secret); err != nil {
+	if !exists {
+		if err := r.Create(ctx, secret); err != nil {
+			return err
+		}
+		r.Recorder.Eventf(runner, nil, corev1.EventTypeNormal, "Created",
+			"SecretCreated", "Secret %s is created", runner.Name)
+		return nil
+	}
+	if err := r.Update(ctx, secret); err != nil {
 		return err
 	}
-	r.Recorder.Eventf(runner, nil, corev1.EventTypeNormal, "Created",
-		"SecretCreated", "Secret %s is created", runner.Name)
+	r.Recorder.Eventf(runner, nil, corev1.EventTypeNormal, "Updated",
+		"SecretUpdated", "Secret %s has the registration token of %s", runner.Name, m.scope)
 	return nil
+}
+
+// runnersRegistering reports whether new runners are about to register:
+// the StatefulSet doesn't exist yet or has fewer replicas than the spec.
+func (r *RunnerReconciler) runnersRegistering(ctx context.Context, runner *hyperv1.Runner) (bool, error) {
+	sts := &appsv1.StatefulSet{}
+	if err := r.Get(ctx, types.NamespacedName{Name: runner.Name, Namespace: runner.Namespace}, sts); err != nil {
+		return errors.IsNotFound(err), client.IgnoreNotFound(err)
+	}
+	current := int32(1)
+	if sts.Spec.Replicas != nil {
+		current = *sts.Spec.Replicas
+	}
+	return runnerReplicas(runner) > current, nil
 }
 
 const (
@@ -290,24 +367,32 @@ func runnerSubIDName(runner *hyperv1.Runner) string {
 	return runner.Name + "-subid"
 }
 
-// runnerStatefulSet renders the runner StatefulSet.
-func runnerStatefulSet(runner *hyperv1.Runner, instanceUrl, instanceName string) *appsv1.StatefulSet {
+// runnerStatefulSet renders the runner StatefulSet, registering with t.
+func runnerStatefulSet(runner *hyperv1.Runner, t runnerTarget) *appsv1.StatefulSet {
 	disk := runnerSize(runner)
 	common := []corev1.EnvVar{
 		{
 			Name:  "GITEA_INSTANCE_URL",
-			Value: instanceUrl,
+			Value: t.url,
 		},
 		{
 			Name: "GITEA_RUNNER_REGISTRATION_TOKEN",
 			ValueFrom: &corev1.EnvVarSource{
-				SecretKeyRef: &corev1.SecretKeySelector{
-					LocalObjectReference: corev1.LocalObjectReference{
-						Name: runner.Name,
-					},
-					Key: "token",
-				},
+				SecretKeyRef: t.token.DeepCopy(),
 			},
+		},
+		{
+			Name: "POD_NAME",
+			ValueFrom: &corev1.EnvVarSource{
+				FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.name"},
+			},
+		},
+		{
+			// The pod's name, which act_runner registers under by
+			// default, is the same for Runners of one name in different
+			// namespaces; the namespace tells their registrations apart.
+			Name:  "GITEA_RUNNER_NAME",
+			Value: "$(POD_NAME)." + runner.Namespace,
 		},
 	}
 
@@ -319,28 +404,6 @@ func runnerStatefulSet(runner *hyperv1.Runner, instanceUrl, instanceName string)
 	}
 	pod.ServiceAccountName = runner.Name
 	applyRunnerResources(runner, &pod)
-
-	if runner.Status.TLS {
-		pod.Volumes = append(pod.Volumes, corev1.Volume{
-			Name: "ca-certs",
-			VolumeSource: corev1.VolumeSource{
-				Secret: &corev1.SecretVolumeSource{
-					SecretName: instanceName + "-tls",
-					Items: []corev1.KeyToPath{
-						{
-							Key:  "ca.crt",
-							Path: "ca-certificates.crt",
-						},
-					},
-				},
-			},
-		})
-		pod.Containers[0].VolumeMounts = append(pod.Containers[0].VolumeMounts, corev1.VolumeMount{
-			Name:      "ca-certs",
-			MountPath: "/etc/ssl/certs/ca-certificates.crt",
-			SubPath:   "ca-certificates.crt",
-		})
-	}
 
 	return &appsv1.StatefulSet{
 		ObjectMeta: metav1.ObjectMeta{
@@ -562,13 +625,14 @@ func (r *RunnerReconciler) upsertRunnerSubID(ctx context.Context, runner *hyperv
 	return err
 }
 
-func (r *RunnerReconciler) upsertRunnerSts(ctx context.Context, runner *hyperv1.Runner, instanceUrl, instanceName string) error {
+func (r *RunnerReconciler) upsertRunnerSts(ctx context.Context, runner *hyperv1.Runner, t runnerTarget) error {
 	logger := log.FromContext(ctx)
 
-	sts := runnerStatefulSet(runner, instanceUrl, instanceName)
+	sts := runnerStatefulSet(runner, t)
 	if err := applyRunnerConfig(runner, &sts.Spec.Template); err != nil {
 		return err
 	}
+	applyRunnerCA(t, &sts.Spec.Template)
 	if err := setTemplateHash(&sts.Spec.Template); err != nil {
 		return err
 	}
@@ -620,15 +684,29 @@ func (r *RunnerReconciler) upsertRunnerSts(ctx context.Context, runner *hyperv1.
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *RunnerReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewControllerManagedBy(mgr).
+	b := ctrl.NewControllerManagedBy(mgr).
 		For(&hyperv1.Runner{}).
 		Owns(&appsv1.StatefulSet{}).
 		Owns(&corev1.ServiceAccount{}).
 		Owns(&corev1.Secret{}).
 		Owns(&corev1.ConfigMap{}).
 		Watches(&hyperv1.Org{}, runnersForOrg(mgr.GetClient()), readinessChanged).
-		Watches(&hyperv1.Gitea{}, runnersOnGitea(mgr.GetClient()), readinessChanged).
-		Complete(r)
+		Watches(&hyperv1.Gitea{}, runnersOnGitea(mgr.GetClient()), readinessChanged)
+	b, err := watchSecretRefs(mgr, b, &hyperv1.Runner{}, &hyperv1.RunnerList{}, runnerSecretRefs)
+	if err != nil {
+		return err
+	}
+	return b.Complete(r)
+}
+
+// runnerSecretRefs lists the Secrets spec.remote reads its registration
+// token and CA from.
+func runnerSecretRefs(obj client.Object) []string {
+	runner, ok := obj.(*hyperv1.Runner)
+	if !ok || runner.Spec.Remote == nil {
+		return nil
+	}
+	return secretNames(&runner.Spec.Remote.RegistrationTokenSecretRef, runner.Spec.Remote.CASecretRef)
 }
 
 // runnerPodLabels labels runner pods: the selector labels plus their role.

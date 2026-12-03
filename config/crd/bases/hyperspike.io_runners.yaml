@@ -22,6 +22,10 @@ spec:
       name: Reason
       priority: 1
       type: string
+    - jsonPath: .status.url
+      name: URL
+      priority: 1
+      type: string
     - jsonPath: .spec.rootless
       name: Rootless
       priority: 1
@@ -33,8 +37,9 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          Runner is a set of act_runner pods registered to an Org, which run its
-          repositories' Actions jobs in Docker.
+          Runner is a set of act_runner pods that run Actions jobs in Docker,
+          registered to an Org, to a whole Gitea instance, or to a forge the
+          operator doesn't manage.
         properties:
           apiVersion:
             description: |-
@@ -170,8 +175,10 @@ spec:
                     type: object
                 type: object
               instance:
-                description: 'instance is not read: runners are registered in org,
-                  on its Gitea.'
+                description: |-
+                  instance registers the runners instance-wide on a Gitea, so every
+                  repository on it can use them. An instance with an empty name is
+                  treated as unset.
                 properties:
                   labels:
                     additionalProperties:
@@ -203,7 +210,9 @@ spec:
                 type: array
                 x-kubernetes-list-type: set
               org:
-                description: org to register the runners in.
+                description: |-
+                  org to register the runners in, on the org's Gitea. Exactly one of
+                  org, instance and remote is set.
                 properties:
                   labels:
                     additionalProperties:
@@ -219,6 +228,83 @@ spec:
                     type: string
                 required:
                 - name
+                type: object
+              remote:
+                description: |-
+                  remote registers the runners with a forge the operator doesn't
+                  manage, such as a Gitea in another cluster, using a registration token
+                  minted there. The operator makes no API calls to that forge, so it
+                  can't remove the runners' registrations when replicas are scaled away
+                  or the Runner is deleted.
+                properties:
+                  caSecretRef:
+                    description: |-
+                      caSecretRef is the key of a Secret, in the Runner's namespace,
+                      holding the PEM CA certificates that signed the forge's certificate,
+                      when they aren't publicly trusted. The runners trust them on top of
+                      the public CAs. A change rolls the runner pods.
+                    properties:
+                      key:
+                        description: The key of the secret to select from.  Must be
+                          a valid secret key.
+                        type: string
+                      name:
+                        default: ""
+                        description: |-
+                          Name of the referent.
+                          This field is effectively required, but due to backwards compatibility is
+                          allowed to be empty. Instances of this type with an empty value here are
+                          almost certainly wrong.
+                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                        type: string
+                      optional:
+                        description: Specify whether the Secret or its key must be
+                          defined
+                        type: boolean
+                    required:
+                    - key
+                    type: object
+                    x-kubernetes-map-type: atomic
+                  registrationTokenSecretRef:
+                    description: |-
+                      registrationTokenSecretRef is the key of a Secret, in the Runner's
+                      namespace, holding a runner registration token from the forge: the
+                      instance's, an org's or a repository's, which decides where the
+                      runners are registered. The token is read only when a runner first
+                      registers; it keeps its own credentials on its volume after that.
+                    properties:
+                      key:
+                        description: The key of the secret to select from.  Must be
+                          a valid secret key.
+                        type: string
+                      name:
+                        default: ""
+                        description: |-
+                          Name of the referent.
+                          This field is effectively required, but due to backwards compatibility is
+                          allowed to be empty. Instances of this type with an empty value here are
+                          almost certainly wrong.
+                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                        type: string
+                      optional:
+                        description: Specify whether the Secret or its key must be
+                          defined
+                        type: boolean
+                    required:
+                    - key
+                    type: object
+                    x-kubernetes-map-type: atomic
+                  url:
+                    description: |-
+                      url of the forge as the runner pods reach it, such as
+                      https://git.example.com.
+                    maxLength: 2048
+                    minLength: 1
+                    pattern: ^https?://
+                    type: string
+                required:
+                - registrationTokenSecretRef
+                - url
                 type: object
               replicas:
                 default: 1
@@ -322,6 +408,9 @@ spec:
             x-kubernetes-validations:
             - message: userNamespaces requires rootless
               rule: '!has(self.userNamespaces) || !self.userNamespaces || self.rootless'
+            - message: set exactly one of org, instance and remote
+              rule: '(has(self.org) ? 1 : 0) + (has(self.instance) && size(self.instance.name)
+                > 0 ? 1 : 0) + (has(self.remote) ? 1 : 0) == 1'
           status:
             description: status is the observed state of the Runner.
             properties:
@@ -395,8 +484,13 @@ spec:
                   and will be removed in a later release.
                 type: boolean
               tls:
-                description: tls is true when the runner's Gitea instance serves TLS.
+                description: tls is true when the runners connect to their forge over
+                  TLS.
                 type: boolean
+              url:
+                description: url the runners connect to their forge at.
+                maxLength: 2048
+                type: string
             type: object
         type: object
     served: true

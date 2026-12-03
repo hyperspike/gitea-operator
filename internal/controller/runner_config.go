@@ -24,6 +24,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -148,27 +149,24 @@ func (r *RunnerReconciler) upsertRunnerConfig(ctx context.Context, runner *hyper
 
 // pruneRunnerConfig removes the config.yaml ConfigMap once the spec sets no
 // labels or config and every runner pod has rolled to a template without
-// it, so a pod on the old template that restarts mid-rollout still finds
 // it. The StatefulSet is owned, so its rollout finishing requeues the
 // Runner.
 func (r *RunnerReconciler) pruneRunnerConfig(ctx context.Context, runner *hyperv1.Runner) error {
 	if _, ok, err := runnerConfigYAML(runner); err != nil || ok {
 		return err
 	}
-	cm := &corev1.ConfigMap{}
-	if err := r.Get(ctx, client.ObjectKey{Name: runnerConfigName(runner), Namespace: runner.Namespace}, cm); err != nil {
-		return client.IgnoreNotFound(err)
-	}
-	if !metav1.IsControlledBy(cm, runner) {
-		return nil
-	}
+	return r.pruneRunnerObject(ctx, runner, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
+		Name: runnerConfigName(runner), Namespace: runner.Namespace}})
+}
+
+// runnerRolledOut reports whether every pod of the Runner's StatefulSet runs
+// its current template; true when there is no StatefulSet.
+func (r *RunnerReconciler) runnerRolledOut(ctx context.Context, runner *hyperv1.Runner) (bool, error) {
 	sts := &appsv1.StatefulSet{}
-	if err := r.Get(ctx, client.ObjectKey{Name: runner.Name, Namespace: runner.Namespace}, sts); client.IgnoreNotFound(err) != nil {
-		return err
-	} else if err == nil && !statefulSetRolledOut(sts) {
-		return nil
+	if err := r.Get(ctx, client.ObjectKey{Name: runner.Name, Namespace: runner.Namespace}, sts); err != nil {
+		return errors.IsNotFound(err), client.IgnoreNotFound(err)
 	}
-	return client.IgnoreNotFound(r.Delete(ctx, cm))
+	return statefulSetRolledOut(sts), nil
 }
 
 // statefulSetRolledOut reports whether every pod of sts runs its current

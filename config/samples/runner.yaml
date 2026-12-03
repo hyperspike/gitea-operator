@@ -18,3 +18,19 @@ spec:
   # Either way the namespace must allow privileged pods.
   # rootless: true
   # userNamespaces: true
+---
+# Runners for a Gitea the operator doesn't manage, such as one in another
+# cluster, using a registration token minted there (Actions -> Runners ->
+# Create new runner). The operator makes no API calls to that forge.
+apiVersion: hyperspike.io/v1
+kind: Runner
+metadata:
+  name: remote-runner
+spec:
+  remote:
+    url: https://git.example.com
+    registrationTokenSecretRef:
+      name: remote-runner-token
+      key: token
+  labels:
+  - remote:docker://node:20-bookworm
