@@ -183,6 +183,8 @@ type GiteaSpec struct {
 	Rootless bool `json:"rootless,omitempty"`
 
 	// prometheus creates ServiceMonitors for Gitea and its database and cache.
+	// Gitea's /metrics then requires a bearer token, generated into the
+	// Secret <name>-metrics-token, which its ServiceMonitor sends.
 	// +kubebuilder:default:=false
 	// +optional
 	Prometheus bool `json:"prometheus,omitempty"`

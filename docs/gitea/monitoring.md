@@ -13,8 +13,10 @@ With the [Prometheus operator](https://prometheus-operator.dev) installed,
 `prometheus: true`:
 
 - turns on Gitea's `/metrics` endpoint (`[metrics] ENABLED`, with issue
-  counts by repository), and adds the Service `<name>-metrics` and a
-  ServiceMonitor `<name>` for it, scraping over HTTPS when `spec.tls` is set;
+  counts by repository), protected by a bearer token the operator generates
+  into the Secret `<name>-metrics-token`, and adds the Service
+  `<name>-metrics` and a ServiceMonitor `<name>` that scrapes with that
+  token, over HTTPS when `spec.tls` is set;
 - with the `zalando` provider, adds a
   [postgres-exporter](https://github.com/prometheus-community/postgres_exporter)
   sidecar to the database pods, the Service `<name>-db-metrics` and a
@@ -24,11 +26,14 @@ With the [Prometheus operator](https://prometheus-operator.dev) installed,
 `prometheusLabels` are added to every ServiceMonitor, so your Prometheus's
 `serviceMonitorSelector` picks them up.
 
-Gitea serves `/metrics` on its HTTP port without a token, so the endpoint is
-reachable wherever Gitea is. Block `/metrics` at your ingress or Gateway if
-the instance is public, and use `spec.networkPolicy.metricsFrom` to limit
-in-cluster scrapers. With `prometheus` set, the operator owns
-`[metrics] ENABLED` and `TOKEN`, so they can't be set through `spec.config`.
+Gitea serves `/metrics` on the same port as everything else, so without the
+token it would be public through the Ingress or Gateway; requests without it
+get a 401. To scrape it from another Prometheus, send
+`Authorization: Bearer <token>` with the token from `<name>-metrics-token`.
+Deleting that Secret makes a new token and rolls the pod. With
+`prometheus` set, the operator owns `[metrics] ENABLED` and `TOKEN`, so they
+can't be set through `spec.config`. `spec.networkPolicy.metricsFrom` limits
+which in-cluster clients reach the port at all.
 
 ## Health
 

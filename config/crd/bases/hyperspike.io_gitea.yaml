@@ -2375,8 +2375,10 @@ spec:
                 type: string
               prometheus:
                 default: false
-                description: prometheus creates ServiceMonitors for Gitea and its
-                  database and cache.
+                description: |-
+                  prometheus creates ServiceMonitors for Gitea and its database and cache.
+                  Gitea's /metrics then requires a bearer token, generated into the
+                  Secret <name>-metrics-token, which its ServiceMonitor sends.
                 type: boolean
               prometheusLabels:
                 additionalProperties:

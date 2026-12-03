@@ -329,6 +329,10 @@ func (r *GiteaReconciler) reconcileGitea(ctx context.Context, gitea *hyperv1.Git
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+	metricsToken, err := r.metricsToken(ctx, gitea)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
 	inlineConfig := map[string]string{
 		"_generals_": "",
 		"cache":      cacheSvc(gitea, password),
@@ -337,7 +341,7 @@ func (r *GiteaReconciler) reconcileGitea(ctx context.Context, gitea *hyperv1.Git
 		NAME=gitea
 		PASSWD=gitea
 		USER=gitea`, */
-		"metrics":    metricsSvc(gitea),
+		"metrics":    metricsSvc(gitea, metricsToken),
 		"queue":      queueSvc(gitea, password),
 		"repository": "ROOT=/data/git/gitea-repositories",
 		"security":   "INSTALL_LOCK=true",
@@ -844,14 +848,50 @@ CONN_STR=rediss+cluster://:` + password + "@" + gitea.Name + "-valkey." + gitea.
 	return queue
 }
 
-func metricsSvc(gitea *hyperv1.Gitea) string {
+// metricsSvc renders the [metrics] section. Gitea serves /metrics to anyone
+// without a TOKEN, and its HTTP port is the one the Ingress and routes
+// expose, so the endpoint always requires the token.
+func metricsSvc(gitea *hyperv1.Gitea, token string) string {
 	metrics := "ENABLED=false"
 	if gitea.Spec.Prometheus {
 		metrics = `ENABLED=true
 ENABLED_ISSUE_BY_REPOSITORY=true
-ENABLED_ISSUE_BY_LABEL=false`
+ENABLED_ISSUE_BY_LABEL=false
+TOKEN=` + token
 	}
 	return metrics
+}
+
+// metricsTokenSecret names the Secret holding the bearer token Prometheus
+// scrapes Gitea's /metrics with.
+func metricsTokenSecret(gitea *hyperv1.Gitea) string {
+	return gitea.Name + "-metrics-token"
+}
+
+// metricsTokenKey is the key of the token in metricsTokenSecret.
+const metricsTokenKey = "token"
+
+// metricsToken returns the token /metrics requires, creating its Secret the
+// first time. It is "" without spec.prometheus, when metrics are off.
+func (r *GiteaReconciler) metricsToken(ctx context.Context, gitea *hyperv1.Gitea) (string, error) {
+	if !gitea.Spec.Prometheus {
+		return "", nil
+	}
+	token, err := randString(32)
+	if err != nil {
+		return "", err
+	}
+	if err := r.upsertSecret(ctx, gitea, metricsTokenSecret(gitea), map[string]string{metricsTokenKey: token}, true); err != nil {
+		return "", err
+	}
+	secret := &corev1.Secret{}
+	if err := r.Get(ctx, types.NamespacedName{Name: metricsTokenSecret(gitea), Namespace: gitea.Namespace}, secret); err != nil {
+		return "", err
+	}
+	if v := string(secret.Data[metricsTokenKey]); v != "" {
+		return v, nil
+	}
+	return "", fmt.Errorf("secret %s has no %s", metricsTokenSecret(gitea), metricsTokenKey)
 }
 
 func (r *GiteaReconciler) getValkeyPassword(ctx context.Context, gitea *hyperv1.Gitea) (string, error) {
@@ -1228,6 +1268,13 @@ func (r *GiteaReconciler) upsertServiceMonitor(ctx context.Context, gitea *hyper
 			},
 		},
 	}
+	sm.Spec.Endpoints[0].Authorization = &monitoringv1.SafeAuthorization{
+		Type: "Bearer",
+		Credentials: &corev1.SecretKeySelector{
+			LocalObjectReference: corev1.LocalObjectReference{Name: metricsTokenSecret(gitea)},
+			Key:                  metricsTokenKey,
+		},
+	}
 	if gitea.Spec.TLS {
 		scheme := monitoringv1.SchemeHTTPS
 		sm.Spec.Endpoints[0].Scheme = &scheme
@@ -1240,7 +1287,8 @@ func (r *GiteaReconciler) upsertServiceMonitor(ctx context.Context, gitea *hyper
 	if err := controllerutil.SetControllerReference(gitea, sm, r.Scheme); err != nil {
 		return err
 	}
-	err := r.Get(ctx, types.NamespacedName{Name: gitea.Name, Namespace: gitea.Namespace}, sm)
+	existing := &monitoringv1.ServiceMonitor{}
+	err := r.Get(ctx, types.NamespacedName{Name: gitea.Name, Namespace: gitea.Namespace}, existing)
 	if err != nil && errors.IsNotFound(err) {
 		if err := r.Create(ctx, sm); err != nil {
 			logger.Error(err, "failed to create servicemonitor")
@@ -1248,9 +1296,28 @@ func (r *GiteaReconciler) upsertServiceMonitor(ctx context.Context, gitea *hyper
 		}
 		r.Recorder.Eventf(gitea, sm, corev1.EventTypeNormal, "Creating",
 			"ServiceMonitorCreate", "ServiceMonitor %s is being created", gitea.Name)
-	} else {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
+	// Earlier releases created the ServiceMonitor without the token, and
+	// never updated it; bring its endpoints and labels in line.
+	if equality.Semantic.DeepEqual(existing.Spec.Endpoints, sm.Spec.Endpoints) &&
+		equality.Semantic.DeepEqual(existing.Spec.Selector, sm.Spec.Selector) &&
+		equality.Semantic.DeepEqual(existing.Labels, sm.Labels) {
+		return nil
+	}
+	base := existing.DeepCopy()
+	existing.Labels = sm.Labels
+	existing.Spec.Selector = sm.Spec.Selector
+	existing.Spec.Endpoints = sm.Spec.Endpoints
+	if err := r.Patch(ctx, existing, client.MergeFrom(base)); err != nil {
+		logger.Error(err, "failed to update servicemonitor")
+		return err
+	}
+	r.Recorder.Eventf(gitea, existing, corev1.EventTypeNormal, "Updated",
+		"ServiceMonitorUpdate", "ServiceMonitor %s updated", gitea.Name)
 	return nil
 }
 

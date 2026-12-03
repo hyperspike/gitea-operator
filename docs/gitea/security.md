@@ -75,6 +75,7 @@ The operator's own metrics endpoint has an optional NetworkPolicy too; see
 | Gitea's `SECRET_KEY`, `INTERNAL_TOKEN`, JWT secrets | the data volume's `app.ini` | Generated on first start and kept; carried over by a [restore](backup-restore.md#restoring). |
 | Database user | the Postgres operator's Secret | Managed by the Postgres operator. |
 | Valkey password | Secret `<name>-valkey` | Managed by the Valkey operator. |
+| `/metrics` bearer token | Secret `<name>-metrics-token` | Generated once with `prometheus: true`; delete the Secret to replace it. |
 | Object storage key | Secret `<name>-object` | Replaced weekly; the old key works for a day more. None with IRSA or Pod Identity. |
 | `User` passwords | Secret `<user>-password`, or the one `spec.password` names | Read when the account is created. |
 | Access tokens | one Secret per token | Replaced when its Secret is deleted or its scopes change. |

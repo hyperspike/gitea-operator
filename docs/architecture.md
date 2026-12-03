@@ -66,7 +66,7 @@ For a `Gitea` named `<name>`, in its namespace:
 | Secret: object storage credentials | `<name>-object` | `objectStorage` with `credentials: accessKey` |
 | Bucket, encryption key, cloud identity | see [object storage](object-storage/README.md) | `objectStorage` |
 | Backup bucket and `Backup`s | `gitea-operator-backup-<name>-<namespace>-<uid>` | `backup` |
-| ServiceMonitors and metrics Services | `<name>`, `<name>-db`, `<name>-metrics`, `<name>-db-metrics` | `prometheus: true` |
+| ServiceMonitors and metrics Services, and the Secret with the `/metrics` token | `<name>`, `<name>-db`, `<name>-metrics`, `<name>-db-metrics`, `<name>-metrics-token` | `prometheus: true` |
 | NetworkPolicies | `<name>`, … | `networkPolicy.enabled` |
 
 Everything in the cluster is owned by the `Gitea`, so Kubernetes deletes it
