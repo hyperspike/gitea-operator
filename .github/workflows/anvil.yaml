@@ -50,7 +50,12 @@ jobs:
       run: make test
 
   integration:
+    name: integration (${{ matrix.target }})
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        # The forge releases the operator deploys, and the oldest it supports.
+        target: [test-integration, test-integration-minimum]
     steps:
     - uses: actions/checkout@v7
     - uses: actions/setup-go@v7
@@ -60,7 +65,7 @@ jobs:
     # the runner's Docker daemon; the forge migrates the database and the
     # backend runs against it.
     - name: Run integration tests
-      run: make test-integration
+      run: make ${{ matrix.target }}
 
   lint:
     name: lint (${{ matrix.module }})

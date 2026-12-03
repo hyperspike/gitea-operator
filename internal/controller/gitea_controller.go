@@ -220,6 +220,7 @@ func (r *GiteaReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 //nolint:unparam,gocyclo
 func (r *GiteaReconciler) reconcileGitea(ctx context.Context, gitea *hyperv1.Gitea) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
+	r.markForgeVersion(gitea)
 	if !r.postgresServed(gitea) {
 		msg := fmt.Sprintf("spec.postgres.provider is %q, but its operator's CRD isn't installed", postgresProvider(gitea))
 		if c := meta.FindStatusCondition(gitea.Status.Conditions, conditionDatabaseReady); c == nil || c.Reason != reasonPostgresOperatorMissing {
