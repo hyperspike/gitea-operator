@@ -61,10 +61,11 @@ type GiteaSpec struct {
 	// are upper-cased and passed to the forge unchanged, so Gitea and
 	// Forgejo each take their own; a value here replaces the operator's
 	// default for that key. Keys the operator owns can't be set: [database],
-	// [storage] and [storage.*], STORAGE_TYPE and MINIO_* in any section,
-	// [server]'s URLs, listen addresses, ports, SSH and TLS settings, the
-	// secrets in [security], [oauth2] and [server], [repository] ROOT, the
-	// cache, session and queue backends (including [queue.*]), the indexer
+	// [storage] and [storage.*], STORAGE_TYPE, MINIO_* and AZURE_BLOB_* in
+	// any section, [server]'s URLs, listen addresses, ports, SSH and TLS
+	// settings, the secrets in [security], [oauth2] and [server],
+	// [repository] ROOT, the cache, session and queue backends (including
+	// [queue.*]), the indexer
 	// settings spec.indexer sets, [mailer] and [service] ENABLE_NOTIFY_MAIL
 	// with spec.smtp, and [metrics] ENABLED and TOKEN with spec.prometheus.
 	// Section and key names are letters and digits joined by single
@@ -447,7 +448,7 @@ type ObjectSpec struct {
 // +kubebuilder:validation:XValidation:rule="!self.section.matches('(?i)_0x[0-9a-f]+_') && self.settings.all(k, k.matches('^[A-Za-z0-9]+(_[A-Za-z0-9]+)*$') && !k.matches('(?i)_0x[0-9a-f]+_'))",message="sections and keys are letters, digits and single inner underscores, without _0X.._ escapes"
 // +kubebuilder:validation:XValidation:rule="!self.section.lowerAscii().startsWith('queue.') || self.settings.all(k, !(k.upperAscii() in ['TYPE', 'CONN_STR']))",message="the operator owns TYPE and CONN_STR in [queue.*]"
 // +kubebuilder:validation:XValidation:rule="!(self.section.lowerAscii() in ['database', 'storage']) && !self.section.lowerAscii().startsWith('storage.')",message="the operator owns [database], [storage] and [storage.*]"
-// +kubebuilder:validation:XValidation:rule="self.settings.all(k, k.upperAscii() != 'STORAGE_TYPE' && !k.upperAscii().startsWith('MINIO_'))",message="the operator owns STORAGE_TYPE and MINIO_* settings; use spec.objectStorage"
+// +kubebuilder:validation:XValidation:rule="self.settings.all(k, k.upperAscii() != 'STORAGE_TYPE' && !k.upperAscii().startsWith('MINIO_') && !k.upperAscii().startsWith('AZURE_BLOB_'))",message="the operator owns STORAGE_TYPE, MINIO_* and AZURE_BLOB_* settings; use spec.objectStorage"
 // +kubebuilder:validation:XValidation:rule="!(self.section.lowerAscii() in ['default', 'server', 'security', 'oauth2', 'repository', 'cache', 'session', 'queue', 'indexer']) || self.settings.all(k, !(k.upperAscii() in {'default': ['RUN_USER', 'WORK_PATH'], 'server': ['APP_DATA_PATH', 'DOMAIN', 'ROOT_URL', 'LOCAL_ROOT_URL', 'HTTP_ADDR', 'HTTP_PORT', 'PROTOCOL', 'REDIRECT_OTHER_PORT', 'SSH_DOMAIN', 'SSH_PORT', 'SSH_LISTEN_HOST', 'SSH_LISTEN_PORT', 'START_SSH_SERVER', 'DISABLE_SSH', 'CERT_FILE', 'KEY_FILE', 'LFS_JWT_SECRET', 'LFS_JWT_SECRET_URI'], 'security': ['INSTALL_LOCK', 'SECRET_KEY', 'SECRET_KEY_URI', 'INTERNAL_TOKEN', 'INTERNAL_TOKEN_URI'], 'oauth2': ['JWT_SECRET', 'JWT_SECRET_URI'], 'repository': ['ROOT'], 'cache': ['ADAPTER', 'HOST'], 'session': ['PROVIDER', 'PROVIDER_CONFIG'], 'queue': ['TYPE', 'CONN_STR'], 'indexer': ['ISSUE_INDEXER_TYPE', 'ISSUE_INDEXER_CONN_STR', 'ISSUE_INDEXER_HOST', 'ISSUE_INDEXER_PROTOCOL', 'ISSUE_INDEXER_USER', 'ISSUE_INDEXER_PASSWD', 'ISSUE_INDEXER_PASSWD_URI', 'REPO_INDEXER_ENABLED', 'REPO_INDEXER_TYPE', 'REPO_INDEXER_CONN_STR']}[self.section.lowerAscii()]))",message="config sets a key the operator owns"
 type ConfigSection struct {
 	// section of app.ini, e.g. service or cron.update_checker; DEFAULT is
@@ -470,7 +471,7 @@ type ConfigSection struct {
 // +kubebuilder:validation:XValidation:rule="!self.section.matches('(?i)_0x[0-9a-f]+_') && !self.key.matches('(?i)_0x[0-9a-f]+_')",message="sections and keys can't hold _0X.._ escapes"
 // +kubebuilder:validation:XValidation:rule="!self.section.lowerAscii().startsWith('queue.') || !(self.key.upperAscii() in ['TYPE', 'CONN_STR'])",message="the operator owns TYPE and CONN_STR in [queue.*]"
 // +kubebuilder:validation:XValidation:rule="!(self.section.lowerAscii() in ['database', 'storage']) && !self.section.lowerAscii().startsWith('storage.')",message="the operator owns [database], [storage] and [storage.*]"
-// +kubebuilder:validation:XValidation:rule="self.key.upperAscii() != 'STORAGE_TYPE' && !self.key.upperAscii().startsWith('MINIO_')",message="the operator owns STORAGE_TYPE and MINIO_* settings; use spec.objectStorage"
+// +kubebuilder:validation:XValidation:rule="self.key.upperAscii() != 'STORAGE_TYPE' && !self.key.upperAscii().startsWith('MINIO_') && !self.key.upperAscii().startsWith('AZURE_BLOB_')",message="the operator owns STORAGE_TYPE, MINIO_* and AZURE_BLOB_* settings; use spec.objectStorage"
 // +kubebuilder:validation:XValidation:rule="!(self.section.lowerAscii() in ['default', 'server', 'security', 'oauth2', 'repository', 'cache', 'session', 'queue', 'indexer']) || !(self.key.upperAscii() in {'default': ['RUN_USER', 'WORK_PATH'], 'server': ['APP_DATA_PATH', 'DOMAIN', 'ROOT_URL', 'LOCAL_ROOT_URL', 'HTTP_ADDR', 'HTTP_PORT', 'PROTOCOL', 'REDIRECT_OTHER_PORT', 'SSH_DOMAIN', 'SSH_PORT', 'SSH_LISTEN_HOST', 'SSH_LISTEN_PORT', 'START_SSH_SERVER', 'DISABLE_SSH', 'CERT_FILE', 'KEY_FILE', 'LFS_JWT_SECRET', 'LFS_JWT_SECRET_URI'], 'security': ['INSTALL_LOCK', 'SECRET_KEY', 'SECRET_KEY_URI', 'INTERNAL_TOKEN', 'INTERNAL_TOKEN_URI'], 'oauth2': ['JWT_SECRET', 'JWT_SECRET_URI'], 'repository': ['ROOT'], 'cache': ['ADAPTER', 'HOST'], 'session': ['PROVIDER', 'PROVIDER_CONFIG'], 'queue': ['TYPE', 'CONN_STR'], 'indexer': ['ISSUE_INDEXER_TYPE', 'ISSUE_INDEXER_CONN_STR', 'ISSUE_INDEXER_HOST', 'ISSUE_INDEXER_PROTOCOL', 'ISSUE_INDEXER_USER', 'ISSUE_INDEXER_PASSWD', 'ISSUE_INDEXER_PASSWD_URI', 'REPO_INDEXER_ENABLED', 'REPO_INDEXER_TYPE', 'REPO_INDEXER_CONN_STR']}[self.section.lowerAscii()])",message="configFrom sets a key the operator owns"
 type ConfigFromSource struct {
 	// section of app.ini, e.g. mailer or cron.update_checker; DEFAULT is

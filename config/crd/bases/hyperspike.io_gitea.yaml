@@ -1087,10 +1087,11 @@ spec:
                   are upper-cased and passed to the forge unchanged, so Gitea and
                   Forgejo each take their own; a value here replaces the operator's
                   default for that key. Keys the operator owns can't be set: [database],
-                  [storage] and [storage.*], STORAGE_TYPE and MINIO_* in any section,
-                  [server]'s URLs, listen addresses, ports, SSH and TLS settings, the
-                  secrets in [security], [oauth2] and [server], [repository] ROOT, the
-                  cache, session and queue backends (including [queue.*]), the indexer
+                  [storage] and [storage.*], STORAGE_TYPE, MINIO_* and AZURE_BLOB_* in
+                  any section, [server]'s URLs, listen addresses, ports, SSH and TLS
+                  settings, the secrets in [security], [oauth2] and [server],
+                  [repository] ROOT, the cache, session and queue backends (including
+                  [queue.*]), the indexer
                   settings spec.indexer sets, [mailer] and [service] ENABLE_NOTIFY_MAIL
                   with spec.smtp, and [metrics] ENABLED and TOKEN with spec.prometheus.
                   Section and key names are letters and digits joined by single
@@ -1132,10 +1133,10 @@ spec:
                   - message: the operator owns [database], [storage] and [storage.*]
                     rule: '!(self.section.lowerAscii() in [''database'', ''storage''])
                       && !self.section.lowerAscii().startsWith(''storage.'')'
-                  - message: the operator owns STORAGE_TYPE and MINIO_* settings;
-                      use spec.objectStorage
+                  - message: the operator owns STORAGE_TYPE, MINIO_* and AZURE_BLOB_*
+                      settings; use spec.objectStorage
                     rule: self.settings.all(k, k.upperAscii() != 'STORAGE_TYPE' &&
-                      !k.upperAscii().startsWith('MINIO_'))
+                      !k.upperAscii().startsWith('MINIO_') && !k.upperAscii().startsWith('AZURE_BLOB_'))
                   - message: config sets a key the operator owns
                     rule: '!(self.section.lowerAscii() in [''default'', ''server'',
                       ''security'', ''oauth2'', ''repository'', ''cache'', ''session'',
@@ -1224,9 +1225,10 @@ spec:
                   - message: the operator owns [database], [storage] and [storage.*]
                     rule: '!(self.section.lowerAscii() in [''database'', ''storage''])
                       && !self.section.lowerAscii().startsWith(''storage.'')'
-                  - message: the operator owns STORAGE_TYPE and MINIO_* settings;
-                      use spec.objectStorage
+                  - message: the operator owns STORAGE_TYPE, MINIO_* and AZURE_BLOB_*
+                      settings; use spec.objectStorage
                     rule: self.key.upperAscii() != 'STORAGE_TYPE' && !self.key.upperAscii().startsWith('MINIO_')
+                      && !self.key.upperAscii().startsWith('AZURE_BLOB_')
                   - message: configFrom sets a key the operator owns
                     rule: '!(self.section.lowerAscii() in [''default'', ''server'',
                       ''security'', ''oauth2'', ''repository'', ''cache'', ''session'',

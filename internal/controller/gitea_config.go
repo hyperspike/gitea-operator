@@ -63,8 +63,8 @@ var (
 	// ownedAnyKeys are owned in every section, since any section can point
 	// a subsystem at object storage.
 	ownedAnyKeys = []string{"STORAGE_TYPE"}
-	// ownedAnyKeyPrefix likewise covers the minio settings.
-	ownedAnyKeyPrefix = "MINIO_"
+	// ownedAnyKeyPrefixes likewise cover the minio and Azure Blob settings.
+	ownedAnyKeyPrefixes = []string{"MINIO_", "AZURE_BLOB_"}
 	// ownedKeys are the settings the operator writes, or anvil generates,
 	// per section. Changing them breaks the pod: its paths, ports, address,
 	// secrets, and the backends it provisions or spec.indexer picks.
@@ -97,7 +97,8 @@ func ownedKey(gitea *hyperv1.Gitea, section, key string) string {
 	switch {
 	case slices.Contains(ownedSections, section) || strings.HasPrefix(section, ownedSectionPrefix):
 		return fmt.Sprintf("the operator owns [%s]", section)
-	case slices.Contains(ownedAnyKeys, key) || strings.HasPrefix(key, ownedAnyKeyPrefix):
+	case slices.Contains(ownedAnyKeys, key) ||
+		slices.ContainsFunc(ownedAnyKeyPrefixes, func(p string) bool { return strings.HasPrefix(key, p) }):
 		return fmt.Sprintf("the operator owns %s; use spec.objectStorage", key)
 	case slices.Contains(ownedKeys[section], key),
 		strings.HasPrefix(section, ownedQueuePrefix) && slices.Contains(ownedKeys["queue"], key):
