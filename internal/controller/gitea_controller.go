@@ -221,6 +221,7 @@ func (r *GiteaReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 func (r *GiteaReconciler) reconcileGitea(ctx context.Context, gitea *hyperv1.Gitea) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
 	r.markForgeVersion(gitea)
+	gitea.Status.Host = statusHost(gitea)
 	if !r.postgresServed(gitea) {
 		msg := fmt.Sprintf("spec.postgres.provider is %q, but its operator's CRD isn't installed", postgresProvider(gitea))
 		if c := meta.FindStatusCondition(gitea.Status.Conditions, conditionDatabaseReady); c == nil || c.Reason != reasonPostgresOperatorMissing {
@@ -2261,6 +2262,15 @@ func (r *GiteaReconciler) upsertGiteaSts(ctx context.Context, gitea *hyperv1.Git
 			"StatefulSetUpdate", "StatefulSet %s pod template updated", gitea.Name)
 	}
 	return nil
+}
+
+// statusHost is the external hostname status.host reports: the Gateway's or
+// the Ingress's host, or "" when neither sets one.
+func statusHost(gitea *hyperv1.Gitea) string {
+	if gitea.Spec.Gateway != nil {
+		return gitea.Spec.Gateway.Host
+	}
+	return gitea.Spec.Ingress.Host
 }
 
 // openShiftIngressClass is the IngressClass the OpenShift router turns into

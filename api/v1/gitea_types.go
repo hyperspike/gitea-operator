@@ -753,6 +753,12 @@ type GiteaStatus struct {
 	// backup reports the instance's backups.
 	// +optional
 	Backup *GiteaBackupStatus `json:"backup,omitempty"`
+
+	// host is the external hostname the instance is served at, from
+	// spec.gateway.host or spec.ingress.host.
+	// +kubebuilder:validation:MaxLength=253
+	// +optional
+	Host string `json:"host,omitempty"`
 }
 
 // GiteaBackupStatus reports a Gitea's backups.
@@ -783,7 +789,7 @@ type GiteaBackupStatus struct {
 // +kubebuilder:printcolumn:name="Ready",type="string",JSONPath=`.status.conditions[?(@.type=="Ready")].status`
 // +kubebuilder:printcolumn:name="Reason",type="string",priority=1,JSONPath=`.status.conditions[?(@.type=="Ready")].reason`
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp"
-// +kubebuilder:printcolumn:name="Hostname",type="string",priority=1,JSONPath=".spec.hostname"
+// +kubebuilder:printcolumn:name="Host",type="string",priority=1,JSONPath=".status.host"
 // +kubebuilder:printcolumn:name="Rootless",type="boolean",priority=1,JSONPath=".spec.rootless"
 // +kubebuilder:printcolumn:name="Image",type="string",priority=1,JSONPath=".spec.image"
 type Gitea struct {

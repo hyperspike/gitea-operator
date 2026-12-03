@@ -85,3 +85,15 @@ var _ = Describe("Ingress certificate", func() {
 		Expect(k8sClient.Get(ctx, certKey, &certv1.Certificate{})).To(Succeed())
 	})
 })
+
+var _ = Describe("status.host", func() {
+	It("reports the Gateway's or the Ingress's host", func() {
+		g := &hyperspikeiov1.Gitea{}
+		Expect(statusHost(g)).To(BeEmpty())
+		g.Spec.Ingress.Host = "git.example.com"
+		Expect(statusHost(g)).To(Equal("git.example.com"))
+		g.Spec.Ingress = hyperspikeiov1.IngressSpec{}
+		g.Spec.Gateway = &hyperspikeiov1.GatewaySpec{Host: "gw.example.com"}
+		Expect(statusHost(g)).To(Equal("gw.example.com"))
+	})
+})

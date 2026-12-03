@@ -25,8 +25,8 @@ spec:
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
-    - jsonPath: .spec.hostname
-      name: Hostname
+    - jsonPath: .status.host
+      name: Host
       priority: 1
       type: string
     - jsonPath: .spec.rootless
@@ -3068,6 +3068,12 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              host:
+                description: |-
+                  host is the external hostname the instance is served at, from
+                  spec.gateway.host or spec.ingress.host.
+                maxLength: 253
+                type: string
               ready:
                 description: |-
                   ready mirrors the Ready condition.
