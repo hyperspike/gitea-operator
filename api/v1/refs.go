@@ -44,8 +44,9 @@ type OrgRef struct {
 }
 
 // ActionsSpec sets the Actions secrets and variables of a repository, org or
-// user. The operator removes the secrets and variables it created once the
-// spec drops them, and leaves ones it didn't create alone.
+// user. The operator removes the secrets it wrote and the variables it
+// created once the spec drops them. A variable that was already there is
+// updated to the spec's value but left in place once the spec drops it.
 type ActionsSpec struct {
 	// secrets are Actions secrets, each read from a key of a Secret in the
 	// same namespace. The forge never returns a secret's value, so the
@@ -135,8 +136,11 @@ type ActionsSecretStatus struct {
 }
 
 // Webhook is a forge webhook. The operator matches it to the forge's hooks
-// by url, and removes the ones it created once the spec drops them; hooks it
-// didn't create, such as a CI system's, are left alone.
+// by url. A hook already there with the same url and type is adopted, so a
+// lost status doesn't duplicate hooks, and from then on is treated as one
+// the operator created. The operator removes the hooks it created or
+// adopted once the spec drops them; other hooks, such as a CI system's, are
+// left alone.
 type Webhook struct {
 	// url the forge delivers events to.
 	// +kubebuilder:validation:MinLength=1

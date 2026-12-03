@@ -21,6 +21,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 
 	g "code.gitea.io/sdk/gitea"
 	corev1 "k8s.io/api/core/v1"
@@ -32,6 +34,14 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	hyperv1 "hyperspike.io/gitea-operator/api/v1"
+)
+
+// Annotations on a token Secret recording which forge token it holds, so a
+// token is recognised from its Secret even when the User's status lags
+// behind, as it does while a status write is retried.
+const (
+	tokenIDAnnotation     = "hyperspike.io/token-id"
+	tokenScopesAnnotation = "hyperspike.io/token-scopes"
 )
 
 // tokenSecretName is the Secret an access token is written to.
@@ -86,22 +96,54 @@ func listTokens(h *g.Client) (map[string]*g.AccessToken, error) {
 	}
 }
 
-// tokenSecret reads a token Secret, reporting whether it holds a token.
-// One that exists but doesn't belong to the User is an error, so the
-// operator never overwrites a Secret it didn't create.
-func (r *UserReconciler) tokenSecret(ctx context.Context, user *hyperv1.User, name string) (bool, error) {
+// heldToken is the forge token a token Secret holds.
+type heldToken struct {
+	// ok is set when the Secret exists and holds a token.
+	ok bool
+	// id and scopes are what the Secret's annotations record; id is 0 when
+	// they record nothing.
+	id     int64
+	scopes []string
+}
+
+// tokenSecret reads a token Secret, reporting the token it holds. One that
+// exists but doesn't belong to the User is an error, so the operator never
+// overwrites a Secret it didn't create.
+func (r *UserReconciler) tokenSecret(ctx context.Context, user *hyperv1.User, name string) (heldToken, error) {
 	secret := &corev1.Secret{}
 	err := r.Get(ctx, types.NamespacedName{Name: name, Namespace: user.Namespace}, secret)
 	if apierrors.IsNotFound(err) {
-		return false, nil
+		return heldToken{}, nil
 	}
 	if err != nil {
-		return false, err
+		return heldToken{}, err
 	}
 	if !metav1.IsControlledBy(secret, user) {
-		return false, fmt.Errorf("secret %s exists and doesn't belong to the user", name)
+		return heldToken{}, fmt.Errorf("secret %s exists and doesn't belong to the user", name)
 	}
-	return len(secret.Data["token"]) > 0, nil
+	held := heldToken{ok: len(secret.Data["token"]) > 0}
+	if id, err := strconv.ParseInt(secret.Annotations[tokenIDAnnotation], 10, 64); err == nil {
+		held.id = id
+		if s := secret.Annotations[tokenScopesAnnotation]; s != "" {
+			held.scopes = strings.Split(s, ",")
+		}
+	}
+	return held, nil
+}
+
+// duplicateTokenSecrets returns the Secret names more than one of the
+// user's tokens would be written to; each would overwrite the other.
+func duplicateTokenSecrets(user *hyperv1.User) map[string]bool {
+	seen := map[string]bool{}
+	dup := map[string]bool{}
+	for i := range user.Spec.Tokens {
+		name := tokenSecretName(user, &user.Spec.Tokens[i])
+		if seen[name] {
+			dup[name] = true
+		}
+		seen[name] = true
+	}
+	return dup
 }
 
 // syncTokens creates the spec's access tokens and writes each to its
@@ -123,8 +165,14 @@ func (r *userSync) syncTokens(ctx context.Context, user *hyperv1.User) error {
 	}
 
 	var errs []error
+	dup := duplicateTokenSecrets(user)
 	for i := range user.Spec.Tokens {
-		if err := r.syncToken(ctx, h, user, &user.Spec.Tokens[i], existing); err != nil {
+		t := &user.Spec.Tokens[i]
+		if name := tokenSecretName(user, t); dup[name] {
+			errs = append(errs, fmt.Errorf("access token %s: secret %s is also another token's", t.Name, name))
+			continue
+		}
+		if err := r.syncToken(ctx, h, user, t, existing); err != nil {
 			errs = append(errs, fmt.Errorf("access token %s: %w", user.Spec.Tokens[i].Name, err))
 		}
 	}
@@ -152,14 +200,33 @@ func (r *userSync) syncToken(ctx context.Context, h *g.Client, user *hyperv1.Use
 	if i >= 0 {
 		st = &user.Status.Tokens[i]
 	}
-	hasSecret, err := r.tokenSecret(ctx, user, secretName)
+	held, err := r.tokenSecret(ctx, user, secretName)
 	if err != nil {
 		return err
 	}
 	forge := existing[t.Name]
-	if st != nil && hasSecret && forge != nil && forge.ID == st.ID &&
-		st.SecretName == secretName && sameSet(st.Scopes, t.Scopes) {
-		return nil
+	if held.ok && forge != nil {
+		// The Secret records the token it holds, so it is trusted over a
+		// status that may not have caught up with the last write.
+		if held.id == forge.ID && sameSet(held.scopes, t.Scopes) {
+			entry := hyperv1.AccessTokenStatus{Name: t.Name, ID: forge.ID, SecretName: secretName, Scopes: slices.Clone(t.Scopes)}
+			if st == nil {
+				user.Status.Tokens = append(user.Status.Tokens, entry)
+				return nil
+			}
+			if st.SecretName != "" && st.SecretName != secretName {
+				if err := r.deleteTokenSecret(ctx, user, st.SecretName); err != nil {
+					return err
+				}
+			}
+			*st = entry
+			return nil
+		}
+		// A Secret written before the annotations existed.
+		if held.id == 0 && st != nil && forge.ID == st.ID &&
+			st.SecretName == secretName && sameSet(st.Scopes, t.Scopes) {
+			return nil
+		}
 	}
 
 	if forge != nil {
@@ -176,7 +243,7 @@ func (r *userSync) syncToken(ctx context.Context, h *g.Client, user *hyperv1.Use
 	if err != nil {
 		return fmt.Errorf("creating: %w", err)
 	}
-	if err := r.writeTokenSecret(ctx, user, secretName, created.Token); err != nil {
+	if err := r.writeTokenSecret(ctx, user, secretName, created, t.Scopes); err != nil {
 		// The token can't be shown again; don't leave it behind.
 		_, _ = h.DeleteAccessToken(created.ID)
 		return fmt.Errorf("writing secret %s: %w", secretName, err)
@@ -197,7 +264,8 @@ func (r *userSync) syncToken(ctx context.Context, h *g.Client, user *hyperv1.Use
 	return nil
 }
 
-func (r *UserReconciler) writeTokenSecret(ctx context.Context, user *hyperv1.User, name, token string) error {
+func (r *UserReconciler) writeTokenSecret(ctx context.Context, user *hyperv1.User, name string,
+	token *g.AccessToken, scopes []string) error {
 	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: user.Namespace}}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, secret, func() error {
 		if secret.CreationTimestamp.IsZero() {
@@ -205,8 +273,13 @@ func (r *UserReconciler) writeTokenSecret(ctx context.Context, user *hyperv1.Use
 		} else if !metav1.IsControlledBy(secret, user) {
 			return fmt.Errorf("secret %s exists and doesn't belong to the user", name)
 		}
+		if secret.Annotations == nil {
+			secret.Annotations = map[string]string{}
+		}
+		secret.Annotations[tokenIDAnnotation] = strconv.FormatInt(token.ID, 10)
+		secret.Annotations[tokenScopesAnnotation] = strings.Join(scopes, ",")
 		secret.Type = corev1.SecretTypeOpaque
-		secret.Data = map[string][]byte{"token": []byte(token), "username": []byte(user.Name)}
+		secret.Data = map[string][]byte{"token": []byte(token.Token), "username": []byte(user.Name)}
 		return controllerutil.SetControllerReference(user, secret, r.Scheme)
 	})
 	return err

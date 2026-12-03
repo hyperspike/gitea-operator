@@ -274,13 +274,16 @@ spec:
                 type: string
               webhooks:
                 description: |-
-                  webhooks deliver the events of every repository in the org. Hooks the
-                  operator didn't create are left alone.
+                  webhooks deliver the events of every repository in the org. A hook
+                  with the same url and type is adopted; other hooks are left alone.
                 items:
                   description: |-
                     Webhook is a forge webhook. The operator matches it to the forge's hooks
-                    by url, and removes the ones it created once the spec drops them; hooks it
-                    didn't create, such as a CI system's, are left alone.
+                    by url. A hook already there with the same url and type is adopted, so a
+                    lost status doesn't duplicate hooks, and from then on is treated as one
+                    the operator created. The operator removes the hooks it created or
+                    adopted once the spec drops them; other hooks, such as a CI system's, are
+                    left alone.
                   properties:
                     active:
                       description: active delivers events. Defaults to true.

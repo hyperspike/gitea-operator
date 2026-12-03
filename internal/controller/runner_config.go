@@ -22,6 +22,7 @@ import (
 	"encoding/hex"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -127,22 +128,15 @@ func applyRunnerConfig(runner *hyperv1.Runner, tmpl *corev1.PodTemplateSpec) err
 	return nil
 }
 
-// upsertRunnerConfig manages the ConfigMap holding config.yaml, and removes
-// it when the spec sets no labels or config.
+// upsertRunnerConfig writes the ConfigMap holding config.yaml when the spec
+// sets labels or config. It runs before the StatefulSet is updated, so the
+// pods never mount a ConfigMap that doesn't exist yet; pruneRunnerConfig
+// removes it afterwards.
 func (r *RunnerReconciler) upsertRunnerConfig(ctx context.Context, runner *hyperv1.Runner) error {
 	cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: runnerConfigName(runner), Namespace: runner.Namespace}}
 	cfg, ok, err := runnerConfigYAML(runner)
-	if err != nil {
+	if err != nil || !ok {
 		return err
-	}
-	if !ok {
-		if err := r.Get(ctx, client.ObjectKeyFromObject(cm), cm); err != nil {
-			return client.IgnoreNotFound(err)
-		}
-		if !metav1.IsControlledBy(cm, runner) {
-			return nil
-		}
-		return client.IgnoreNotFound(r.Delete(ctx, cm))
 	}
 	_, err = controllerutil.CreateOrUpdate(ctx, r.Client, cm, func() error {
 		cm.Labels = labels(runner.Name)
@@ -150,6 +144,44 @@ func (r *RunnerReconciler) upsertRunnerConfig(ctx context.Context, runner *hyper
 		return controllerutil.SetControllerReference(runner, cm, r.Scheme)
 	})
 	return err
+}
+
+// pruneRunnerConfig removes the config.yaml ConfigMap once the spec sets no
+// labels or config and every runner pod has rolled to a template without
+// it, so a pod on the old template that restarts mid-rollout still finds
+// it. The StatefulSet is owned, so its rollout finishing requeues the
+// Runner.
+func (r *RunnerReconciler) pruneRunnerConfig(ctx context.Context, runner *hyperv1.Runner) error {
+	if _, ok, err := runnerConfigYAML(runner); err != nil || ok {
+		return err
+	}
+	cm := &corev1.ConfigMap{}
+	if err := r.Get(ctx, client.ObjectKey{Name: runnerConfigName(runner), Namespace: runner.Namespace}, cm); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	if !metav1.IsControlledBy(cm, runner) {
+		return nil
+	}
+	sts := &appsv1.StatefulSet{}
+	if err := r.Get(ctx, client.ObjectKey{Name: runner.Name, Namespace: runner.Namespace}, sts); client.IgnoreNotFound(err) != nil {
+		return err
+	} else if err == nil && !statefulSetRolledOut(sts) {
+		return nil
+	}
+	return client.IgnoreNotFound(r.Delete(ctx, cm))
+}
+
+// statefulSetRolledOut reports whether every pod of sts runs its current
+// template.
+func statefulSetRolledOut(sts *appsv1.StatefulSet) bool {
+	st := sts.Status
+	replicas := int32(1)
+	if sts.Spec.Replicas != nil {
+		replicas = *sts.Spec.Replicas
+	}
+	return st.ObservedGeneration >= sts.Generation &&
+		st.UpdateRevision != "" && st.CurrentRevision == st.UpdateRevision &&
+		st.UpdatedReplicas >= replicas
 }
 
 // applyRunnerResources sets spec.resources on the runner container and

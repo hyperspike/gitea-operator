@@ -80,10 +80,12 @@ type UserSpec struct {
 
 	// tokens are access tokens for the user, each written to a Secret. The
 	// forge only creates a token for the user signing in with its password,
-	// so a user with a sourceId can't have tokens.
+	// so a user with a sourceId can't have tokens. Each token needs a
+	// Secret of its own.
 	// +listType=map
 	// +listMapKey=name
 	// +kubebuilder:validation:MaxItems=32
+	// +kubebuilder:validation:XValidation:rule="self.all(t, !has(t.secretName) || self.filter(u, has(u.secretName) && u.secretName == t.secretName).size() == 1)",message="tokens must not share a secretName"
 	// +optional
 	Tokens []AccessToken `json:"tokens,omitempty"`
 

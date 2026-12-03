@@ -202,11 +202,14 @@ func syncActions(ctx context.Context, c client.Reader, ns string, target actions
 	})
 
 	for _, v := range spec.Variables {
-		if err := syncVariable(target, v); err != nil {
+		created, err := syncVariable(target, v)
+		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		if !slices.Contains(st.Variables, v.Name) {
+		// A variable that was already there is updated but not recorded,
+		// so it is left in place once the spec drops it.
+		if created && !slices.Contains(st.Variables, v.Name) {
 			st.Variables = append(st.Variables, v.Name)
 		}
 	}
@@ -227,24 +230,25 @@ func syncActions(ctx context.Context, c client.Reader, ns string, target actions
 	return errors.Join(errs...)
 }
 
-// syncVariable creates the variable, or updates it when its value differs.
-// The forge stores line breaks as \n.
-func syncVariable(target actionsTarget, v hyperv1.ActionsVariable) error {
+// syncVariable creates the variable, or updates it when its value differs,
+// reporting whether it created it. The forge stores line breaks as \n.
+func syncVariable(target actionsTarget, v hyperv1.ActionsVariable) (bool, error) {
 	want := strings.ReplaceAll(v.Value, "\r\n", "\n")
 	got, resp, err := target.getVariable(v.Name)
 	switch {
 	case err != nil && isNotFound(resp):
 		if _, err := target.createVariable(v.Name, v.Value); err != nil {
-			return fmt.Errorf("creating actions variable %s: %w", v.Name, err)
+			return false, fmt.Errorf("creating actions variable %s: %w", v.Name, err)
 		}
+		return true, nil
 	case err != nil:
-		return fmt.Errorf("reading actions variable %s: %w", v.Name, err)
+		return false, fmt.Errorf("reading actions variable %s: %w", v.Name, err)
 	case strings.ReplaceAll(got, "\r\n", "\n") != want:
 		if _, err := target.updateVariable(v.Name, v.Value); err != nil {
-			return fmt.Errorf("updating actions variable %s: %w", v.Name, err)
+			return false, fmt.Errorf("updating actions variable %s: %w", v.Name, err)
 		}
 	}
-	return nil
+	return false, nil
 }
 
 // actionsSecretRefs lists the Secret keys an ActionsSpec reads.

@@ -156,13 +156,26 @@ func (r *OrgReconciler) reconcileOrg(ctx context.Context, org *hyperv1.Org) (ctr
 	// The org is ready whatever happens to its teams, so repos owned by it
 	// can proceed even if a team is waiting on a missing user.
 	org.Status.Provisioned = true
-	if err := s.syncOrgSettings(ctx, org); err != nil {
-		r.warn(org, "SyncFailed", "Sync", err.Error())
-		r.setCondition(org, conditionReady, metav1.ConditionFalse, reasonSyncFailed, err.Error())
-		return ctrl.Result{}, err
+	// A failing webhook or Actions setting marks the org not Ready but
+	// doesn't hold back its teams; the error is returned once they're done,
+	// so the settings are retried.
+	settingsErr := s.syncOrgSettings(ctx, org)
+	if settingsErr != nil {
+		r.warn(org, "SyncFailed", "Sync", settingsErr.Error())
+		r.setCondition(org, conditionReady, metav1.ConditionFalse, reasonSyncFailed, settingsErr.Error())
+	} else {
+		r.setCondition(org, conditionReady, metav1.ConditionTrue, reasonSynced, "org exists in Gitea and matches the spec")
 	}
-	r.setCondition(org, conditionReady, metav1.ConditionTrue, reasonSynced, "org exists in Gitea and matches the spec")
+	res, err := r.syncTeams(ctx, s, org)
+	if settingsErr != nil {
+		return ctrl.Result{}, errors.Join(err, settingsErr)
+	}
+	return res, err
+}
 
+// syncTeams brings the org's teams in line with the spec, reporting how in
+// the TeamsSynced condition.
+func (r *OrgReconciler) syncTeams(ctx context.Context, s *orgSync, org *hyperv1.Org) (ctrl.Result, error) {
 	mapped, err := r.groupMappedTeams(ctx, org)
 	if err != nil {
 		return ctrl.Result{}, err

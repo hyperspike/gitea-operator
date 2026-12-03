@@ -228,7 +228,8 @@ spec:
                 description: |-
                   tokens are access tokens for the user, each written to a Secret. The
                   forge only creates a token for the user signing in with its password,
-                  so a user with a sourceId can't have tokens.
+                  so a user with a sourceId can't have tokens. Each token needs a
+                  Secret of its own.
                 items:
                   description: AccessToken is a forge access token for a user, written
                     to a Secret.
@@ -271,6 +272,10 @@ spec:
                 x-kubernetes-list-map-keys:
                 - name
                 x-kubernetes-list-type: map
+                x-kubernetes-validations:
+                - message: tokens must not share a secretName
+                  rule: self.all(t, !has(t.secretName) || self.filter(u, has(u.secretName)
+                    && u.secretName == t.secretName).size() == 1)
               visibility:
                 description: visibility is not read.
                 type: string

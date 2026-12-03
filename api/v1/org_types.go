@@ -51,8 +51,8 @@ type OrgSpec struct {
 	// +optional
 	Teams []Team `json:"teams,omitempty"`
 
-	// webhooks deliver the events of every repository in the org. Hooks the
-	// operator didn't create are left alone.
+	// webhooks deliver the events of every repository in the org. A hook
+	// with the same url and type is adopted; other hooks are left alone.
 	// +listType=map
 	// +listMapKey=url
 	// +kubebuilder:validation:MaxItems=64

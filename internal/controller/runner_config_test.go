@@ -20,6 +20,7 @@ import (
 	g "code.gitea.io/sdk/gitea"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -139,10 +140,67 @@ var _ = Describe("Repo settings helpers", func() {
 	It("matches a forge branch protection to the spec, treating null lists as empty", func() {
 		spec := &hyperspikeiov1.BranchProtection{Rule: "main", RequiredApprovals: 1, EnableStatusCheck: true,
 			StatusCheckContexts: []string{"ci/build"}}
+		s := &repoSettings{}
 		forge := protectionFromSpec(spec)
-		Expect(protectionMatches(forge, spec)).To(BeTrue())
+		Expect(s.protectionMatches(forge, spec)).To(BeTrue())
 		forge.RequiredApprovals = 2
-		Expect(protectionMatches(forge, spec)).To(BeFalse())
+		Expect(s.protectionMatches(forge, spec)).To(BeFalse())
+	})
+
+	It("matches the push allowlist as the forge stores it", func() {
+		const bob = "bob"
+		org := &repoSettings{}
+		user := &repoSettings{ownerIsUser: true}
+
+		// Without enablePush the forge keeps no allowlist.
+		spec := &hyperspikeiov1.BranchProtection{Rule: "main", PushAllowlistUsers: []string{bob}}
+		Expect(org.protectionMatches(protectionFromSpec(spec), spec)).To(BeTrue())
+
+		// Usernames come back in the forge's case.
+		spec = &hyperspikeiov1.BranchProtection{Rule: "main", EnablePush: true, PushAllowlistUsers: []string{"Carol"}}
+		forge := protectionFromSpec(spec)
+		forge.EnablePushWhitelist, forge.PushWhitelistUsernames = true, []string{"carol"}
+		Expect(org.protectionMatches(forge, spec)).To(BeTrue())
+
+		// A user's repository has no teams to allow.
+		spec = &hyperspikeiov1.BranchProtection{Rule: "main", EnablePush: true,
+			PushAllowlistUsers: []string{bob}, PushAllowlistTeams: []string{"ops"}}
+		forge = protectionFromSpec(spec)
+		forge.EnablePushWhitelist, forge.PushWhitelistUsernames = true, []string{bob}
+		Expect(user.protectionMatches(forge, spec)).To(BeTrue())
+		Expect(org.protectionMatches(forge, spec)).To(BeFalse())
+	})
+
+	It("compares collaborator names ignoring case", func() {
+		Expect(authoritative(nil, []string{"dave", "erin"}, []string{"Dave"})).To(Equal([]string{"erin"}))
+	})
+})
+
+var _ = Describe("Token secrets", func() {
+	It("finds tokens that would share a Secret, defaults included", func() {
+		u := &hyperspikeiov1.User{ObjectMeta: metav1.ObjectMeta{Name: "ci"}}
+		u.Spec.Tokens = []hyperspikeiov1.AccessToken{
+			{Name: "a", SecretName: "shared"},
+			{Name: "b", SecretName: "shared"},
+			{Name: "c", SecretName: "ci-d-token"},
+			{Name: "d"},
+			{Name: "e"},
+		}
+		Expect(duplicateTokenSecrets(u)).To(Equal(map[string]bool{"shared": true, "ci-d-token": true}))
+	})
+})
+
+var _ = Describe("Runner config rollout", func() {
+	It("waits for every pod to run the current template", func() {
+		sts := &appsv1.StatefulSet{}
+		sts.Generation = 2
+		sts.Spec.Replicas = new(int32(2))
+		sts.Status = appsv1.StatefulSetStatus{ObservedGeneration: 2, CurrentRevision: "a", UpdateRevision: "b", UpdatedReplicas: 1}
+		Expect(statefulSetRolledOut(sts)).To(BeFalse())
+		sts.Status.CurrentRevision, sts.Status.UpdatedReplicas = "b", 2
+		Expect(statefulSetRolledOut(sts)).To(BeTrue())
+		sts.Generation = 3
+		Expect(statefulSetRolledOut(sts)).To(BeFalse())
 	})
 })
 

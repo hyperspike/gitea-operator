@@ -123,6 +123,9 @@ func (r *RunnerReconciler) upsertRunner(ctx context.Context, runner *hyperv1.Run
 	if err := r.upsertRunnerSts(ctx, runner, hyperspikeClient.ServiceURL(git), git.Name); err != nil {
 		return fmt.Errorf("statefulset: %w", err)
 	}
+	if err := r.pruneRunnerConfig(ctx, runner); err != nil {
+		return fmt.Errorf("config ConfigMap: %w", err)
+	}
 	return nil
 }
 

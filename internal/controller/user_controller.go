@@ -120,16 +120,17 @@ func (r *UserReconciler) reconcileUser(ctx context.Context, user *hyperv1.User) 
 	}
 
 	err = s.upsertUser(ctx, user)
-	if err == nil {
-		user.Status.Provisioned = true
-		err = s.syncUserSettings(ctx, user)
-	}
-	markReadyCondition(user, &user.Status.Conditions, err, metav1.ConditionTrue, reasonSynced,
-		"the account exists in the forge and matches the spec")
 	if err != nil {
+		markReadyCondition(user, &user.Status.Conditions, err, "", "", "")
 		return ctrl.Result{}, err
 	}
-	return ctrl.Result{}, s.importUsers(ctx, user)
+	user.Status.Provisioned = true
+	// A failing token or Actions setting marks the User not Ready but
+	// doesn't hold back the import of other forge accounts.
+	err = s.syncUserSettings(ctx, user)
+	markReadyCondition(user, &user.Status.Conditions, err, metav1.ConditionTrue, reasonSynced,
+		"the account exists in the forge and matches the spec")
+	return ctrl.Result{}, errors.Join(err, s.importUsers(ctx, user))
 }
 
 // importUsers creates a User for each forge account that has none, in the

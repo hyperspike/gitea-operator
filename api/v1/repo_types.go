@@ -33,7 +33,10 @@ type RepoSpec struct {
 	Name string `json:"name,omitempty"`
 
 	// archived archives the repository in Gitea, making it read-only.
-	// Setting it back to false unarchives it.
+	// Setting it back to false unarchives it. The repository's settings
+	// (topics, collaborators, labels and the rest) are applied before it
+	// is archived; while it stays archived, changes to them wait until it
+	// is unarchived.
 	// +optional
 	Archived bool `json:"archived,omitempty"`
 
@@ -92,7 +95,10 @@ type RepoSpec struct {
 	Collaborators []RepoCollaborator `json:"collaborators,omitempty"`
 
 	// branchProtections are branch protection rules. The operator removes
-	// the rules it created once the spec drops them.
+	// the rules it created once the spec drops them; a rule that was
+	// already there is edited to match the spec and left in place. The
+	// push allowlist only applies with enablePush, and teams only on a
+	// repository an org owns.
 	// +listType=map
 	// +listMapKey=rule
 	// +kubebuilder:validation:MaxItems=64
@@ -101,15 +107,16 @@ type RepoSpec struct {
 
 	// deployKeys are SSH keys with access to this repository alone. A key
 	// can't be edited in the forge, so changing one replaces it. The
-	// operator removes the keys it created once the spec drops them.
+	// operator removes the keys it created once the spec drops them; a
+	// matching key that was already there is left in place.
 	// +listType=map
 	// +listMapKey=title
 	// +kubebuilder:validation:MaxItems=64
 	// +optional
 	DeployKeys []DeployKey `json:"deployKeys,omitempty"`
 
-	// webhooks deliver the repository's events. Hooks the operator didn't
-	// create are left alone.
+	// webhooks deliver the repository's events. A hook with the same url
+	// and type is adopted; other hooks are left alone.
 	// +listType=map
 	// +listMapKey=url
 	// +kubebuilder:validation:MaxItems=64
@@ -117,7 +124,9 @@ type RepoSpec struct {
 	Webhooks []Webhook `json:"webhooks,omitempty"`
 
 	// labels are issue and pull request labels. Labels are matched by name;
-	// the operator removes the ones it created once the spec drops them.
+	// the operator removes the ones it created once the spec drops them. A
+	// label that was already there, such as one from issue_labels, is
+	// edited to match the spec and left in place.
 	// +listType=map
 	// +listMapKey=name
 	// +kubebuilder:validation:MaxItems=256

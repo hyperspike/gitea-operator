@@ -35,8 +35,11 @@ type repoSettings struct {
 	c     client.Reader
 	h     *g.Client
 	owner string
-	name  string
-	repo  *hyperv1.Repo
+	// ownerIsUser is set when a user, not an org, owns the repository; the
+	// forge has no teams to allow then.
+	ownerIsUser bool
+	name        string
+	repo        *hyperv1.Repo
 }
 
 // sync applies every setting, recording what the operator created in the
@@ -66,12 +69,17 @@ func (s *repoSettings) sync(ctx context.Context) error {
 
 // authoritative returns the names a list should hold in the forge: the spec
 // when it is non-empty, which replaces whatever is there, and otherwise
-// what is there less what the operator added before.
+// what is there less what the operator added before. Names are compared
+// ignoring case, as the forge does for usernames.
 func authoritative(spec, current, managed []string) []string {
 	if len(spec) > 0 {
 		return spec
 	}
-	return slices.DeleteFunc(slices.Clone(current), func(x string) bool { return slices.Contains(managed, x) })
+	return slices.DeleteFunc(slices.Clone(current), func(x string) bool { return containsFold(managed, x) })
+}
+
+func containsFold(list []string, x string) bool {
+	return slices.ContainsFunc(list, func(y string) bool { return strings.EqualFold(x, y) })
 }
 
 func sameSet(a, b []string) bool {
@@ -80,6 +88,18 @@ func sameSet(a, b []string) bool {
 	}
 	a, b = slices.Sorted(slices.Values(a)), slices.Sorted(slices.Values(b))
 	return slices.Equal(a, b)
+}
+
+// sameSetFold is sameSet ignoring case.
+func sameSetFold(a, b []string) bool {
+	lower := func(s []string) []string {
+		out := make([]string, len(s))
+		for i, x := range s {
+			out[i] = strings.ToLower(x)
+		}
+		return out
+	}
+	return sameSet(lower(a), lower(b))
 }
 
 // syncTopics makes the topics exactly the spec's while it lists any, and
@@ -145,12 +165,12 @@ func (s *repoSettings) syncCollaborators(m *hyperv1.RepoManagedStatus) error {
 	var errs []error
 	managed := slices.Clone(names)
 	for _, u := range current {
-		if slices.ContainsFunc(want, func(w string) bool { return strings.EqualFold(w, u) }) {
+		if containsFold(want, u) {
 			continue
 		}
 		if resp, err := s.h.DeleteCollaborator(s.owner, s.name, u); err != nil && !isNotFound(resp) {
 			errs = append(errs, fmt.Errorf("removing collaborator %s: %w", u, err))
-			if slices.Contains(m.Collaborators, u) {
+			if containsFold(m.Collaborators, u) {
 				// Keep it recorded, so the removal is retried.
 				managed = append(managed, u)
 			}
@@ -158,7 +178,7 @@ func (s *repoSettings) syncCollaborators(m *hyperv1.RepoManagedStatus) error {
 	}
 	for _, c := range spec {
 		perm := collaboratorPermission(c)
-		if slices.ContainsFunc(current, func(u string) bool { return strings.EqualFold(u, c.User) }) {
+		if containsFold(current, c.User) {
 			got, _, err := s.h.CollaboratorPermission(s.owner, s.name, c.User)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("reading collaborator %s: %w", c.User, err))
@@ -185,14 +205,26 @@ func protectionRule(p *g.BranchProtection) string {
 	return p.BranchName
 }
 
-// protectionMatches reports whether the forge rule has the spec's settings.
-// The forge returns empty lists as null.
-func protectionMatches(p *g.BranchProtection, b *hyperv1.BranchProtection) bool {
-	allowlist := len(b.PushAllowlistUsers)+len(b.PushAllowlistTeams) > 0
+// pushAllowlist is the push allowlist the forge keeps for b: it ignores
+// teams on a repository a user owns, and keeps an allowlist only while push
+// is enabled. on reports whether the allowlist is enabled.
+func (s *repoSettings) pushAllowlist(b *hyperv1.BranchProtection) (users, teams []string, on bool) {
+	users = b.PushAllowlistUsers
+	if !s.ownerIsUser {
+		teams = b.PushAllowlistTeams
+	}
+	return users, teams, b.EnablePush && len(users)+len(teams) > 0
+}
+
+// protectionMatches reports whether the forge rule has the spec's settings,
+// as the forge would store them. The forge returns empty lists as null, and
+// usernames and team names in their own case; the allowlists aren't
+// compared while it is off.
+func (s *repoSettings) protectionMatches(p *g.BranchProtection, b *hyperv1.BranchProtection) bool {
+	users, teams, allowlist := s.pushAllowlist(b)
 	return p.EnablePush == b.EnablePush &&
 		p.EnablePushWhitelist == allowlist &&
-		sameSet(p.PushWhitelistUsernames, b.PushAllowlistUsers) &&
-		sameSet(p.PushWhitelistTeams, b.PushAllowlistTeams) &&
+		(!allowlist || sameSetFold(p.PushWhitelistUsernames, users) && sameSetFold(p.PushWhitelistTeams, teams)) &&
 		p.RequiredApprovals == b.RequiredApprovals &&
 		p.EnableStatusCheck == b.EnableStatusCheck &&
 		sameSet(p.StatusCheckContexts, b.StatusCheckContexts) &&
@@ -210,12 +242,13 @@ func nonNil(s []string) []string {
 	return s
 }
 
-func protectionEdit(b *hyperv1.BranchProtection) g.EditBranchProtectionOption {
+func (s *repoSettings) protectionEdit(b *hyperv1.BranchProtection) g.EditBranchProtectionOption {
+	users, teams, allowlist := s.pushAllowlist(b)
 	return g.EditBranchProtectionOption{
 		EnablePush:             new(b.EnablePush),
-		EnablePushWhitelist:    new(len(b.PushAllowlistUsers)+len(b.PushAllowlistTeams) > 0),
-		PushWhitelistUsernames: nonNil(b.PushAllowlistUsers),
-		PushWhitelistTeams:     nonNil(b.PushAllowlistTeams),
+		EnablePushWhitelist:    new(allowlist),
+		PushWhitelistUsernames: nonNil(users),
+		PushWhitelistTeams:     nonNil(teams),
 		RequiredApprovals:      new(b.RequiredApprovals),
 		EnableStatusCheck:      new(b.EnableStatusCheck),
 		StatusCheckContexts:    nonNil(b.StatusCheckContexts),
@@ -228,7 +261,9 @@ func protectionEdit(b *hyperv1.BranchProtection) g.EditBranchProtectionOption {
 }
 
 // syncBranchProtections creates and edits the spec's rules, and deletes the
-// rules the operator created that the spec drops.
+// rules the operator created that the spec drops. A rule that was already
+// there is edited to match but not recorded, so it is left in place once
+// the spec drops it.
 func (s *repoSettings) syncBranchProtections(m *hyperv1.RepoManagedStatus) error {
 	spec := s.repo.Spec.BranchProtections
 	if len(spec) == 0 && len(m.BranchProtections) == 0 {
@@ -254,17 +289,19 @@ func (s *repoSettings) syncBranchProtections(m *hyperv1.RepoManagedStatus) error
 	rules := make([]string, 0, len(spec))
 	for i := range spec {
 		b := &spec[i]
-		rules = append(rules, b.Rule)
+		if slices.Contains(m.BranchProtections, b.Rule) {
+			rules = append(rules, b.Rule)
+		}
 		p, ok := existing[b.Rule]
 		switch {
 		case !ok:
-			allowlist := len(b.PushAllowlistUsers)+len(b.PushAllowlistTeams) > 0
+			users, teams, allowlist := s.pushAllowlist(b)
 			if _, _, err := s.h.CreateBranchProtection(s.owner, s.name, g.CreateBranchProtectionOption{
 				RuleName:               b.Rule,
 				EnablePush:             b.EnablePush,
 				EnablePushWhitelist:    allowlist,
-				PushWhitelistUsernames: b.PushAllowlistUsers,
-				PushWhitelistTeams:     b.PushAllowlistTeams,
+				PushWhitelistUsernames: users,
+				PushWhitelistTeams:     teams,
 				RequiredApprovals:      b.RequiredApprovals,
 				EnableStatusCheck:      b.EnableStatusCheck,
 				StatusCheckContexts:    b.StatusCheckContexts,
@@ -275,15 +312,17 @@ func (s *repoSettings) syncBranchProtections(m *hyperv1.RepoManagedStatus) error
 				ProtectedFilePatterns:  b.ProtectedFilePatterns,
 			}); err != nil {
 				errs = append(errs, fmt.Errorf("creating branch protection %s: %w", b.Rule, err))
+			} else if !slices.Contains(rules, b.Rule) {
+				rules = append(rules, b.Rule)
 			}
-		case !protectionMatches(p, b):
-			if _, _, err := s.h.EditBranchProtection(s.owner, s.name, b.Rule, protectionEdit(b)); err != nil {
+		case !s.protectionMatches(p, b):
+			if _, _, err := s.h.EditBranchProtection(s.owner, s.name, b.Rule, s.protectionEdit(b)); err != nil {
 				errs = append(errs, fmt.Errorf("editing branch protection %s: %w", b.Rule, err))
 			}
 		}
 	}
 	for _, rule := range m.BranchProtections {
-		if slices.Contains(rules, rule) {
+		if slices.ContainsFunc(spec, func(b hyperv1.BranchProtection) bool { return b.Rule == rule }) {
 			continue
 		}
 		if _, ok := existing[rule]; !ok {
@@ -318,7 +357,9 @@ func deployKeyReadOnly(k *hyperv1.DeployKey) bool {
 
 // syncDeployKeys adds the spec's keys, replaces a key whose content or
 // access changed, since the forge can't edit one, and deletes the keys the
-// operator created that the spec drops. Keys are matched by title.
+// operator created that the spec drops. Keys are matched by title; one that
+// was already there and matches is not recorded, so it is left in place
+// once the spec drops it.
 func (s *repoSettings) syncDeployKeys(ctx context.Context, m *hyperv1.RepoManagedStatus) error {
 	spec := s.repo.Spec.DeployKeys
 	if len(spec) == 0 && len(m.DeployKeys) == 0 {
@@ -353,7 +394,9 @@ func (s *repoSettings) syncDeployKeys(ctx context.Context, m *hyperv1.RepoManage
 	titles := make([]string, 0, len(spec))
 	for i := range spec {
 		k := &spec[i]
-		titles = append(titles, k.Title)
+		if slices.Contains(m.DeployKeys, k.Title) {
+			titles = append(titles, k.Title)
+		}
 		key := k.PublicKey
 		if k.PublicKeySecretRef != nil {
 			v, _, err := secretValue(ctx, s.c, s.repo.Namespace, *k.PublicKeySecretRef)
@@ -377,10 +420,12 @@ func (s *repoSettings) syncDeployKeys(ctx context.Context, m *hyperv1.RepoManage
 			Title: k.Title, Key: strings.TrimSpace(key), ReadOnly: deployKeyReadOnly(k),
 		}); err != nil {
 			errs = append(errs, fmt.Errorf("creating deploy key %s: %w", k.Title, err))
+		} else if !slices.Contains(titles, k.Title) {
+			titles = append(titles, k.Title)
 		}
 	}
 	for _, title := range m.DeployKeys {
-		if slices.Contains(titles, title) {
+		if slices.ContainsFunc(spec, func(k hyperv1.DeployKey) bool { return k.Title == title }) {
 			continue
 		}
 		if err := deleteTitled(title, func(*g.DeployKey) bool { return false }); err != nil {
@@ -399,7 +444,9 @@ func labelColor(c string) string {
 }
 
 // syncLabels creates and edits the spec's labels, matched by name, and
-// deletes the labels the operator created that the spec drops.
+// deletes the labels the operator created that the spec drops. A label that
+// was already there, such as one from issue_labels, is edited to match but
+// not recorded, so it is left in place once the spec drops it.
 func (s *repoSettings) syncLabels(m *hyperv1.RepoManagedStatus) error {
 	spec := s.repo.Spec.Labels
 	if len(spec) == 0 && len(m.Labels) == 0 {
@@ -424,7 +471,9 @@ func (s *repoSettings) syncLabels(m *hyperv1.RepoManagedStatus) error {
 	var errs []error
 	names := make([]string, 0, len(spec))
 	for _, l := range spec {
-		names = append(names, l.Name)
+		if slices.Contains(m.Labels, l.Name) {
+			names = append(names, l.Name)
+		}
 		color := "#" + labelColor(l.Color)
 		got, ok := existing[l.Name]
 		switch {
@@ -433,6 +482,8 @@ func (s *repoSettings) syncLabels(m *hyperv1.RepoManagedStatus) error {
 				Name: l.Name, Color: color, Description: l.Description, Exclusive: l.Exclusive,
 			}); err != nil {
 				errs = append(errs, fmt.Errorf("creating label %s: %w", l.Name, err))
+			} else if !slices.Contains(names, l.Name) {
+				names = append(names, l.Name)
 			}
 		case labelColor(got.Color) != labelColor(l.Color) || got.Description != l.Description || got.Exclusive != l.Exclusive:
 			if _, _, err := s.h.EditLabel(s.owner, s.name, got.ID, g.EditLabelOption{
@@ -444,7 +495,8 @@ func (s *repoSettings) syncLabels(m *hyperv1.RepoManagedStatus) error {
 	}
 	for _, name := range m.Labels {
 		got, ok := existing[name]
-		if slices.Contains(names, name) || !ok {
+		inSpec := slices.ContainsFunc(spec, func(l hyperv1.Label) bool { return l.Name == name })
+		if inSpec || !ok {
 			continue
 		}
 		if resp, err := s.h.DeleteLabel(s.owner, s.name, got.ID); err != nil && !isNotFound(resp) {
