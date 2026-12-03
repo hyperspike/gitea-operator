@@ -60,6 +60,7 @@ var _ = Describe("Gitea SSH and scheduling", func() {
 		cleanup(ctx, &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: sshKey.Name, Namespace: DEFAULT}})
 		cleanup(ctx, &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT}})
 		cleanup(ctx, &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT}})
+		cleanup(ctx, &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT}})
 		cleanup(ctx, &hyperspikeiov1.Gitea{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT}})
 	})
 
@@ -199,6 +200,53 @@ var _ = Describe("Gitea SSH and scheduling", func() {
 		})
 	})
 
+	Describe("ServiceAccount", func() {
+		liveSa := func() *corev1.ServiceAccount {
+			sa := &corev1.ServiceAccount{}
+			Expect(k8sClient.Get(ctx, key, sa)).To(Succeed())
+			return sa
+		}
+
+		It("adds spec.serviceAccountAnnotations and keeps the operator's", func() {
+			update(func(g *hyperspikeiov1.Gitea) {
+				g.Spec.ServiceAccountAnnotations = map[string]string{
+					"iam.gke.io/gcp-service-account": "gitea@example.iam.gserviceaccount.com",
+					objectRoleAnnotation:             "arn:aws:iam::123456789012:role/mine",
+				}
+			})
+			Expect(r.upsertGiteaSa(ctx, gitea)).To(Succeed())
+			sa := liveSa()
+			Expect(sa.Annotations).To(HaveKeyWithValue("iam.gke.io/gcp-service-account", "gitea@example.iam.gserviceaccount.com"))
+			Expect(sa.Annotations).NotTo(HaveKey(objectRoleAnnotation))
+
+			// The operator's own annotations, set by object storage, stay.
+			sa.Annotations[objectRoleAnnotation] = "arn:aws:iam::123456789012:role/operator"
+			Expect(k8sClient.Update(ctx, sa)).To(Succeed())
+			update(func(g *hyperspikeiov1.Gitea) {
+				g.Spec.ServiceAccountAnnotations = map[string]string{"azure.workload.identity/client-id": "abc"}
+			})
+			Expect(r.upsertGiteaSa(ctx, gitea)).To(Succeed())
+			sa = liveSa()
+			Expect(sa.Annotations).To(HaveKeyWithValue("azure.workload.identity/client-id", "abc"))
+			Expect(sa.Annotations).NotTo(HaveKey("iam.gke.io/gcp-service-account"))
+			Expect(sa.Annotations).To(HaveKeyWithValue(objectRoleAnnotation, "arn:aws:iam::123456789012:role/operator"))
+
+			rv := sa.ResourceVersion
+			Expect(r.upsertGiteaSa(ctx, gitea)).To(Succeed())
+			Expect(liveSa().ResourceVersion).To(Equal(rv), "a second reconcile should not update")
+		})
+
+		It("leaves the IRSA annotation to object storage when it binds a role", func() {
+			arn := "arn:aws:iam::123456789012:role/mine"
+			gitea.Spec.ServiceAccountAnnotations = map[string]string{irsaRoleAnnotation: arn}
+			Expect(saAnnotations(gitea)).To(HaveKeyWithValue(irsaRoleAnnotation, arn))
+			gitea.Spec.ObjectStorage = &hyperspikeiov1.ObjectSpec{Credentials: credentialsIRSA}
+			Expect(saAnnotations(gitea)).To(BeEmpty())
+			gitea.Spec.ObjectStorage.Credentials = credentialsAccessKey
+			Expect(saAnnotations(gitea)).To(HaveKeyWithValue(irsaRoleAnnotation, arn))
+		})
+	})
+
 	Describe("pod template", func() {
 		live := func() *appsv1.StatefulSet {
 			sts := &appsv1.StatefulSet{}
@@ -229,6 +277,75 @@ var _ = Describe("Gitea SSH and scheduling", func() {
 
 			Expect(r.upsertGiteaSts(ctx, gitea, "")).To(Succeed())
 			Expect(live().ResourceVersion).To(Equal(sts.ResourceVersion), "a second reconcile should not roll the pod")
+		})
+
+		It("applies resources, pod metadata, pull Secrets, priority and spread", func() {
+			forge := corev1.ResourceRequirements{
+				Requests: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("512Mi")},
+				Limits:   corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("4Gi")},
+			}
+			anvil := corev1.ResourceRequirements{
+				Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("256Mi")},
+			}
+			Expect(r.upsertGiteaSts(ctx, gitea, "abc")).To(Succeed())
+			update(func(g *hyperspikeiov1.Gitea) {
+				g.Spec.Resources = &forge
+				g.Spec.AnvilResources = &anvil
+				g.Spec.PodAnnotations = map[string]string{"example.com/team": "forge", configHashKey: "mine"}
+				g.Spec.PodLabels = map[string]string{"team": "forge", "app.kubernetes.io/instance": "other"}
+				g.Spec.ImagePullSecrets = []corev1.LocalObjectReference{{Name: "mirror"}}
+				g.Spec.PriorityClassName = "system-cluster-critical"
+				g.Spec.TopologySpreadConstraints = []corev1.TopologySpreadConstraint{{
+					MaxSkew:           1,
+					TopologyKey:       "topology.kubernetes.io/zone",
+					WhenUnsatisfiable: corev1.ScheduleAnyway,
+					LabelSelector:     &metav1.LabelSelector{MatchLabels: map[string]string{"app.kubernetes.io/instance": name}},
+				}}
+			})
+			Expect(r.upsertGiteaSts(ctx, gitea, "abc")).To(Succeed())
+
+			sts := live()
+			t := sts.Spec.Template
+			Expect(t.Annotations).To(HaveKeyWithValue("example.com/team", "forge"))
+			Expect(t.Annotations).To(HaveKeyWithValue(configHashKey, "abc"), "the operator's annotations win")
+			Expect(t.Annotations).To(HaveKey(templateHashKey))
+			Expect(t.Labels).To(HaveKeyWithValue("team", "forge"))
+			Expect(t.Labels).To(HaveKeyWithValue("app.kubernetes.io/instance", name), "the selector labels win")
+			Expect(t.Spec.ImagePullSecrets).To(ConsistOf(corev1.LocalObjectReference{Name: "mirror"}))
+			Expect(t.Spec.PriorityClassName).To(Equal("system-cluster-critical"))
+			Expect(t.Spec.TopologySpreadConstraints).To(HaveLen(1))
+			for _, c := range append(t.Spec.InitContainers, t.Spec.Containers...) {
+				want := anvil
+				if c.Name == Gitea || c.Name == migrateContainer {
+					want = forge
+				}
+				Expect(c.Resources.Limits.Memory().Equal(want.Limits[corev1.ResourceMemory])).To(BeTrue(), c.Name)
+			}
+
+			Expect(r.upsertGiteaSts(ctx, gitea, "abc")).To(Succeed())
+			Expect(live().ResourceVersion).To(Equal(sts.ResourceVersion), "a second reconcile should not roll the pod")
+
+			update(func(g *hyperspikeiov1.Gitea) {
+				g.Spec.Resources = nil
+				g.Spec.PodAnnotations = nil
+				g.Spec.PodLabels = nil
+			})
+			Expect(r.upsertGiteaSts(ctx, gitea, "abc")).To(Succeed())
+			t = live().Spec.Template
+			Expect(t.Annotations).NotTo(HaveKey("example.com/team"))
+			Expect(t.Labels).NotTo(HaveKey("team"))
+			Expect(containerNamed(t.Spec.Containers, Gitea).Resources.Limits).To(BeEmpty())
+		})
+
+		It("drops spec.podAnnotations under hyperspike.io/", func() {
+			update(func(g *hyperspikeiov1.Gitea) {
+				g.Spec.PodAnnotations = map[string]string{"example.com/team": "ops", configHashKey: "mine", "hyperspike.io/other": "x"}
+			})
+			Expect(r.upsertGiteaSts(ctx, gitea, "")).To(Succeed())
+			t := live().Spec.Template
+			Expect(t.Annotations).To(HaveKeyWithValue("example.com/team", "ops"))
+			Expect(t.Annotations).NotTo(HaveKey(configHashKey))
+			Expect(t.Annotations).NotTo(HaveKey("hyperspike.io/other"))
 		})
 
 		It("clears settings removed from the spec", func() {
