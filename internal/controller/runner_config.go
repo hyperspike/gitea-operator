@@ -20,6 +20,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"strings"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -44,40 +45,40 @@ func runnerConfigName(runner *hyperv1.Runner) string {
 	return runner.Name + "-config"
 }
 
-// actRunnerConfig is the part of act_runner's config.yaml the operator
-// writes. act_runner fills in defaults for whatever is left out.
-type actRunnerConfig struct {
-	Runner    actRunnerSection     `json:"runner"`
-	Cache     *actRunnerCache      `json:"cache,omitempty"`
-	Container *actRunnerContainers `json:"container,omitempty"`
+// runnerConfigFile is the part of gitea-runner's config.yaml the operator
+// writes. gitea-runner fills in defaults for whatever is left out.
+type runnerConfigFile struct {
+	Runner    runnerConfigSection     `json:"runner"`
+	Cache     *runnerConfigCache      `json:"cache,omitempty"`
+	Container *runnerConfigContainers `json:"container,omitempty"`
 }
 
-type actRunnerSection struct {
+type runnerConfigSection struct {
 	Capacity *int32 `json:"capacity,omitempty"`
 	Timeout  string `json:"timeout,omitempty"`
-	// ShutdownTimeout is how long act_runner, on SIGTERM, waits for its
+	// ShutdownTimeout is how long gitea-runner, on SIGTERM, waits for its
 	// running jobs before cancelling them. It stops fetching new jobs
 	// either way.
 	ShutdownTimeout string `json:"shutdown_timeout"`
 	// Labels in config.yaml take precedence over the ones registered in
-	// .runner, and act_runner declares them to the forge each time it
+	// .runner, and gitea-runner declares them to the forge each time it
 	// starts, so a change needs no new registration.
 	Labels []string `json:"labels,omitempty"`
 }
 
-type actRunnerCache struct {
+type runnerConfigCache struct {
 	Enabled *bool  `json:"enabled,omitempty"`
 	Dir     string `json:"dir,omitempty"`
 	Host    string `json:"host,omitempty"`
 	Port    *int32 `json:"port,omitempty"`
 }
 
-type actRunnerContainers struct {
+type runnerConfigContainers struct {
 	Network string `json:"network,omitempty"`
 }
 
 // defaultRunnerShutdownMinutes is how long a stopping runner lets its jobs
-// finish when spec.config doesn't say. act_runner's own default, 0s,
+// finish when spec.config doesn't say. gitea-runner's own default, 0s,
 // cancels them, so every scale-down, roll and node drain failed CI.
 const defaultRunnerShutdownMinutes = 60
 
@@ -92,19 +93,33 @@ func runnerShutdownTimeout(runner *hyperv1.Runner) time.Duration {
 }
 
 // runnerGracePeriod is the runner pods' termination grace period: the
-// shutdown timeout plus a minute for act_runner to cancel what is left and
+// shutdown timeout plus a minute for gitea-runner to cancel what is left and
 // report it to the forge before the kubelet kills it.
 func runnerGracePeriod(runner *hyperv1.Runner) int64 {
 	return int64((runnerShutdownTimeout(runner) + time.Minute).Seconds())
 }
 
-// runnerConfigYAML renders act_runner's config.yaml from spec.labels and
-// spec.config. It is always written, since act_runner's default
+// literal escapes v for gitea-runner's config, which expands ${NAME} from
+// its environment and fails to load when NAME is unset; $${NAME} is a
+// literal ${NAME}.
+func literal(v string) string {
+	return strings.ReplaceAll(v, "${", "$${")
+}
+
+// runnerConfigYAML renders gitea-runner's config.yaml from spec.labels and
+// spec.config. It is always written, since gitea-runner's default
 // shutdown_timeout cancels running jobs.
 func runnerConfigYAML(runner *hyperv1.Runner) (string, error) {
 	cfg := runner.Spec.Config
-	out := actRunnerConfig{Runner: actRunnerSection{
-		Labels:          runner.Spec.Labels,
+	labels := make([]string, len(runner.Spec.Labels))
+	for i, l := range runner.Spec.Labels {
+		labels[i] = literal(l)
+	}
+	if len(labels) == 0 {
+		labels = nil
+	}
+	out := runnerConfigFile{Runner: runnerConfigSection{
+		Labels:          labels,
 		ShutdownTimeout: runnerShutdownTimeout(runner).String(),
 	}}
 	if cfg != nil {
@@ -113,10 +128,10 @@ func runnerConfigYAML(runner *hyperv1.Runner) (string, error) {
 			out.Runner.Timeout = (time.Duration(*cfg.TimeoutMinutes) * time.Minute).String()
 		}
 		if c := cfg.Cache; c != nil {
-			out.Cache = &actRunnerCache{Enabled: c.Enabled, Dir: c.Dir, Host: c.Host, Port: c.Port}
+			out.Cache = &runnerConfigCache{Enabled: c.Enabled, Dir: literal(c.Dir), Host: literal(c.Host), Port: c.Port}
 		}
 		if cfg.Network != "" {
-			out.Container = &actRunnerContainers{Network: cfg.Network}
+			out.Container = &runnerConfigContainers{Network: literal(cfg.Network)}
 		}
 	}
 	b, err := yaml.Marshal(out)
@@ -127,7 +142,7 @@ func runnerConfigYAML(runner *hyperv1.Runner) (string, error) {
 }
 
 // applyRunnerConfig mounts config.yaml into the runner container, points
-// act_runner at it, and stamps its hash on the pod template so a change
+// gitea-runner at it, and stamps its hash on the pod template so a change
 // rolls the pods.
 func applyRunnerConfig(runner *hyperv1.Runner, tmpl *corev1.PodTemplateSpec) error {
 	cfg, err := runnerConfigYAML(runner)

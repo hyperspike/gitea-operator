@@ -1115,7 +1115,7 @@ _Appears in:_
 
 
 
-Runner is a set of act_runner pods that run Actions jobs in Docker,
+Runner is a set of gitea-runner pods that run Actions jobs in Docker,
 registered to an Org, to a whole Gitea instance, or to a forge the
 operator doesn't manage.
 
@@ -1136,7 +1136,7 @@ operator doesn't manage.
 
 
 
-RunnerCacheConfig configures act_runner's built-in cache server.
+RunnerCacheConfig configures gitea-runner's built-in cache server.
 
 
 
@@ -1145,7 +1145,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `enabled` _boolean_ | enabled runs the cache server. act_runner enables it by default. |  | Optional: \{\} <br /> |
+| `enabled` _boolean_ | enabled runs the cache server. gitea-runner enables it by default. |  | Optional: \{\} <br /> |
 | `dir` _string_ | dir is where the cache is stored, on the runner's volume by default. |  | MaxLength: 4096 <br />Optional: \{\} <br /> |
 | `host` _string_ | host is the address job containers reach the cache server at. Empty<br />detects it. |  | MaxLength: 253 <br />Optional: \{\} <br /> |
 | `port` _integer_ | port the cache server listens on. 0 picks a free one. |  | Maximum: 65535 <br />Minimum: 0 <br />Optional: \{\} <br /> |
@@ -1155,8 +1155,8 @@ _Appears in:_
 
 
 
-RunnerConfig is the part of act_runner's config.yaml the operator sets.
-Settings left out keep act_runner's defaults.
+RunnerConfig is the part of gitea-runner's config.yaml the operator sets.
+Settings left out keep gitea-runner's defaults.
 
 
 
@@ -1165,11 +1165,11 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `capacity` _integer_ | capacity is the number of jobs each runner runs at once. act_runner<br />defaults to 1. |  | Maximum: 100 <br />Minimum: 1 <br />Optional: \{\} <br /> |
-| `timeoutMinutes` _integer_ | timeoutMinutes is how long a job may run. act_runner defaults to 180. |  | Maximum: 10080 <br />Minimum: 1 <br />Optional: \{\} <br /> |
+| `capacity` _integer_ | capacity is the number of jobs each runner runs at once. gitea-runner<br />defaults to 1. |  | Maximum: 100 <br />Minimum: 1 <br />Optional: \{\} <br /> |
+| `timeoutMinutes` _integer_ | timeoutMinutes is how long a job may run. gitea-runner defaults to 180. |  | Maximum: 10080 <br />Minimum: 1 <br />Optional: \{\} <br /> |
 | `shutdownTimeoutMinutes` _integer_ | shutdownTimeoutMinutes is how long a runner pod that is stopping,<br />because it is scaled down, rolled or evicted from a draining node,<br />lets its running jobs finish before it cancels them. The runner takes<br />no new jobs meanwhile, and the pod's termination grace period is a<br />minute longer, so a node drain waits up to this long for each busy<br />runner. 0 cancels running jobs at once. Defaults to 60. |  | Maximum: 10080 <br />Minimum: 0 <br />Optional: \{\} <br /> |
 | `network` _string_ | network is the Docker network job containers join. Empty creates a<br />network for each job; "host" shares the Docker daemon's. |  | MaxLength: 255 <br />Optional: \{\} <br /> |
-| `cache` _[RunnerCacheConfig](#runnercacheconfig)_ | cache configures act_runner's cache server for actions/cache. |  | Optional: \{\} <br /> |
+| `cache` _[RunnerCacheConfig](#runnercacheconfig)_ | cache configures gitea-runner's cache server for actions/cache. |  | Optional: \{\} <br /> |
 
 
 #### RunnerRemote
@@ -1205,13 +1205,13 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `replicas` _integer_ | replicas is the number of runners. Defaults to 1. | 1 | Minimum: 0 <br />Optional: \{\} <br /> |
-| `rootless` _boolean_ | rootless runs the Docker daemon as UID 1000 inside a user namespace<br />(the act_runner "dind-rootless" image) instead of as root in a separate<br />privileged sidecar, so a job that escapes its container lands as an<br />unprivileged user. On its own the pod is still privileged, which<br />rootless Docker needs to set up its namespaces; see userNamespaces. | false | Optional: \{\} <br /> |
+| `rootless` _boolean_ | rootless runs the Docker daemon as UID 1000 inside a user namespace<br />(the gitea-runner "dind-rootless" image) instead of as root in a separate<br />privileged sidecar, so a job that escapes its container lands as an<br />unprivileged user. On its own the pod is still privileged, which<br />rootless Docker needs to set up its namespaces; see userNamespaces. | false | Optional: \{\} <br /> |
 | `userNamespaces` _boolean_ | userNamespaces runs the runner pod in its own user namespace<br />(hostUsers: false) and drops privileged mode: the pod gets an unmasked<br />/proc, unconfined seccomp and AppArmor profiles, the SETUID and SETGID<br />capabilities, and /dev/net/tun from the node. Requires rootless, and<br />nodes that support user namespaces (Kubernetes 1.33+, a Linux 6.3+<br />kernel and containerd 2.0+ or CRI-O 1.25+). |  | Optional: \{\} <br /> |
 | `storage` _[RunnerStorageSpec](#runnerstoragespec)_ | storage sets the size of each runner's volume. |  | Optional: \{\} <br /> |
-| `labels` _string array_ | labels the runners offer to jobs' runs-on, each a name and how jobs<br />with it run, such as "ubuntu-latest:docker://node:20-bookworm" or<br />"linux:host". Empty uses act_runner's defaults. The runners declare<br />their labels to the forge each time they start, so a change applies<br />as the pods roll, without registering again. |  | MaxItems: 64 <br />items:MaxLength: 255 <br />items:MinLength: 1 <br />Optional: \{\} <br /> |
+| `labels` _string array_ | labels the runners offer to jobs' runs-on, each a name and how jobs<br />with it run, such as "ubuntu-latest:docker://node:20-bookworm" or<br />"linux:host". Empty uses gitea-runner's defaults. The runners declare<br />their labels to the forge each time they start, so a change applies<br />as the pods roll, without registering again. |  | MaxItems: 64 <br />items:MaxLength: 255 <br />items:MinLength: 1 <br />Optional: \{\} <br /> |
 | `resources` _[ResourceRequirements](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#resourcerequirements-v1-core)_ | resources for the runner container, which runs the jobs' Docker<br />daemon too when rootless. |  | Optional: \{\} <br /> |
 | `daemonResources` _[ResourceRequirements](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#resourcerequirements-v1-core)_ | daemonResources for the privileged Docker daemon sidecar that runs<br />the jobs when the runner isn't rootless. Not read when rootless. |  | Optional: \{\} <br /> |
-| `config` _[RunnerConfig](#runnerconfig)_ | config sets act_runner's config.yaml. A change rolls the runner pods. |  | Optional: \{\} <br /> |
+| `config` _[RunnerConfig](#runnerconfig)_ | config sets gitea-runner's config.yaml. A change rolls the runner pods. |  | Optional: \{\} <br /> |
 | `org` _[OrgRef](#orgref)_ | org to register the runners in, on the org's Gitea. Exactly one of<br />org, instance and remote is set. |  | Optional: \{\} <br /> |
 | `instance` _[InstanceType](#instancetype)_ | instance registers the runners instance-wide on a Gitea, so every<br />repository on it can use them. An instance with neither a name nor a<br />connection is treated as unset. |  | Optional: \{\} <br /> |
 | `remote` _[RunnerRemote](#runnerremote)_ | remote registers the runners with a forge the operator doesn't<br />manage, such as a Gitea in another cluster, using a registration token<br />minted there. The operator makes no API calls to that forge, so it<br />can't remove the runners' registrations when replicas are scaled away<br />or the Runner is deleted. |  | Optional: \{\} <br /> |

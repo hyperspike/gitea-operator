@@ -89,6 +89,15 @@ var _ = Describe("Runner config", func() {
 		Expect(out).To(HaveKeyWithValue("container", HaveKeyWithValue("network", "host")))
 	})
 
+	It("escapes ${ so gitea-runner doesn't expand it from its environment", func() {
+		out := parse(runner(hyperspikeiov1.RunnerSpec{
+			Labels: []string{"x:docker://img:${TAG}"},
+			Config: &hyperspikeiov1.RunnerConfig{Cache: &hyperspikeiov1.RunnerCacheConfig{Dir: "/c/$HOME"}},
+		}))
+		Expect(out).To(HaveKeyWithValue("runner", HaveKeyWithValue("labels", ConsistOf("x:docker://img:$${TAG}"))))
+		Expect(out).To(HaveKeyWithValue("cache", HaveKeyWithValue("dir", "/c/$HOME")))
+	})
+
 	It("leaves settings that aren't set to act_runner's defaults", func() {
 		out := parse(runner(hyperspikeiov1.RunnerSpec{Labels: []string{"linux:host"}}))
 		Expect(out).To(HaveKeyWithValue("runner", Not(HaveKey("capacity"))))

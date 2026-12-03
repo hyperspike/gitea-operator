@@ -340,9 +340,11 @@ func (r *RunnerReconciler) runnersRegistering(ctx context.Context, runner *hyper
 }
 
 const (
-	actRunnerImage         = "gitea/act_runner:0.6.1"
-	actRunnerRootlessImage = "gitea/act_runner:0.6.1-dind-rootless"
-	dindImage              = "docker:28.5.2-dind"
+	// gitea-runner, formerly act_runner. 6.x needs Gitea 1.26.2 or later;
+	// Forgejo 17 accepts it too.
+	runnerImage         = "gitea/runner:6.1.0"
+	runnerRootlessImage = "gitea/runner:6.1.0-dind-rootless"
+	dindImage           = "docker:29.10.1-dind"
 )
 
 // rootlessRunnerScript starts the rootless runner image. Rootless Docker
@@ -350,17 +352,12 @@ const (
 // resolver; hand the pod's DNS settings to the daemon so jobs can resolve
 // in-cluster names such as the Gitea Service.
 //
-// s6-svscan, which supervises act_runner and dockerd, stops both at once on
-// SIGTERM, killing the jobs act_runner is waiting for. Its SIGTERM hook
-// stops only act_runner instead; once it exits, its finish script stops
-// s6-svscan, and dockerd with it.
+// The image's s6-svscan SIGTERM hook stops gitea-runner, which lets its
+// jobs finish, before it stops dockerd.
 const rootlessRunnerScript = `set -eu
 list() { awk -v key="$1" '$1 == key { for (i = 2; i <= NF; i++) { printf "%s\"%s\"", sep, $i; sep = "," } }' /etc/resolv.conf; }
 mkdir -p "$HOME/.config/docker"
 printf '{"dns":[%s],"dns-search":[%s],"dns-opts":[%s]}\n' "$(list nameserver)" "$(list search)" "$(list options)" > "$HOME/.config/docker/daemon.json"
-mkdir -p /etc/s6/.s6-svscan
-printf '#!/bin/sh\nexec s6-svc -d /etc/s6/act_runner\n' > /etc/s6/.s6-svscan/SIGTERM
-chmod +x /etc/s6/.s6-svscan/SIGTERM
 exec s6-svscan /etc/s6`
 
 // subIDRange is the subordinate ID range rootless Docker maps a job's
@@ -394,7 +391,7 @@ func runnerStatefulSet(runner *hyperv1.Runner, t runnerTarget) *appsv1.StatefulS
 			},
 		},
 		{
-			// The pod's name, which act_runner registers under by
+			// The pod's name, which the runner registers under by
 			// default, is the same for Runners of one name in different
 			// namespaces; the namespace tells their registrations apart.
 			Name:  "GITEA_RUNNER_NAME",
@@ -452,10 +449,10 @@ func runnerStatefulSet(runner *hyperv1.Runner, t runnerTarget) *appsv1.StatefulS
 	}
 }
 
-// dindRunnerPod runs act_runner against a root Docker daemon in a privileged
+// dindRunnerPod runs gitea-runner against a root Docker daemon in a privileged
 // native sidecar. The kubelet starts the runner once the daemon listens,
 // and on shutdown stops the daemon only after the runner has exited, so the
-// jobs act_runner waits for keep their containers.
+// jobs the runner waits for keep their containers.
 func dindRunnerPod(common []corev1.EnvVar) corev1.PodSpec {
 	return corev1.PodSpec{
 		Volumes: []corev1.Volume{
@@ -499,10 +496,10 @@ func dindRunnerPod(common []corev1.EnvVar) corev1.PodSpec {
 		},
 		Containers: []corev1.Container{
 			{
-				// The image's entrypoint, tini and run.sh, execs act_runner,
-				// so it gets the kubelet's SIGTERM.
+				// The image's entrypoint, tini and run.sh, execs
+				// gitea-runner, so it gets the kubelet's SIGTERM.
 				Name:  "runner",
-				Image: actRunnerImage,
+				Image: runnerImage,
 				Env: append([]corev1.EnvVar{
 					{
 						Name:  "DOCKER_HOST",
@@ -532,7 +529,7 @@ func dindRunnerPod(common []corev1.EnvVar) corev1.PodSpec {
 	}
 }
 
-// rootlessRunnerPod runs act_runner and a rootless Docker daemon together in
+// rootlessRunnerPod runs gitea-runner and a rootless Docker daemon together in
 // one container as UID 1000. Without user namespaces the container is still
 // privileged, as upstream documents; with them it isn't.
 func rootlessRunnerPod(runner *hyperv1.Runner, common []corev1.EnvVar) corev1.PodSpec {
@@ -556,7 +553,7 @@ func rootlessRunnerPod(runner *hyperv1.Runner, common []corev1.EnvVar) corev1.Po
 		Containers: []corev1.Container{
 			{
 				Name:    "runner",
-				Image:   actRunnerRootlessImage,
+				Image:   runnerRootlessImage,
 				Command: []string{"bash", "-c", rootlessRunnerScript},
 				Env:     common,
 				SecurityContext: &corev1.SecurityContext{
