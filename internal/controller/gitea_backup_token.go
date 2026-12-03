@@ -123,11 +123,12 @@ func (r *GiteaReconciler) upsertBackupTokens(ctx context.Context, gitea *hyperv1
 }
 
 // backupEndpoint is where a backup in bucket is written and read: on Azure
-// the URL of the bucket's container, which anvil's token is used at, and
-// otherwise the Gitea's object storage endpoint.
+// the URL of the bucket's container, which anvil's token is used at, on the
+// domain of the Gitea's own blob endpoint, and otherwise the Gitea's object
+// storage endpoint.
 func backupEndpoint(gitea *hyperv1.Gitea, bucket string) string {
 	if objectStorageType(gitea) == Azure {
-		return hclient.AzureContainerURL(bucket)
+		return hclient.Azure.ContainerURL(bucket, gitea.Spec.ObjectStorage.Endpoint)
 	}
 	return objectStorageOpts(gitea).Endpoint
 }

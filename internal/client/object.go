@@ -26,8 +26,10 @@ type ObjectClient interface {
 	// Create Cloud Provider specific credentials.
 	Credentials(userName, bucketName string) (string, string, error)
 	// NewKey gives userName, made by Credentials, another access key, for
-	// rotating the one Gitea uses.
-	NewKey(userName string) (string, string, error)
+	// rotating current, the one Gitea uses. A NewKey whose key was lost, as
+	// when storing it failed, may be repeated, and must leave current
+	// working.
+	NewKey(userName, current string) (string, string, error)
 	// DeleteKey deletes one of userName's access keys.
 	DeleteKey(userName, accessID string) error
 	// Delete a user
@@ -227,7 +229,7 @@ func (mc *MinioObjectClient) Credentials(userName, bucketName string) (string, s
 	return "", "", nil
 }
 
-func (mc *MinioObjectClient) NewKey(userName string) (string, string, error) {
+func (mc *MinioObjectClient) NewKey(userName, _ string) (string, string, error) {
 	return "", "", nil
 }
 

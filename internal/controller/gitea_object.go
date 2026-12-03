@@ -241,7 +241,7 @@ func (r *GiteaReconciler) upsertObjectKey(ctx context.Context, gitea *hyperv1.Gi
 		}
 	}
 	if data[objectPreviousKey] == "" && now.Sub(created) >= keyRotation {
-		access, secret, err := c.NewKey(user)
+		access, secret, err := c.NewKey(user, data[objectAccessKey])
 		if err != nil {
 			return retry("failed to rotate the object storage key", err)
 		}

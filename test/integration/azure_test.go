@@ -61,7 +61,9 @@ var _ = Describe("Object storage clients", func() {
 		const bucket = "gitea-operator-backup-it"
 		var (
 			ctx     = context.Background()
-			account = hclient.AzureAccountName(bucket)
+			account = hclient.AzureSettings{
+				SubscriptionID: "00000000-0000-0000-0000-000000000000", ResourceGroup: "it",
+			}.AccountName(bucket)
 			key     string
 			blobURL string
 			obj     hclient.ObjectClient

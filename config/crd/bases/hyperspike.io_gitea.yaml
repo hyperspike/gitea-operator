@@ -2936,7 +2936,7 @@ spec:
                 !(e.key.upperAscii() in [''ENABLED'', ''TOKEN'']))))'
             - message: Forgejo can't use objectStorage of type azure
               rule: '!has(self.objectStorage) || !has(self.objectStorage.type) ||
-                self.objectStorage.type != ''azure'' || !has(self.image) || !self.image.lowerAscii().contains(''forgejo'')'
+                self.objectStorage.type != ''azure'' || !has(self.image) || !self.image.lowerAscii().matches(''^([^@]*forgejo[^@]*/|([^@]*/)?[^@:/]*forgejo)'')'
           status:
             description: status is the observed state of the Gitea.
             properties:

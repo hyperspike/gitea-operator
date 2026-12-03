@@ -329,7 +329,7 @@ func gcsLifecycle() storage.Lifecycle {
 	}}
 }
 
-func (gcp *GCPObjectClient) NewKey(userName string) (string, string, error) {
+func (gcp *GCPObjectClient) NewKey(userName, _ string) (string, string, error) {
 	sa, err := gcp.serviceAccount(userName)
 	if err != nil {
 		return "", "", err

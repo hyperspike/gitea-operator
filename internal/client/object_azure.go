@@ -90,12 +90,20 @@ type AzureSettings struct {
 // Azure is the operator's Azure configuration.
 var Azure AzureSettings
 
-// AzureAccountName is the storage account that stands for bucket. Account
-// names are 3 to 24 lowercase letters and digits, unique across Azure, so
-// the name is a hash of the bucket's, which is itself unique to the Gitea.
-func AzureAccountName(bucket string) string {
-	sum := sha256.Sum256([]byte(bucket))
+// AccountName is the storage account that stands for bucket. Account names
+// are 3 to 24 lowercase letters and digits, unique across all of Azure, so
+// the name is a hash of the bucket's, which is unique to the Gitea within
+// the cluster, and of the subscription and resource group, so clusters with
+// a Gitea of the same name, namespace and host don't collide.
+func (s AzureSettings) AccountName(bucket string) string {
+	sum := sha256.Sum256([]byte(s.SubscriptionID + "\x00" + s.ResourceGroup + "\x00" + bucket))
 	return "gitea" + hex.EncodeToString(sum[:])[:19]
+}
+
+// AzureAccountName is the storage account that stands for bucket under the
+// operator's Azure settings.
+func AzureAccountName(bucket string) string {
+	return Azure.AccountName(bucket)
 }
 
 // AzureObjectClient keeps each bucket in a storage account of its own, with
@@ -114,6 +122,9 @@ type AzureObjectClient struct {
 	vaultURL   string
 	location   string
 	kmsKey     string
+	// endpoint is spec.objectStorage.endpoint, the blob endpoint of the
+	// Gitea's own account; other accounts are reached on its domain.
+	endpoint string
 	// account is the storage account of the Gitea's own bucket, whose keys
 	// Credentials, NewKey, DeleteKey and DeleteUser manage.
 	account string
@@ -170,7 +181,8 @@ func (a *AzureObjectClient) auth(settings AzureSettings, opts *ObjectOpts) error
 	a.settings = settings
 	a.location = strings.ToLower(opts.Region)
 	a.kmsKey = opts.KMSKey
-	a.account = AzureAccountName(opts.Bucket)
+	a.endpoint = opts.Endpoint
+	a.account = settings.AccountName(opts.Bucket)
 	if opts.KMSKey == "" {
 		a.vaultURL = settings.KeyVaultURL
 		if a.vaultURL == "" {
@@ -195,7 +207,9 @@ func azureStatus(err error, code int) bool {
 }
 
 // ListBuckets lists the buckets the resource group's storage accounts stand
-// for.
+// for. CreateBucket tags an account with its bucket only once it has
+// finished setting it up, so an account left half done isn't listed, and
+// the next CreateBucket finishes it.
 func (a *AzureObjectClient) ListBuckets() ([]string, error) {
 	var buckets []string
 	pager := a.accounts.NewListByResourceGroupPager(a.settings.ResourceGroup, nil)
@@ -264,6 +278,18 @@ func (a *AzureObjectClient) bucketKey(account string) (azureKey, error) {
 		},
 		Tags: map[string]*string{configVersionTag: new(BucketConfigVersion)},
 	}, nil)
+	if azureStatus(err, http.StatusConflict) {
+		// The key of a deleted bucket of the same name, which purge
+		// protection keeps for the vault's retention. Recovering it brings
+		// its rotation policy back too. Key Vault finishes the recovery in
+		// the background; until then the account can't use the key, and
+		// creating it fails and is retried.
+		if _, err := a.keys.RecoverDeletedKey(a.ctx, account, nil); err != nil &&
+			!azureStatus(err, http.StatusConflict) {
+			return k, fmt.Errorf("recover deleted key %s: %w", account, err)
+		}
+		return k, nil
+	}
 	if err != nil {
 		return k, fmt.Errorf("create key %s: %w", account, err)
 	}
@@ -282,11 +308,22 @@ func (a *AzureObjectClient) bucketKey(account string) (azureKey, error) {
 
 // CreateBucket creates the storage account that stands for bucket, and its
 // container. The account takes no anonymous access, only TLS 1.2 or later
-// and only the configured networks, keeps blob versions, and is encrypted with a customer-managed key,
-// reached through the encryption identity. Its keys are the only way in
-// besides Azure AD, since Gitea authenticates with one.
+// and only the configured networks, keeps blob versions, and is encrypted
+// with a customer-managed key, reached through the encryption identity. Its
+// keys are the only way in besides Azure AD, since Gitea authenticates with
+// one. Every step can be repeated, so the next CreateBucket finishes one
+// that failed partway; the bucket tag ListBuckets looks for is set last.
 func (a *AzureObjectClient) CreateBucket(bucket string) error {
-	account := AzureAccountName(bucket)
+	account := a.settings.AccountName(bucket)
+	// Only the Gitea's own account has a key handed out, which the operator
+	// rotates. A backup account's keys only sign its tokens, so Azure's key
+	// expiration policy would flag it forever.
+	tags := map[string]*string{configVersionTag: new(BucketConfigVersion)}
+	var keyPolicy *armstorage.KeyPolicy
+	if account == a.account {
+		tags[azureActiveKeyTag] = new(azureKey1)
+		keyPolicy = &armstorage.KeyPolicy{KeyExpirationPeriodInDays: new(int32(azureAccountKeyDays))}
+	}
 	key, err := a.bucketKey(account)
 	if err != nil {
 		return err
@@ -309,11 +346,7 @@ func (a *AzureObjectClient) CreateBucket(bucket string) error {
 				a.settings.EncryptionIdentity: {},
 			},
 		},
-		Tags: map[string]*string{
-			azureBucketTag:    new(bucket),
-			configVersionTag:  new(BucketConfigVersion),
-			azureActiveKeyTag: new(azureKey1),
-		},
+		Tags: tags,
 		Properties: &armstorage.AccountPropertiesCreateParameters{
 			AccessTier:                   new(armstorage.AccessTierHot),
 			AllowBlobPublicAccess:        new(false),
@@ -326,7 +359,7 @@ func (a *AzureObjectClient) CreateBucket(bucket string) error {
 			IsSftpEnabled:                new(false),
 			MinimumTLSVersion:            new(armstorage.MinimumTLSVersionTLS12),
 			NetworkRuleSet:               a.networkRules(),
-			KeyPolicy:                    &armstorage.KeyPolicy{KeyExpirationPeriodInDays: new(int32(azureAccountKeyDays))},
+			KeyPolicy:                    keyPolicy,
 			Encryption: &armstorage.Encryption{
 				KeySource:                       new(armstorage.KeySourceMicrosoftKeyvault),
 				KeyVaultProperties:              keyVault,
@@ -369,6 +402,12 @@ func (a *AzureObjectClient) CreateBucket(bucket string) error {
 	}, nil)
 	if err != nil && !azureStatus(err, http.StatusConflict) {
 		return fmt.Errorf("create container in %s: %w", account, err)
+	}
+
+	tags[azureBucketTag] = new(bucket)
+	if _, err := a.accounts.Update(a.ctx, a.settings.ResourceGroup, account,
+		armstorage.AccountUpdateParameters{Tags: tags}, nil); err != nil {
+		return fmt.Errorf("tag storage account %s: %w", account, err)
 	}
 	return nil
 }
@@ -436,7 +475,7 @@ func (a *AzureObjectClient) setLifecycle(account string) error {
 // everything in it, and the key the operator created for it. Key Vault
 // keeps a deleted key for the vault's soft-delete retention.
 func (a *AzureObjectClient) DeleteBucket(bucket string) error {
-	account := AzureAccountName(bucket)
+	account := a.settings.AccountName(bucket)
 	if _, err := a.accounts.Delete(a.ctx, a.settings.ResourceGroup, account, nil); err != nil &&
 		!azureStatus(err, http.StatusNotFound) {
 		return fmt.Errorf("delete storage account %s: %w", account, err)
@@ -485,7 +524,7 @@ func (a *AzureObjectClient) accountKey(name string, keys []*armstorage.AccountKe
 // Credentials returns the name and value of the account key Gitea uses.
 // userName is unused: the key belongs to the account.
 func (a *AzureObjectClient) Credentials(_, bucket string) (string, string, error) {
-	if AzureAccountName(bucket) != a.account {
+	if a.settings.AccountName(bucket) != a.account {
 		return "", "", fmt.Errorf("bucket %s isn't the Gitea's own", bucket)
 	}
 	active, _, err := a.activeKey()
@@ -501,11 +540,17 @@ func (a *AzureObjectClient) Credentials(_, bucket string) (string, string, error
 }
 
 // NewKey regenerates the account key Gitea isn't using and makes it the one
-// it uses, so the key it replaces keeps working until DeleteKey.
-func (a *AzureObjectClient) NewKey(_ string) (string, string, error) {
+// it uses, so the key it replaces, current, keeps working until DeleteKey.
+// It goes by current rather than the account's tag, which an earlier NewKey
+// whose key never reached Gitea may have moved, so repeating it never
+// regenerates the key Gitea has.
+func (a *AzureObjectClient) NewKey(_, current string) (string, string, error) {
 	active, tags, err := a.activeKey()
 	if err != nil {
 		return "", "", err
+	}
+	if current == azureKey1 || current == azureKey2 {
+		active = current
 	}
 	next := azureKey2
 	if active == azureKey2 {

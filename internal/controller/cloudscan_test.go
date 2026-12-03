@@ -390,7 +390,7 @@ func (e *cloudScanEnv) checkTokens(t *testing.T, backup, restore bool) {
 	} else if err != nil {
 		t.Fatalf("token Secret: %v", err)
 	}
-	policies := e.rec.AzureAccessPolicies(hclient.AzureAccountName(bucket))
+	policies := e.rec.AzureAccessPolicies(cloudscan.AzureAccountName(bucket))
 	for _, c := range []struct {
 		want                   bool
 		key, bucketKey, policy string
@@ -486,4 +486,92 @@ func TestBackupTokenRenewal(t *testing.T) {
 		t.Fatalf("not renewed after %s", hclient.AzureTokenRenewal)
 	}
 	env.checkTokens(t, true, false)
+}
+
+func (e *cloudScanEnv) client(t *testing.T) hclient.ObjectClient {
+	t.Helper()
+	c, err := e.rec.ObjectClient(context.Background(), objectStorageOpts(e.gitea))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func (e *cloudScanEnv) buckets(t *testing.T) []string {
+	t.Helper()
+	b, err := e.client(t).ListBuckets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// TestAzureIncompleteBucket finishes a storage account whose setup failed
+// partway: it isn't listed as a bucket until it is done, so the next
+// reconcile creates it again.
+func TestAzureIncompleteBucket(t *testing.T) {
+	env := newCloudScanEnv(t, filepath.Join("testdata", "cloudscan", "azure.yaml"))
+	env.rec.FailOnce("PUT", "/containers/")
+	if _, err := env.r.upsertObject(context.Background(), env.gitea); err == nil {
+		t.Fatal("upsertObject succeeded with the container's creation failing")
+	}
+	bucket := objectBucketName(env.gitea)
+	if slices.Contains(env.buckets(t), bucket) {
+		t.Fatal("a storage account without its container is listed as a bucket")
+	}
+	env.upsert(t)
+	if !slices.Contains(env.buckets(t), bucket) {
+		t.Fatal("bucket not listed once finished")
+	}
+	if !slices.Contains(env.rec.Types(), "azurerm_storage_container") {
+		t.Fatalf("recorded %v, missing the container", env.rec.Types())
+	}
+}
+
+// TestAzureRecreate creates a Gitea's storage again after it was deleted:
+// its account's Key Vault key, deleted with it but kept by purge
+// protection, is recovered rather than created.
+func TestAzureRecreate(t *testing.T) {
+	env := newCloudScanEnv(t, filepath.Join("testdata", "cloudscan", "azure.yaml"))
+	env.upsert(t)
+	keys := func() int {
+		return len(slices.DeleteFunc(env.rec.Types(), func(s string) bool { return s != "azurerm_key_vault_key" }))
+	}
+	before := keys()
+	if err := env.r.deleteObject(context.Background(), env.gitea); err != nil {
+		t.Fatalf("deleteObject: %v (recorder: %v)", err, env.rec.Err())
+	}
+	env.upsert(t)
+	if !slices.Contains(env.buckets(t), objectBucketName(env.gitea)) {
+		t.Fatal("bucket not created again")
+	}
+	if after := keys(); after != before {
+		t.Errorf("%d keys created, then %d: the deleted key wasn't recovered", before, after)
+	}
+}
+
+// TestAzureRotationRetry repeats a rotation whose new key never reached
+// Gitea, as when storing it failed: the key Gitea still uses is kept.
+func TestAzureRotationRetry(t *testing.T) {
+	env := newCloudScanEnv(t, filepath.Join("testdata", "cloudscan", "azure.yaml"))
+	env.upsert(t)
+	current := env.secret(t)[objectAccessKey]
+	c := env.client(t)
+	user := objectUserName(env.gitea)
+	first, _, err := c.NewKey(user, current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, _, err := c.NewKey(user, current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first == current || again != first {
+		t.Fatalf("Gitea uses %s; rotating gave %s, then %s", current, first, again)
+	}
+	for _, d := range env.rec.Deleted() {
+		if strings.HasSuffix(d, " "+current) {
+			t.Fatalf("revoked %s, which Gitea still uses", d)
+		}
+	}
 }

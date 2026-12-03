@@ -790,7 +790,7 @@ func storageSvc(gitea *hyperv1.Gitea, access, secret string) string {
 		account := hclient.AzureAccountName(objectBucketName(gitea))
 		endPoint := gitea.Spec.ObjectStorage.Endpoint
 		if endPoint == "" {
-			endPoint = "https://" + account + ".blob.core.windows.net/"
+			endPoint = hclient.AzureBlobURL(account, "")
 		}
 		return `STORAGE_TYPE=azureblob
 AZURE_BLOB_ENDPOINT=` + endPoint + `

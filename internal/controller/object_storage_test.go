@@ -115,7 +115,7 @@ func (m *mockObjectClient) Credentials(user, bucket string) (string, string, err
 
 func (m *mockObjectClient) DeleteUser(user string) error { return m.record("DeleteUser " + user) }
 
-func (m *mockObjectClient) NewKey(user string) (string, string, error) {
+func (m *mockObjectClient) NewKey(user, _ string) (string, string, error) {
 	if err := m.record("NewKey " + user); err != nil {
 		return "", "", err
 	}

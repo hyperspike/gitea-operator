@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -51,26 +52,33 @@ type BackupTokens interface {
 	BackupEndpoint(bucket string) string
 }
 
-// AzureBlobURL is the blob service URL of a storage account in Azure's
-// public cloud.
-func AzureBlobURL(account string) string {
+// AzureBlobURL is the blob service URL of a storage account. endpoint is
+// another account's blob endpoint (spec.objectStorage.endpoint), whose
+// scheme and domain it shares; empty means Azure's public cloud.
+func AzureBlobURL(account, endpoint string) string {
+	if u, err := url.Parse(endpoint); err == nil && u.Scheme != "" {
+		if _, domain, ok := strings.Cut(u.Host, "."); ok && domain != "" {
+			return u.Scheme + "://" + account + "." + domain + "/"
+		}
+	}
 	return "https://" + account + ".blob.core.windows.net/"
 }
 
-// AzureContainerURL is the URL of the container that holds bucket's data.
-func AzureContainerURL(bucket string) string {
-	return AzureBlobURL(AzureAccountName(bucket)) + AzureContainer
+// ContainerURL is the URL of the container that holds bucket's data, on
+// endpoint's domain as for AzureBlobURL.
+func (s AzureSettings) ContainerURL(bucket, endpoint string) string {
+	return AzureBlobURL(s.AccountName(bucket), endpoint) + AzureContainer
 }
 
 func (a *AzureObjectClient) blobURL(account string) string {
 	if a.settings.BlobURL != nil {
 		return a.settings.BlobURL(account)
 	}
-	return AzureBlobURL(account)
+	return AzureBlobURL(account, a.endpoint)
 }
 
 func (a *AzureObjectClient) BackupEndpoint(bucket string) string {
-	return strings.TrimSuffix(a.blobURL(AzureAccountName(bucket)), "/") + "/" + AzureContainer
+	return strings.TrimSuffix(a.blobURL(a.settings.AccountName(bucket)), "/") + "/" + AzureContainer
 }
 
 // restorePolicy names the stored access policy that lets who read a backup
@@ -84,7 +92,7 @@ func restorePolicy(who Principal) string {
 // sharedKey returns the shared key credential of bucket's storage account.
 // The operator never hands this key out: Gitea gets tokens signed with it.
 func (a *AzureObjectClient) sharedKey(bucket string) (*container.SharedKeyCredential, error) {
-	account := AzureAccountName(bucket)
+	account := a.settings.AccountName(bucket)
 	keys, err := a.accounts.ListKeys(a.ctx, a.settings.ResourceGroup, account, nil)
 	if err != nil {
 		return nil, err

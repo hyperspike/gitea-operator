@@ -19,6 +19,32 @@ func TestAzureAccountName(t *testing.T) {
 	if a != AzureAccountName("gitea-operator-git-default-git.example.com") {
 		t.Fatal("account name isn't stable")
 	}
+	// Account names are unique across Azure: another subscription or
+	// resource group with the same Gitea gets its own.
+	bucket := "gitea-operator-git-default-git.example.com"
+	here := AzureSettings{SubscriptionID: "s1", ResourceGroup: "rg"}.AccountName(bucket)
+	for _, other := range []AzureSettings{
+		{SubscriptionID: "s2", ResourceGroup: "rg"},
+		{SubscriptionID: "s1", ResourceGroup: "rg2"},
+	} {
+		if n := other.AccountName(bucket); n == here || !valid.MatchString(n) {
+			t.Errorf("%+v: account %q, want a valid name other than %q", other, n, here)
+		}
+	}
+}
+
+func TestAzureBlobURL(t *testing.T) {
+	for _, tc := range []struct{ endpoint, want string }{
+		{"", "https://acct.blob.core.windows.net/"},
+		{"https://gitea0.blob.core.usgovcloudapi.net/", "https://acct.blob.core.usgovcloudapi.net/"},
+		{"https://gitea0.blob.core.chinacloudapi.cn", "https://acct.blob.core.chinacloudapi.cn/"},
+		{"http://gitea0.blob.localhost:10000/", "http://acct.blob.localhost:10000/"},
+		{"not a url", "https://acct.blob.core.windows.net/"},
+	} {
+		if got := AzureBlobURL("acct", tc.endpoint); got != tc.want {
+			t.Errorf("AzureBlobURL(acct, %q) = %q, want %q", tc.endpoint, got, tc.want)
+		}
+	}
 }
 
 func TestParseKeyID(t *testing.T) {

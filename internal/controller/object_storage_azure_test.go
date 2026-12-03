@@ -27,6 +27,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/events"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	hyperspikeiov1 "hyperspike.io/gitea-operator/api/v1"
 	hclient "hyperspike.io/gitea-operator/internal/client"
@@ -70,7 +71,16 @@ var _ = Describe("Gitea object storage on Azure", func() {
 
 	It("writes backups to the backup bucket's container", func() {
 		g := azureGitea("az-endpoint")
-		Expect(backupEndpoint(g, "gitea-operator-backup-x")).To(Equal(hclient.AzureContainerURL("gitea-operator-backup-x")))
+		backupAccount := hclient.AzureAccountName("gitea-operator-backup-x")
+		Expect(backupEndpoint(g, "gitea-operator-backup-x")).To(Equal(
+			"https://" + backupAccount + ".blob.core.windows.net/" + hclient.AzureContainer))
+
+		By("reaching the backup account on the domain of the Gitea's own endpoint")
+		account := hclient.AzureAccountName(objectBucketName(g))
+		g.Spec.ObjectStorage.Endpoint = "https://" + account + ".blob.core.usgovcloudapi.net/"
+		Expect(backupEndpoint(g, "gitea-operator-backup-x")).To(Equal(
+			"https://" + backupAccount + ".blob.core.usgovcloudapi.net/" + hclient.AzureContainer))
+
 		g.Spec.ObjectStorage = &hyperspikeiov1.ObjectSpec{Type: S3, Endpoint: "s3.example.com"}
 		Expect(backupEndpoint(g, "b")).To(Equal("s3.example.com"))
 	})
@@ -85,11 +95,14 @@ var _ = Describe("Gitea object storage on Azure", func() {
 			vars[e.Name] = e
 		}
 		Expect(vars["ANVIL_RESTORE_TYPE"].Value).To(Equal(Azure))
-		Expect(vars["ANVIL_RESTORE_ENDPOINT"].Value).To(Equal(hclient.AzureContainerURL("gitea-operator-backup-x")))
+		Expect(vars["ANVIL_RESTORE_ENDPOINT"].Value).To(Equal(hclient.Azure.ContainerURL("gitea-operator-backup-x", "")))
 		token := vars["ANVIL_RESTORE_TOKEN"].ValueFrom
 		Expect(token).NotTo(BeNil())
 		Expect(token.SecretKeyRef.Name).To(Equal(backupTokenSecret(g)))
 		Expect(token.SecretKeyRef.Key).To(Equal(restoreTokenKey))
+		// The token goes once the restore is done, perhaps before the
+		// StatefulSet drops this container.
+		Expect(token.SecretKeyRef.Optional).To(HaveValue(BeTrue()))
 
 		By("leaving other providers' restores on the forge's own credentials")
 		spec = &corev1.PodSpec{}
@@ -122,13 +135,28 @@ var _ = Describe("Gitea object storage on Azure", func() {
 			Expect(err.Error()).To(ContainSubstring("azure needs a region"))
 		})
 
-		It("rejects Forgejo", func() {
-			g := azureGitea("az-forgejo-cel")
-			g.Spec.Image = "codeberg.org/Forgejo/forgejo:17.0.2"
-			err := k8sClient.Create(ctx, g)
-			Expect(apierrors.IsInvalid(err)).To(BeTrue(), "%v", err)
-			Expect(err.Error()).To(ContainSubstring("Forgejo can't use objectStorage of type azure"))
-		})
+		// The rule matches the image's repository, as isForgejo does, so a
+		// tag or digest naming Forgejo doesn't make a Gitea one.
+		DescribeTable("rejects Forgejo",
+			func(image string) {
+				g := azureGitea("az-forgejo-cel")
+				g.Spec.Image = image
+				err := k8sClient.Create(ctx, g, client.DryRunAll)
+				if !isForgejo(image) {
+					Expect(err).NotTo(HaveOccurred())
+					return
+				}
+				Expect(apierrors.IsInvalid(err)).To(BeTrue(), "%v", err)
+				Expect(err.Error()).To(ContainSubstring("Forgejo can't use objectStorage of type azure"))
+			},
+			Entry("Forgejo", "codeberg.org/Forgejo/forgejo:17.0.2"),
+			Entry("Forgejo without a tag", "forgejo"),
+			Entry("Forgejo by digest", "codeberg.org/forgejo/forgejo@sha256:0123"),
+			Entry("a registry named for Forgejo", "forgejo.example.com:5000/gitea/gitea:1.24"),
+			Entry("a Gitea tag naming Forgejo", "gitea/gitea:1.24-forgejo-compat"),
+			Entry("a Gitea digest", "gitea/gitea@sha256:forgejo"),
+			Entry("a Gitea on a registry port", "registry:5000/gitea/gitea:1.24"),
+		)
 
 		It("rejects workload identity", func() {
 			g := azureGitea("az-irsa")

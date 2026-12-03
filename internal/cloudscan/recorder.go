@@ -48,13 +48,17 @@ type Recorder struct {
 	plan    plan
 	errs    []error
 	deleted []string
-	servers []*httptest.Server
+	// failMethod and failPath pick the next request FailOnce fails.
+	failMethod, failPath string
+	servers              []*httptest.Server
 
 	awsIAM, awsKMS, awsSTS, eks, s3, gcs, gcpIAM, gcpKMS, azureARM, azureKV, azureBlob *httptest.Server
 
 	azureAccounts  map[string]*azureAccountState // storage account name
 	azureVaultKeys map[string]*resource          // Key Vault key name
 	azureACLs      map[string]string             // container URL path to its stored access policies
+	// azureDeletedKeys are deleted keys purge protection keeps recoverable.
+	azureDeletedKeys map[string]*resource
 
 	users     map[string]*resource // IAM user name
 	roles     map[string]*resource // IAM role name
@@ -85,9 +89,10 @@ func NewRecorder() *Recorder {
 		keys:      map[string]*resource{},
 		bucketIAM: map[string]map[string]bool{},
 
-		azureAccounts:  map[string]*azureAccountState{},
-		azureVaultKeys: map[string]*resource{},
-		azureACLs:      map[string]string{},
+		azureAccounts:    map[string]*azureAccountState{},
+		azureVaultKeys:   map[string]*resource{},
+		azureACLs:        map[string]string{},
+		azureDeletedKeys: map[string]*resource{},
 	}
 	r.awsIAM = r.serve(r.serveAWSIAM)
 	r.awsKMS = r.serve(r.serveAWSKMS)
@@ -222,6 +227,12 @@ func (r *Recorder) handler(handle func(w http.ResponseWriter, req *http.Request,
 		body, err := io.ReadAll(req.Body)
 		if err == nil {
 			r.mu.Lock()
+			if r.failPath != "" && req.Method == r.failMethod && strings.Contains(req.URL.Path, r.failPath) {
+				r.failMethod, r.failPath = "", ""
+				r.mu.Unlock()
+				http.Error(w, "cloudscan: injected failure", http.StatusBadRequest)
+				return
+			}
 			err = handle(w, req, body)
 			r.mu.Unlock()
 		}
@@ -234,6 +245,14 @@ func (r *Recorder) handler(handle func(w http.ResponseWriter, req *http.Request,
 			http.Error(w, err.Error(), http.StatusBadRequest)
 		}
 	})
+}
+
+// FailOnce fails the next request with method whose path contains path,
+// with 400 Bad Request, which no client retries, and doesn't serve it.
+func (r *Recorder) FailOnce(method, path string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.failMethod, r.failPath = method, path
 }
 
 // link refers to a recorded resource when there is one, and falls back to

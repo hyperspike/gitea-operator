@@ -15,7 +15,10 @@ can't use `type: azure`.
 For each Gitea the operator creates:
 
 - a StorageV2 account (zone-redundant) named `gitea` and a hash of the
-  bucket name, in the operator's resource group. It allows only HTTPS with
+  subscription, resource group and bucket name, in the operator's resource
+  group, so another cluster with the same Gitea doesn't collide with it.
+  Its bucket tag is set once it is fully set up; one left half done is
+  finished at the next reconcile. It allows only HTTPS with
   TLS 1.2 or later, takes no anonymous access, local users or SFTP, keeps
   blob versions and soft-deletes blobs and containers for 7 days, and denies
   every network but the operator's `--azure-subnets` and `--azure-ip-ranges`;
@@ -29,14 +32,17 @@ For each Gitea the operator creates:
 
 Gitea uses one of the account's two keys. Every week the operator
 regenerates the other one and switches Gitea to it, then regenerates the old
-one a day later. Deleting the Gitea deletes the storage account, with
+one a day later; the account's key expiration policy flags a key older
+than 8 days. Deleting the Gitea deletes the storage account, with
 everything in it, and the key the operator created, which Key Vault keeps
-for its soft-delete retention.
+for its soft-delete retention. A Gitea created again with the same name,
+namespace and host recovers that key rather than creating a new one.
 
 ## Backups and restores
 
 With `spec.backup`, the backup bucket is a storage account of its own, made
-like the Gitea's, and kept when the Gitea is deleted. Gitea's account key
+like the Gitea's but without a key expiration policy, since its keys aren't
+handed out, and kept when the Gitea is deleted. Gitea's account key
 can't reach it. Instead, the operator puts a stored access policy named
 `backup` on its container, allowing read, create, write and list but not
 delete, and keeps a SAS bound to that policy in the `<name>-backup-token`
@@ -202,4 +208,6 @@ serviceAccount:
 The operator works with Azure's public cloud: it reaches Resource Manager at
 `management.azure.com` and the vault at `VAULT.vault.azure.net`, and gives
 Gitea the blob endpoint `https://ACCOUNT.blob.core.windows.net/`.
-`spec.objectStorage.endpoint` replaces only that last one.
+`spec.objectStorage.endpoint` replaces only that last one; backup accounts
+are then reached on its domain too, for the operator's access policies,
+anvil's backups and restores.

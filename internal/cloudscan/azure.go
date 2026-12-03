@@ -42,6 +42,12 @@ const (
 	azureActiveKeyTag = "gitea-operator/active-key"
 )
 
+// AzureAccountName is the storage account the client makes for bucket
+// with the recorder's Azure settings.
+func AzureAccountName(bucket string) string {
+	return hclient.AzureSettings{SubscriptionID: SubscriptionID, ResourceGroup: ResourceGroup}.AccountName(bucket)
+}
+
 // azureToken is the credential the Azure clients present to the fakes.
 type azureToken struct{}
 
@@ -178,8 +184,7 @@ func (r *Recorder) serveAzureARM(w http.ResponseWriter, req *http.Request, body 
 		w.WriteHeader(http.StatusNoContent)
 		return nil
 	case acct == nil:
-		w.WriteHeader(http.StatusNotFound)
-		return writeJSON(w, map[string]any{"error": map[string]string{"code": "ResourceNotFound", "message": name}})
+		return azureError(w, http.StatusNotFound, "ResourceNotFound", name)
 	case len(parts) == 1:
 		return r.serveAzureAccount(w, req, body, name, acct)
 	}
@@ -520,6 +525,9 @@ func (r *Recorder) serveAzureKeyVault(w http.ResponseWriter, req *http.Request, 
 		return nil
 	}
 	parts := strings.Split(strings.Trim(req.URL.Path, "/"), "/")
+	if len(parts) == 3 && parts[0] == "deletedkeys" && parts[2] == "recover" && req.Method == http.MethodPost {
+		return r.recoverAzureKey(w, parts[1])
+	}
 	if len(parts) < 2 || parts[0] != "keys" {
 		return errUnmapped{call: "keyvault " + req.Method + " " + req.URL.Path}
 	}
@@ -528,11 +536,15 @@ func (r *Recorder) serveAzureKeyVault(w http.ResponseWriter, req *http.Request, 
 	switch {
 	case len(parts) <= 3 && req.Method == http.MethodGet:
 		if _, ok := r.azureVaultKeys[name]; !ok {
-			w.WriteHeader(http.StatusNotFound)
-			return writeJSON(w, map[string]any{"error": map[string]string{"code": "KeyNotFound", "message": name}})
+			return azureError(w, http.StatusNotFound, "KeyNotFound", name)
 		}
 		return writeJSON(w, map[string]any{"key": map[string]any{"kid": keyID + "/1"}})
 	case len(parts) == 3 && parts[2] == "create" && req.Method == http.MethodPost:
+		if _, ok := r.azureDeletedKeys[name]; ok {
+			// Purge protection keeps a deleted key's name taken.
+			return azureError(w, http.StatusConflict, "Conflict",
+				"Key "+name+" is currently in a deleted but recoverable state")
+		}
 		var k struct {
 			Kty        string   `json:"kty"`
 			KeySize    int      `json:"key_size"`
@@ -592,9 +604,30 @@ func (r *Recorder) serveAzureKeyVault(w http.ResponseWriter, req *http.Request, 
 		key.values["rotation_policy"] = []any{rotation}
 		return writeJSON(w, map[string]any{"id": keyID + "/rotationpolicy"})
 	case len(parts) == 2 && req.Method == http.MethodDelete:
+		if key, ok := r.azureVaultKeys[name]; ok {
+			r.azureDeletedKeys[name] = key
+		}
 		delete(r.azureVaultKeys, name)
 		r.deleted = append(r.deleted, "key-vault-key "+name)
 		return writeJSON(w, map[string]any{"key": map[string]any{"kid": keyID}})
 	}
 	return errUnmapped{call: "keyvault " + req.Method + " " + req.URL.Path}
+}
+
+// azureError answers with an Azure error, which the SDKs read the code of.
+func azureError(w http.ResponseWriter, status int, code, message string) error {
+	w.WriteHeader(status)
+	return writeJSON(w, map[string]any{"error": map[string]string{"code": code, "message": message}})
+}
+
+// recoverAzureKey brings back a deleted key, as Key Vault does in a vault
+// with purge protection.
+func (r *Recorder) recoverAzureKey(w http.ResponseWriter, name string) error {
+	key, ok := r.azureDeletedKeys[name]
+	if !ok {
+		return azureError(w, http.StatusNotFound, "KeyNotFound", name)
+	}
+	delete(r.azureDeletedKeys, name)
+	r.azureVaultKeys[name] = key
+	return writeJSON(w, map[string]any{"key": map[string]any{"kid": r.azureKV.URL + "/keys/" + name + "/1"}})
 }

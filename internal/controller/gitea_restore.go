@@ -195,7 +195,11 @@ func (r *GiteaReconciler) markRestored(gitea *hyperv1.Gitea) {
 func addRestoreContainer(gitea *hyperv1.Gitea, spec *corev1.PodSpec, src *hyperv1.BackupDestination) {
 	endpoint := src.Endpoint
 	if src.Type == Azure && endpoint == "" {
-		endpoint = hclient.AzureContainerURL(src.Bucket)
+		var own string
+		if objectStorageType(gitea) == Azure {
+			own = gitea.Spec.ObjectStorage.Endpoint
+		}
+		endpoint = hclient.Azure.ContainerURL(src.Bucket, own)
 	}
 	vars := env(map[string]string{
 		homeEnv:                  gitHome,
@@ -208,12 +212,17 @@ func addRestoreContainer(gitea *hyperv1.Gitea, spec *corev1.PodSpec, src *hyperv
 	})
 	if src.Type == Azure {
 		// Gitea's account key can't read another storage account; the
-		// restore reads with the token upsertBackupTokens keeps.
+		// restore reads with the token upsertBackupTokens keeps. The token
+		// goes once the restore is done, possibly before the StatefulSet
+		// drops this container: optional, a pod made in between still
+		// starts, and the restore, without access, fails rather than
+		// running again.
 		vars = append(vars, corev1.EnvVar{
 			Name: "ANVIL_RESTORE_TOKEN",
 			ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
 				LocalObjectReference: corev1.LocalObjectReference{Name: backupTokenSecret(gitea)},
 				Key:                  restoreTokenKey,
+				Optional:             new(true),
 			}},
 		})
 	}

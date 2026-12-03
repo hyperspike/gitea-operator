@@ -66,7 +66,8 @@ func anvilImage(gitea *hyperv1.Gitea) string {
 
 // isForgejo reports whether an image reference names a Forgejo image, e.g.
 // codeberg.org/forgejo/forgejo:17.0.2. Only the repository is matched, so a
-// tag or digest can't trigger it.
+// tag or digest can't trigger it. GiteaSpec's CEL rule against Forgejo on
+// azure storage matches the same way; change both together.
 func isForgejo(img string) bool {
 	repo := img
 	if i := strings.Index(repo, "@"); i >= 0 {
