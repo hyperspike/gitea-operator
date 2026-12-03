@@ -5,6 +5,13 @@ metadata:
 spec:
   org:
     name: test
+  # Labels jobs' runs-on match. A change rolls the pods; the runners declare
+  # the new labels without registering again.
+  labels:
+  - ubuntu-latest:docker://node:20-bookworm
+  config:
+    capacity: 2
+    timeoutMinutes: 60
   # Run the Docker daemon as UID 1000 instead of root. The pod is still
   # privileged unless userNamespaces is also set, which needs nodes with
   # user namespace support (Kubernetes 1.33+, Linux 6.3+, containerd 2.0+).

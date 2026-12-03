@@ -50,18 +50,297 @@ spec:
           spec:
             description: spec is the desired state of the Repo.
             properties:
+              actions:
+                description: actions sets the repository's Actions secrets and variables.
+                properties:
+                  secrets:
+                    description: |-
+                      secrets are Actions secrets, each read from a key of a Secret in the
+                      same namespace. The forge never returns a secret's value, so the
+                      operator writes it again whenever the Kubernetes Secret changes.
+                    items:
+                      description: |-
+                        ActionsSecret is an Actions secret whose value comes from a Kubernetes
+                        Secret.
+                      properties:
+                        name:
+                          description: |-
+                            name of the secret in the forge. Letters, digits and underscores, not
+                            starting with a digit, GITEA_ or GITHUB_.
+                          maxLength: 255
+                          minLength: 1
+                          pattern: ^[a-zA-Z_][a-zA-Z0-9_]*$
+                          type: string
+                          x-kubernetes-validations:
+                          - message: names starting with GITEA_ or GITHUB_ are reserved
+                            rule: '!self.upperAscii().startsWith(''GITEA_'') && !self.upperAscii().startsWith(''GITHUB_'')'
+                        secretKeyRef:
+                          description: |-
+                            secretKeyRef is the key of a Secret, in the same namespace, holding
+                            the value.
+                          properties:
+                            key:
+                              description: The key of the secret to select from.  Must
+                                be a valid secret key.
+                              type: string
+                            name:
+                              default: ""
+                              description: |-
+                                Name of the referent.
+                                This field is effectively required, but due to backwards compatibility is
+                                allowed to be empty. Instances of this type with an empty value here are
+                                almost certainly wrong.
+                                More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                              type: string
+                            optional:
+                              description: Specify whether the Secret or its key must
+                                be defined
+                              type: boolean
+                          required:
+                          - key
+                          type: object
+                          x-kubernetes-map-type: atomic
+                      required:
+                      - name
+                      - secretKeyRef
+                      type: object
+                    maxItems: 100
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
+                  variables:
+                    description: variables are Actions variables.
+                    items:
+                      description: ActionsVariable is an Actions variable.
+                      properties:
+                        name:
+                          description: |-
+                            name of the variable in the forge. Letters, digits and underscores,
+                            not starting with a digit, GITEA_ or GITHUB_.
+                          maxLength: 255
+                          minLength: 1
+                          pattern: ^[a-zA-Z_][a-zA-Z0-9_]*$
+                          type: string
+                          x-kubernetes-validations:
+                          - message: names starting with GITEA_ or GITHUB_ are reserved
+                            rule: '!self.upperAscii().startsWith(''GITEA_'') && !self.upperAscii().startsWith(''GITHUB_'')'
+                        value:
+                          description: value of the variable. The forge doesn't accept
+                            an empty one.
+                          maxLength: 65536
+                          minLength: 1
+                          type: string
+                      required:
+                      - name
+                      - value
+                      type: object
+                    maxItems: 100
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
+                type: object
               archived:
                 description: |-
                   archived archives the repository in Gitea, making it read-only.
-                  Setting it back to false unarchives it.
+                  Setting it back to false unarchives it. The repository's settings
+                  (topics, collaborators, labels and the rest) are applied before it
+                  is archived; while it stays archived, changes to them wait until it
+                  is unarchived.
                 type: boolean
               auto_init:
                 description: auto_init creates the repository with an initial commit.
                 type: boolean
+              branchProtections:
+                description: |-
+                  branchProtections are branch protection rules. The operator removes
+                  the rules it created once the spec drops them; a rule that was
+                  already there is edited to match the spec and left in place. The
+                  push allowlist only applies with enablePush, and teams only on a
+                  repository an org owns.
+                items:
+                  description: BranchProtection is a branch protection rule.
+                  properties:
+                    blockOnOutdatedBranch:
+                      description: blockOnOutdatedBranch blocks merging a pull request
+                        behind its base.
+                      type: boolean
+                    blockOnRejectedReviews:
+                      description: blockOnRejectedReviews blocks merging while a review
+                        requests changes.
+                      type: boolean
+                    dismissStaleApprovals:
+                      description: dismissStaleApprovals dismisses approvals when
+                        new commits are pushed.
+                      type: boolean
+                    enablePush:
+                      description: |-
+                        enablePush allows pushing to matching branches. Without it changes
+                        land only through pull requests.
+                      type: boolean
+                    enableStatusCheck:
+                      description: enableStatusCheck requires statusCheckContexts
+                        to pass before merging.
+                      type: boolean
+                    protectedFilePatterns:
+                      description: |-
+                        protectedFilePatterns are semicolon-separated globs of files that
+                        can't be changed by a push, even when pushing is allowed.
+                      maxLength: 1024
+                      type: string
+                    pushAllowlistTeams:
+                      description: |-
+                        pushAllowlistTeams limits pushing, when enablePush is set, to members
+                        of these teams of the owning org.
+                      items:
+                        maxLength: 255
+                        type: string
+                      maxItems: 256
+                      type: array
+                      x-kubernetes-list-type: set
+                    pushAllowlistUsers:
+                      description: |-
+                        pushAllowlistUsers limits pushing, when enablePush is set, to these
+                        users.
+                      items:
+                        maxLength: 40
+                        type: string
+                      maxItems: 256
+                      type: array
+                      x-kubernetes-list-type: set
+                    requireSignedCommits:
+                      description: requireSignedCommits rejects unsigned or unverified
+                        commits.
+                      type: boolean
+                    requiredApprovals:
+                      description: |-
+                        requiredApprovals is the number of approving reviews a pull request
+                        needs to merge.
+                      format: int64
+                      maximum: 100
+                      minimum: 0
+                      type: integer
+                    rule:
+                      description: |-
+                        rule is the branch name, or a glob such as release/*, the rule
+                        protects. It can't change: a new rule is a new entry.
+                      maxLength: 255
+                      minLength: 1
+                      type: string
+                    statusCheckContexts:
+                      description: |-
+                        statusCheckContexts are the commit status contexts, or globs, that
+                        must pass.
+                      items:
+                        maxLength: 255
+                        type: string
+                      maxItems: 64
+                      type: array
+                      x-kubernetes-list-type: set
+                  required:
+                  - rule
+                  type: object
+                maxItems: 64
+                type: array
+                x-kubernetes-list-map-keys:
+                - rule
+                x-kubernetes-list-type: map
+              collaborators:
+                description: |-
+                  collaborators are users given access to the repository. While the
+                  list is non-empty the repository's collaborators are exactly these,
+                  and others are removed; emptying it removes the ones the operator
+                  added.
+                items:
+                  description: RepoCollaborator is a user with access to a repository.
+                  properties:
+                    permission:
+                      default: write
+                      description: 'permission the user has: read, write or admin.'
+                      enum:
+                      - read
+                      - write
+                      - admin
+                      type: string
+                    user:
+                      description: user is the forge username, which for a User is
+                        its metadata.name.
+                      maxLength: 40
+                      minLength: 1
+                      type: string
+                  required:
+                  - user
+                  type: object
+                maxItems: 256
+                type: array
+                x-kubernetes-list-map-keys:
+                - user
+                x-kubernetes-list-type: map
               default_branch:
                 description: default_branch of the repository (used when initializes
                   and in template)
                 type: string
+              deployKeys:
+                description: |-
+                  deployKeys are SSH keys with access to this repository alone. A key
+                  can't be edited in the forge, so changing one replaces it. The
+                  operator removes the keys it created once the spec drops them; a
+                  matching key that was already there is left in place.
+                items:
+                  description: DeployKey is an SSH key with access to one repository.
+                  properties:
+                    publicKey:
+                      description: publicKey is the key in OpenSSH authorized_keys
+                        format.
+                      maxLength: 16384
+                      type: string
+                    publicKeySecretRef:
+                      description: |-
+                        publicKeySecretRef is the key of a Secret, in the same namespace,
+                        holding the public key, such as one written next to its private key.
+                      properties:
+                        key:
+                          description: The key of the secret to select from.  Must
+                            be a valid secret key.
+                          type: string
+                        name:
+                          default: ""
+                          description: |-
+                            Name of the referent.
+                            This field is effectively required, but due to backwards compatibility is
+                            allowed to be empty. Instances of this type with an empty value here are
+                            almost certainly wrong.
+                            More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                          type: string
+                        optional:
+                          description: Specify whether the Secret or its key must
+                            be defined
+                          type: boolean
+                      required:
+                      - key
+                      type: object
+                      x-kubernetes-map-type: atomic
+                    readOnly:
+                      description: readOnly keeps the key from pushing. Defaults to
+                        true.
+                      type: boolean
+                    title:
+                      description: title of the key in the forge.
+                      maxLength: 50
+                      minLength: 1
+                      type: string
+                  required:
+                  - title
+                  type: object
+                  x-kubernetes-validations:
+                  - message: set one of publicKey and publicKeySecretRef
+                    rule: has(self.publicKey) != has(self.publicKeySecretRef)
+                maxItems: 64
+                type: array
+                x-kubernetes-list-map-keys:
+                - title
+                x-kubernetes-list-type: map
               description:
                 description: description of the repository.
                 type: string
@@ -72,6 +351,44 @@ spec:
                 description: issue_labels is the issue label set to create the repository
                   with.
                 type: string
+              labels:
+                description: |-
+                  labels are issue and pull request labels. Labels are matched by name;
+                  the operator removes the ones it created once the spec drops them. A
+                  label that was already there, such as one from issue_labels, is
+                  edited to match the spec and left in place.
+                items:
+                  description: Label is an issue and pull request label.
+                  properties:
+                    color:
+                      description: 'color of the label, as a hex RGB value such as
+                        #ee0701.'
+                      maxLength: 7
+                      pattern: ^#?[0-9a-fA-F]{6}$
+                      type: string
+                    description:
+                      description: description of the label.
+                      maxLength: 200
+                      type: string
+                    exclusive:
+                      description: |-
+                        exclusive makes the label exclusive within its scope: an issue can
+                        have one label named scope/*.
+                      type: boolean
+                    name:
+                      description: name of the label.
+                      maxLength: 50
+                      minLength: 1
+                      type: string
+                  required:
+                  - color
+                  - name
+                  type: object
+                maxItems: 256
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
               license:
                 description: license to use
                 type: string
@@ -135,6 +452,18 @@ spec:
               template:
                 description: template makes the repository a template.
                 type: boolean
+              topics:
+                description: |-
+                  topics of the repository. While the list is non-empty the
+                  repository's topics are exactly these; emptying it removes the topics
+                  the operator set.
+                items:
+                  maxLength: 35
+                  pattern: ^[a-z0-9][a-z0-9-]*$
+                  type: string
+                maxItems: 25
+                type: array
+                x-kubernetes-list-type: set
               trust_model:
                 description: trust_model of the repository
                 type: string
@@ -156,10 +485,149 @@ spec:
                 required:
                 - name
                 type: object
+              webhooks:
+                description: |-
+                  webhooks deliver the repository's events. A hook with the same url
+                  and type is adopted; other hooks are left alone.
+                items:
+                  description: |-
+                    Webhook is a forge webhook. The operator matches it to the forge's hooks
+                    by url. A hook already there with the same url and type is adopted, so a
+                    lost status doesn't duplicate hooks, and from then on is treated as one
+                    the operator created. The operator removes the hooks it created or
+                    adopted once the spec drops them; other hooks, such as a CI system's, are
+                    left alone.
+                  properties:
+                    active:
+                      description: active delivers events. Defaults to true.
+                      type: boolean
+                    branchFilter:
+                      description: |-
+                        branchFilter is a glob of the branches whose push, create and delete
+                        events trigger the hook. Empty means every branch.
+                      maxLength: 1024
+                      type: string
+                    contentType:
+                      default: json
+                      description: contentType of the payload for gitea, forgejo and
+                        gogs hooks.
+                      enum:
+                      - json
+                      - form
+                      type: string
+                    events:
+                      description: |-
+                        events that trigger the hook, such as push, pull_request, issues,
+                        release or create. Defaults to push.
+                      items:
+                        maxLength: 64
+                        type: string
+                      maxItems: 64
+                      type: array
+                      x-kubernetes-list-type: set
+                    secretRef:
+                      description: |-
+                        secretRef is the key of a Secret, in the same namespace, holding the
+                        secret the forge signs payloads with. A change to it is written to
+                        the hook.
+                      properties:
+                        key:
+                          description: The key of the secret to select from.  Must
+                            be a valid secret key.
+                          type: string
+                        name:
+                          default: ""
+                          description: |-
+                            Name of the referent.
+                            This field is effectively required, but due to backwards compatibility is
+                            allowed to be empty. Instances of this type with an empty value here are
+                            almost certainly wrong.
+                            More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                          type: string
+                        optional:
+                          description: Specify whether the Secret or its key must
+                            be defined
+                          type: boolean
+                      required:
+                      - key
+                      type: object
+                      x-kubernetes-map-type: atomic
+                    type:
+                      default: gitea
+                      description: |-
+                        type of the webhook: the payload format the receiver expects. forgejo
+                        is Forgejo's own. Types that need settings beyond the url, such as
+                        slack and matrix, aren't offered. Changing it replaces the hook.
+                      enum:
+                      - gitea
+                      - forgejo
+                      - gogs
+                      - discord
+                      - dingtalk
+                      - telegram
+                      - msteams
+                      - feishu
+                      - wechatwork
+                      type: string
+                    url:
+                      description: url the forge delivers events to.
+                      maxLength: 2048
+                      minLength: 1
+                      pattern: ^https?://
+                      type: string
+                  required:
+                  - url
+                  type: object
+                maxItems: 64
+                type: array
+                x-kubernetes-list-map-keys:
+                - url
+                x-kubernetes-list-type: map
             type: object
           status:
             description: status is the observed state of the Repo.
             properties:
+              actions:
+                description: |-
+                  actions records the Actions secrets and variables the operator
+                  created.
+                properties:
+                  secrets:
+                    description: |-
+                      secrets the operator wrote, with the version of the Kubernetes Secret
+                      each was written from.
+                    items:
+                      description: ActionsSecretStatus is an Actions secret the operator
+                        wrote.
+                      properties:
+                        name:
+                          description: name of the secret in the forge.
+                          maxLength: 255
+                          type: string
+                        source:
+                          description: |-
+                            source identifies the Kubernetes Secret, its resourceVersion and the
+                            key the value was written from. The secret is written again when it
+                            changes. It holds nothing derived from the value.
+                          maxLength: 512
+                          type: string
+                      required:
+                      - name
+                      type: object
+                    maxItems: 100
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
+                  variables:
+                    description: variables the operator created.
+                    items:
+                      maxLength: 255
+                      type: string
+                    maxItems: 100
+                    type: array
+                    x-kubernetes-list-type: set
+                type: object
               conditions:
                 description: |-
                   conditions report the repository's state. "Ready" is True once it exists in the forge and matches the spec,
@@ -223,6 +691,81 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              managed:
+                description: |-
+                  managed records the topics, collaborators, branch protections,
+                  deploy keys, webhooks and labels the operator created.
+                properties:
+                  branchProtections:
+                    description: branchProtections are the rules the operator created.
+                    items:
+                      maxLength: 255
+                      type: string
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-type: set
+                  collaborators:
+                    description: collaborators the operator added.
+                    items:
+                      maxLength: 40
+                      type: string
+                    maxItems: 256
+                    type: array
+                    x-kubernetes-list-type: set
+                  deployKeys:
+                    description: deployKeys are the titles of the keys the operator
+                      created.
+                    items:
+                      maxLength: 50
+                      type: string
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-type: set
+                  labels:
+                    description: labels the operator created.
+                    items:
+                      maxLength: 50
+                      type: string
+                    maxItems: 256
+                    type: array
+                    x-kubernetes-list-type: set
+                  topics:
+                    description: topics the operator set.
+                    items:
+                      maxLength: 35
+                      type: string
+                    maxItems: 25
+                    type: array
+                    x-kubernetes-list-type: set
+                  webhooks:
+                    description: webhooks the operator created.
+                    items:
+                      description: WebhookStatus is a webhook the operator created.
+                      properties:
+                        applied:
+                          description: |-
+                            applied identifies the spec and secret version last written to the
+                            hook. It holds nothing derived from the secret.
+                          maxLength: 512
+                          type: string
+                        id:
+                          description: id of the hook in the forge.
+                          format: int64
+                          type: integer
+                        url:
+                          description: url of the webhook, as in the spec.
+                          maxLength: 2048
+                          type: string
+                      required:
+                      - id
+                      - url
+                      type: object
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - url
+                    x-kubernetes-list-type: map
+                type: object
               provisioned:
                 description: |-
                   provisioned is true once the repository exists in the forge.

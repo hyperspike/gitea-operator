@@ -53,6 +53,99 @@ spec:
           spec:
             description: spec is the desired state of the Org.
             properties:
+              actions:
+                description: |-
+                  actions sets the org's Actions secrets and variables, which every
+                  repository in the org can use.
+                properties:
+                  secrets:
+                    description: |-
+                      secrets are Actions secrets, each read from a key of a Secret in the
+                      same namespace. The forge never returns a secret's value, so the
+                      operator writes it again whenever the Kubernetes Secret changes.
+                    items:
+                      description: |-
+                        ActionsSecret is an Actions secret whose value comes from a Kubernetes
+                        Secret.
+                      properties:
+                        name:
+                          description: |-
+                            name of the secret in the forge. Letters, digits and underscores, not
+                            starting with a digit, GITEA_ or GITHUB_.
+                          maxLength: 255
+                          minLength: 1
+                          pattern: ^[a-zA-Z_][a-zA-Z0-9_]*$
+                          type: string
+                          x-kubernetes-validations:
+                          - message: names starting with GITEA_ or GITHUB_ are reserved
+                            rule: '!self.upperAscii().startsWith(''GITEA_'') && !self.upperAscii().startsWith(''GITHUB_'')'
+                        secretKeyRef:
+                          description: |-
+                            secretKeyRef is the key of a Secret, in the same namespace, holding
+                            the value.
+                          properties:
+                            key:
+                              description: The key of the secret to select from.  Must
+                                be a valid secret key.
+                              type: string
+                            name:
+                              default: ""
+                              description: |-
+                                Name of the referent.
+                                This field is effectively required, but due to backwards compatibility is
+                                allowed to be empty. Instances of this type with an empty value here are
+                                almost certainly wrong.
+                                More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                              type: string
+                            optional:
+                              description: Specify whether the Secret or its key must
+                                be defined
+                              type: boolean
+                          required:
+                          - key
+                          type: object
+                          x-kubernetes-map-type: atomic
+                      required:
+                      - name
+                      - secretKeyRef
+                      type: object
+                    maxItems: 100
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
+                  variables:
+                    description: variables are Actions variables.
+                    items:
+                      description: ActionsVariable is an Actions variable.
+                      properties:
+                        name:
+                          description: |-
+                            name of the variable in the forge. Letters, digits and underscores,
+                            not starting with a digit, GITEA_ or GITHUB_.
+                          maxLength: 255
+                          minLength: 1
+                          pattern: ^[a-zA-Z_][a-zA-Z0-9_]*$
+                          type: string
+                          x-kubernetes-validations:
+                          - message: names starting with GITEA_ or GITHUB_ are reserved
+                            rule: '!self.upperAscii().startsWith(''GITEA_'') && !self.upperAscii().startsWith(''GITHUB_'')'
+                        value:
+                          description: value of the variable. The forge doesn't accept
+                            an empty one.
+                          maxLength: 65536
+                          minLength: 1
+                          type: string
+                      required:
+                      - name
+                      - value
+                      type: object
+                    maxItems: 100
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
+                type: object
               description:
                 description: description of the organization.
                 type: string
@@ -179,6 +272,104 @@ spec:
                   visibility of the organization: public, limited or private. Anything
                   else is private.
                 type: string
+              webhooks:
+                description: |-
+                  webhooks deliver the events of every repository in the org. A hook
+                  with the same url and type is adopted; other hooks are left alone.
+                items:
+                  description: |-
+                    Webhook is a forge webhook. The operator matches it to the forge's hooks
+                    by url. A hook already there with the same url and type is adopted, so a
+                    lost status doesn't duplicate hooks, and from then on is treated as one
+                    the operator created. The operator removes the hooks it created or
+                    adopted once the spec drops them; other hooks, such as a CI system's, are
+                    left alone.
+                  properties:
+                    active:
+                      description: active delivers events. Defaults to true.
+                      type: boolean
+                    branchFilter:
+                      description: |-
+                        branchFilter is a glob of the branches whose push, create and delete
+                        events trigger the hook. Empty means every branch.
+                      maxLength: 1024
+                      type: string
+                    contentType:
+                      default: json
+                      description: contentType of the payload for gitea, forgejo and
+                        gogs hooks.
+                      enum:
+                      - json
+                      - form
+                      type: string
+                    events:
+                      description: |-
+                        events that trigger the hook, such as push, pull_request, issues,
+                        release or create. Defaults to push.
+                      items:
+                        maxLength: 64
+                        type: string
+                      maxItems: 64
+                      type: array
+                      x-kubernetes-list-type: set
+                    secretRef:
+                      description: |-
+                        secretRef is the key of a Secret, in the same namespace, holding the
+                        secret the forge signs payloads with. A change to it is written to
+                        the hook.
+                      properties:
+                        key:
+                          description: The key of the secret to select from.  Must
+                            be a valid secret key.
+                          type: string
+                        name:
+                          default: ""
+                          description: |-
+                            Name of the referent.
+                            This field is effectively required, but due to backwards compatibility is
+                            allowed to be empty. Instances of this type with an empty value here are
+                            almost certainly wrong.
+                            More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                          type: string
+                        optional:
+                          description: Specify whether the Secret or its key must
+                            be defined
+                          type: boolean
+                      required:
+                      - key
+                      type: object
+                      x-kubernetes-map-type: atomic
+                    type:
+                      default: gitea
+                      description: |-
+                        type of the webhook: the payload format the receiver expects. forgejo
+                        is Forgejo's own. Types that need settings beyond the url, such as
+                        slack and matrix, aren't offered. Changing it replaces the hook.
+                      enum:
+                      - gitea
+                      - forgejo
+                      - gogs
+                      - discord
+                      - dingtalk
+                      - telegram
+                      - msteams
+                      - feishu
+                      - wechatwork
+                      type: string
+                    url:
+                      description: url the forge delivers events to.
+                      maxLength: 2048
+                      minLength: 1
+                      pattern: ^https?://
+                      type: string
+                  required:
+                  - url
+                  type: object
+                maxItems: 64
+                type: array
+                x-kubernetes-list-map-keys:
+                - url
+                x-kubernetes-list-type: map
               website:
                 description: website of the organization.
                 type: string
@@ -188,6 +379,47 @@ spec:
           status:
             description: status is the observed state of the Org.
             properties:
+              actions:
+                description: |-
+                  actions records the Actions secrets and variables the operator
+                  created.
+                properties:
+                  secrets:
+                    description: |-
+                      secrets the operator wrote, with the version of the Kubernetes Secret
+                      each was written from.
+                    items:
+                      description: ActionsSecretStatus is an Actions secret the operator
+                        wrote.
+                      properties:
+                        name:
+                          description: name of the secret in the forge.
+                          maxLength: 255
+                          type: string
+                        source:
+                          description: |-
+                            source identifies the Kubernetes Secret, its resourceVersion and the
+                            key the value was written from. The secret is written again when it
+                            changes. It holds nothing derived from the value.
+                          maxLength: 512
+                          type: string
+                      required:
+                      - name
+                      type: object
+                    maxItems: 100
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
+                  variables:
+                    description: variables the operator created.
+                    items:
+                      maxLength: 255
+                      type: string
+                    maxItems: 100
+                    type: array
+                    x-kubernetes-list-type: set
+                type: object
               conditions:
                 description: |-
                   conditions report the state of the org in Gitea. "Ready" is True once
@@ -259,6 +491,34 @@ spec:
                   It is deprecated in favour of the Ready condition: it is still set,
                   and will be removed in a later release.
                 type: boolean
+              webhooks:
+                description: webhooks the operator created.
+                items:
+                  description: WebhookStatus is a webhook the operator created.
+                  properties:
+                    applied:
+                      description: |-
+                        applied identifies the spec and secret version last written to the
+                        hook. It holds nothing derived from the secret.
+                      maxLength: 512
+                      type: string
+                    id:
+                      description: id of the hook in the forge.
+                      format: int64
+                      type: integer
+                    url:
+                      description: url of the webhook, as in the spec.
+                      maxLength: 2048
+                      type: string
+                  required:
+                  - id
+                  - url
+                  type: object
+                maxItems: 64
+                type: array
+                x-kubernetes-list-map-keys:
+                - url
+                x-kubernetes-list-type: map
             type: object
         type: object
         x-kubernetes-validations:

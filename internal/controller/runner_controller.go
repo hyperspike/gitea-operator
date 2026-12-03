@@ -54,8 +54,8 @@ type RunnerReconciler struct {
 // +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update;delete
 
 // Reconcile registers a Runner with its Org: it fetches a registration
-// token once, and keeps the runner's ServiceAccount, token Secret and
-// StatefulSet in line with the spec. The objects are owned, so a change to
+// token once, and keeps the runner's ServiceAccount, token Secret,
+// config.yaml ConfigMap and StatefulSet in line with the spec. The objects are owned, so a change to
 // or deletion of one is put back. The status is built in memory and written
 // once, at the end.
 func (r *RunnerReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -117,8 +117,14 @@ func (r *RunnerReconciler) upsertRunner(ctx context.Context, runner *hyperv1.Run
 	if err := r.upsertRunnerSubID(ctx, runner); err != nil {
 		return fmt.Errorf("subordinate ID ConfigMap: %w", err)
 	}
+	if err := r.upsertRunnerConfig(ctx, runner); err != nil {
+		return fmt.Errorf("config ConfigMap: %w", err)
+	}
 	if err := r.upsertRunnerSts(ctx, runner, hyperspikeClient.ServiceURL(git), git.Name); err != nil {
 		return fmt.Errorf("statefulset: %w", err)
+	}
+	if err := r.pruneRunnerConfig(ctx, runner); err != nil {
+		return fmt.Errorf("config ConfigMap: %w", err)
 	}
 	return nil
 }
@@ -294,6 +300,7 @@ func runnerStatefulSet(runner *hyperv1.Runner, instanceUrl, instanceName string)
 		pod = dindRunnerPod(common)
 	}
 	pod.ServiceAccountName = runner.Name
+	applyRunnerResources(runner, &pod)
 
 	if runner.Status.TLS {
 		pod.Volumes = append(pod.Volumes, corev1.Volume{
@@ -540,6 +547,9 @@ func (r *RunnerReconciler) upsertRunnerSts(ctx context.Context, runner *hyperv1.
 	logger := log.FromContext(ctx)
 
 	sts := runnerStatefulSet(runner, instanceUrl, instanceName)
+	if err := applyRunnerConfig(runner, &sts.Spec.Template); err != nil {
+		return err
+	}
 	if err := setTemplateHash(&sts.Spec.Template); err != nil {
 		return err
 	}

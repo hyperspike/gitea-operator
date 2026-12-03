@@ -27,6 +27,7 @@ type Client struct {
 	httpClient *http.Client
 	CA         []byte
 	token      string
+	url        string
 }
 
 // ServiceURL returns the base URL the operator reaches a Gitea instance at:
@@ -121,7 +122,25 @@ func Build(ctx context.Context, r rclient.Client, instance *hyperv1.InstanceType
 
 	c.Client = g
 	c.Instance = git
+	c.url = url
 	return &c, git, nil
+}
+
+// Sudo returns a client that acts as user, through the admin token and the
+// forge's Sudo header. The /user endpoints, such as a user's Actions
+// secrets, apply to the authenticated user, so an admin reaches another
+// user's this way.
+func (c *Client) Sudo(ctx context.Context, user string) (*gitea.Client, error) {
+	return gitea.NewClient(c.url, gitea.SetContext(ctx), gitea.SetToken(c.token),
+		gitea.SetHTTPClient(c.httpClient), gitea.SetSudo(user), gitea.SetGiteaVersion(""))
+}
+
+// AsUser returns a client that signs in to the same forge as user with
+// password. Creating and deleting access tokens needs this: the forge
+// refuses them through a token, Sudo included.
+func (c *Client) AsUser(ctx context.Context, user, password string) (*gitea.Client, error) {
+	return gitea.NewClient(c.url, gitea.SetContext(ctx), gitea.SetBasicAuth(user, password),
+		gitea.SetHTTPClient(c.httpClient), gitea.SetGiteaVersion(""))
 }
 
 func httpClient(ctx context.Context, CA []byte) *http.Client {

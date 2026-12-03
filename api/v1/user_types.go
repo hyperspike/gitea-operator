@@ -22,6 +22,7 @@ import (
 )
 
 // UserSpec defines the desired state of User
+// +kubebuilder:validation:XValidation:rule="!has(self.tokens) || size(self.tokens) == 0 || !has(self.sourceId) || self.sourceId == 0",message="tokens need the forge's own password, which a user with a sourceId doesn't sign in with"
 type UserSpec struct {
 	// email is the user's email address.
 	// +kubebuilder:validation:MinLength=3
@@ -72,9 +73,79 @@ type UserSpec struct {
 	// +optional
 	SSHkeys []string `json:"sshkeys,omitempty"`
 
+	// actions sets the user's Actions secrets and variables, which the
+	// user's own repositories can use.
+	// +optional
+	Actions *ActionsSpec `json:"actions,omitempty"`
+
+	// tokens are access tokens for the user, each written to a Secret. The
+	// forge only creates a token for the user signing in with its password,
+	// so a user with a sourceId can't have tokens. Each token needs a
+	// Secret of its own.
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MaxItems=32
+	// +kubebuilder:validation:XValidation:rule="self.all(t, !has(t.secretName) || self.filter(u, has(u.secretName) && u.secretName == t.secretName).size() == 1)",message="tokens must not share a secretName"
+	// +optional
+	Tokens []AccessToken `json:"tokens,omitempty"`
+
 	// instance is the Gitea to create the user in.
 	// +required
 	Instance InstanceType `json:"instance"`
+}
+
+// AccessToken is a forge access token for a user, written to a Secret.
+type AccessToken struct {
+	// name of the token in the forge, unique for the user.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	// +required
+	Name string `json:"name"`
+
+	// scopes of the token, such as write:repository, read:package or all.
+	// A token's scopes can't be edited, so changing them replaces the
+	// token.
+	// +listType=set
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=32
+	// +kubebuilder:validation:items:MaxLength=64
+	// +kubebuilder:validation:items:Pattern=`^(all|(read|write):[a-z_]+)$`
+	// +required
+	Scopes []string `json:"scopes"`
+
+	// secretName is the Secret the token is written to, under the key
+	// "token", with the username under "username". The Secret belongs to
+	// the User. Defaults to "<user>-<name>-token". Deleting the Secret
+	// replaces the token with a new one.
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
+	// +optional
+	SecretName string `json:"secretName,omitempty"`
+}
+
+// AccessTokenStatus is an access token the operator created.
+type AccessTokenStatus struct {
+	// name of the token in the forge.
+	// +kubebuilder:validation:MaxLength=63
+	// +required
+	Name string `json:"name"`
+
+	// id of the token in the forge.
+	// +optional
+	ID int64 `json:"id,omitempty"`
+
+	// secretName is the Secret the token was written to.
+	// +kubebuilder:validation:MaxLength=253
+	// +optional
+	SecretName string `json:"secretName,omitempty"`
+
+	// scopes the token was created with.
+	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=32
+	// +kubebuilder:validation:items:MaxLength=64
+	// +optional
+	Scopes []string `json:"scopes,omitempty"`
 }
 
 // UserStatus defines the observed state of User
@@ -84,6 +155,18 @@ type UserStatus struct {
 	// and will be removed in a later release.
 	// +optional
 	Provisioned bool `json:"provisioned,omitempty"`
+
+	// actions records the Actions secrets and variables the operator
+	// created.
+	// +optional
+	Actions *ActionsStatus `json:"actions,omitempty"`
+
+	// tokens are the access tokens the operator created.
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MaxItems=32
+	// +optional
+	Tokens []AccessTokenStatus `json:"tokens,omitempty"`
 
 	// conditions report the user's state. "Ready" is True once the account exists in the forge and matches the spec,
 	// and False, with a reason, while it waits for its Gitea instance or

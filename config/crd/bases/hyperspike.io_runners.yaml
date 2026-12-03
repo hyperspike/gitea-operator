@@ -54,6 +54,119 @@ spec:
           spec:
             description: spec is the desired state of the Runner.
             properties:
+              config:
+                description: config sets act_runner's config.yaml. A change rolls
+                  the runner pods.
+                properties:
+                  cache:
+                    description: cache configures act_runner's cache server for actions/cache.
+                    properties:
+                      dir:
+                        description: dir is where the cache is stored, on the runner's
+                          volume by default.
+                        maxLength: 4096
+                        type: string
+                      enabled:
+                        description: enabled runs the cache server. act_runner enables
+                          it by default.
+                        type: boolean
+                      host:
+                        description: |-
+                          host is the address job containers reach the cache server at. Empty
+                          detects it.
+                        maxLength: 253
+                        type: string
+                      port:
+                        description: port the cache server listens on. 0 picks a free
+                          one.
+                        format: int32
+                        maximum: 65535
+                        minimum: 0
+                        type: integer
+                    type: object
+                  capacity:
+                    description: |-
+                      capacity is the number of jobs each runner runs at once. act_runner
+                      defaults to 1.
+                    format: int32
+                    maximum: 100
+                    minimum: 1
+                    type: integer
+                  network:
+                    description: |-
+                      network is the Docker network job containers join. Empty creates a
+                      network for each job; "host" shares the Docker daemon's.
+                    maxLength: 255
+                    type: string
+                  timeoutMinutes:
+                    description: timeoutMinutes is how long a job may run. act_runner
+                      defaults to 180.
+                    format: int32
+                    maximum: 10080
+                    minimum: 1
+                    type: integer
+                type: object
+              daemonResources:
+                description: |-
+                  daemonResources for the privileged Docker daemon sidecar that runs
+                  the jobs when the runner isn't rootless. Not read when rootless.
+                properties:
+                  claims:
+                    description: |-
+                      Claims lists the names of resources, defined in spec.resourceClaims,
+                      that are used by this container.
+
+                      This field depends on the
+                      DynamicResourceAllocation feature gate.
+
+                      This field is immutable. It can only be set for containers.
+                    items:
+                      description: ResourceClaim references one entry in PodSpec.ResourceClaims.
+                      properties:
+                        name:
+                          description: |-
+                            Name must match the name of one entry in pod.spec.resourceClaims of
+                            the Pod where this field is used. It makes that resource available
+                            inside a container.
+                          type: string
+                        request:
+                          description: |-
+                            Request is the name chosen for a request in the referenced claim.
+                            If empty, everything from the claim is made available, otherwise
+                            only the result of this request.
+                          type: string
+                      required:
+                      - name
+                      type: object
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
+                  limits:
+                    additionalProperties:
+                      anyOf:
+                      - type: integer
+                      - type: string
+                      pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                      x-kubernetes-int-or-string: true
+                    description: |-
+                      Limits describes the maximum amount of compute resources allowed.
+                      More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+                    type: object
+                  requests:
+                    additionalProperties:
+                      anyOf:
+                      - type: integer
+                      - type: string
+                      pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                      x-kubernetes-int-or-string: true
+                    description: |-
+                      Requests describes the minimum amount of compute resources required.
+                      If Requests is omitted for a container, it defaults to Limits if that is explicitly specified,
+                      otherwise to an implementation-defined value. Requests cannot exceed Limits.
+                      More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+                    type: object
+                type: object
               instance:
                 description: 'instance is not read: runners are registered in org,
                   on its Gitea.'
@@ -73,6 +186,20 @@ spec:
                 required:
                 - name
                 type: object
+              labels:
+                description: |-
+                  labels the runners offer to jobs' runs-on, each a name and how jobs
+                  with it run, such as "ubuntu-latest:docker://node:20-bookworm" or
+                  "linux:host". Empty uses act_runner's defaults. The runners declare
+                  their labels to the forge each time they start, so a change applies
+                  as the pods roll, without registering again.
+                items:
+                  maxLength: 255
+                  minLength: 1
+                  type: string
+                maxItems: 64
+                type: array
+                x-kubernetes-list-type: set
               org:
                 description: org to register the runners in.
                 properties:
@@ -97,6 +224,67 @@ spec:
                 format: int32
                 minimum: 0
                 type: integer
+              resources:
+                description: |-
+                  resources for the runner container, which runs the jobs' Docker
+                  daemon too when rootless.
+                properties:
+                  claims:
+                    description: |-
+                      Claims lists the names of resources, defined in spec.resourceClaims,
+                      that are used by this container.
+
+                      This field depends on the
+                      DynamicResourceAllocation feature gate.
+
+                      This field is immutable. It can only be set for containers.
+                    items:
+                      description: ResourceClaim references one entry in PodSpec.ResourceClaims.
+                      properties:
+                        name:
+                          description: |-
+                            Name must match the name of one entry in pod.spec.resourceClaims of
+                            the Pod where this field is used. It makes that resource available
+                            inside a container.
+                          type: string
+                        request:
+                          description: |-
+                            Request is the name chosen for a request in the referenced claim.
+                            If empty, everything from the claim is made available, otherwise
+                            only the result of this request.
+                          type: string
+                      required:
+                      - name
+                      type: object
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
+                  limits:
+                    additionalProperties:
+                      anyOf:
+                      - type: integer
+                      - type: string
+                      pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                      x-kubernetes-int-or-string: true
+                    description: |-
+                      Limits describes the maximum amount of compute resources allowed.
+                      More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+                    type: object
+                  requests:
+                    additionalProperties:
+                      anyOf:
+                      - type: integer
+                      - type: string
+                      pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                      x-kubernetes-int-or-string: true
+                    description: |-
+                      Requests describes the minimum amount of compute resources required.
+                      If Requests is omitted for a container, it defaults to Limits if that is explicitly specified,
+                      otherwise to an implementation-defined value. Requests cannot exceed Limits.
+                      More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+                    type: object
+                type: object
               rootless:
                 default: false
                 description: |-

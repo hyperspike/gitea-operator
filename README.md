@@ -40,8 +40,11 @@ repositories, runners and login sources inside them.
 - **OpenShift**: detected automatically, with configurable ingress classes
   (`openshift-default` for Routes). Not yet verified on a real OpenShift cluster.
 - **In-forge resources**: `User`, `Org` (teams, unit permissions, group sync),
-  `Repo` (push mirrors, archiving), `MigrateRepo`, `Runner` (Actions runners)
-  and `Auth` (OpenID Connect login sources).
+  `Repo` (push mirrors, archiving, webhooks, branch protection,
+  collaborators, deploy keys, topics, labels), `MigrateRepo`, `Runner`
+  (Actions runners with labels and config) and `Auth` (OpenID Connect login
+  sources). Actions secrets and variables sync from Kubernetes to repos, orgs
+  and users, and user access tokens are written to Secrets.
 
 ## Custom resources
 
@@ -50,9 +53,9 @@ All resources are in the `hyperspike.io/v1` API group and are namespaced.
 | Kind          | Manages                                                                 |
 |---------------|-------------------------------------------------------------------------|
 | `Gitea`       | A Gitea or Forgejo instance and its database, cache, ingress and TLS     |
-| `User`        | A user account, its admin flag, password and SSH keys                    |
-| `Org`         | An organization and its teams, permissions and members                   |
-| `Repo`        | A repository owned by a `User` or `Org`, with optional push mirror       |
+| `User`        | A user account, its admin flag, password, SSH keys and access tokens     |
+| `Org`         | An organization and its teams, members, webhooks and Actions settings    |
+| `Repo`        | A repository owned by a `User` or `Org`, and its settings (see below)    |
 | `MigrateRepo` | A repository migrated (or mirrored) from GitHub, GitLab, Gogs, Gitea or git |
 | `Runner`      | Actions runners registered to an instance or an org                     |
 | `Auth`        | An OpenID Connect login source, with group-to-team mapping               |
@@ -158,6 +161,81 @@ spec:
   org:
     name: platform
 ```
+
+### Repository settings, Actions and tokens
+
+A `Repo` can declare its topics, collaborators, branch protection rules,
+deploy keys, webhooks, labels and Actions secrets and variables. `Org`
+takes webhooks and Actions settings, and `User` Actions settings and access
+tokens.
+
+```yaml
+apiVersion: hyperspike.io/v1
+kind: Repo
+metadata:
+  name: infra
+spec:
+  org:
+    name: platform
+  topics: [infra, terraform]
+  collaborators:
+  - user: alice
+    permission: write          # read | write | admin
+  branchProtections:
+  - rule: main
+    requiredApprovals: 1
+    enableStatusCheck: true
+    statusCheckContexts: [ci/build]
+  deployKeys:
+  - title: argocd
+    publicKeySecretRef: {name: argocd-deploy-key, key: ssh-publickey}
+  webhooks:
+  - url: https://ci.example.com/hook
+    events: [push, pull_request]
+    secretRef: {name: hook, key: secret}
+  labels:
+  - name: bug
+    color: "#ee0701"
+  actions:
+    secrets:
+    - name: REGISTRY_TOKEN
+      secretKeyRef: {name: registry, key: token}
+    variables:
+    - name: REGISTRY
+      value: ghcr.io/hyperspike
+---
+apiVersion: hyperspike.io/v1
+kind: User
+metadata:
+  name: ci-bot
+spec:
+  email: ci-bot@example.com
+  instance:
+    name: gitea
+  tokens:
+  - name: ci
+    scopes: [write:repository, read:package]
+    # secretName defaults to <user>-<token>-token
+```
+
+- Topics and collaborators are authoritative while their lists are
+  non-empty: collaborators added by hand are removed. Emptying a list
+  removes only what the operator added.
+- Branch protections, deploy keys, webhooks, labels and Actions secrets and
+  variables are matched by rule, title, url and name. The operator removes
+  the ones it created when the spec drops them, and leaves others alone, so a
+  CI system's own webhooks survive.
+- Actions secrets and webhook secrets are written again when their Secret
+  changes; Secrets referenced from a spec are watched.
+- A token is written once, to a Secret the `User` owns. Deleting the Secret,
+  or changing the token's scopes, replaces the token and revokes the old one.
+  Dropping a token, or deleting the `User`, revokes it. The forge creates
+  tokens only for a user signing in with its password, so a `User` with a
+  `sourceId` can't have tokens.
+- Tokens are created by signing in with the password from `spec.password`,
+  so they fail if the password was changed in the forge.
+- The Actions secrets and variables API needs Gitea 1.22 or later; every
+  supported Forgejo has it.
 
 ### Forge settings
 

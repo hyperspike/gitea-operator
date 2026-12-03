@@ -17,6 +17,7 @@ limitations under the License.
 package v1
 
 import (
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -52,6 +53,32 @@ type RunnerSpec struct {
 	// +optional
 	Storage *RunnerStorageSpec `json:"storage,omitempty"`
 
+	// labels the runners offer to jobs' runs-on, each a name and how jobs
+	// with it run, such as "ubuntu-latest:docker://node:20-bookworm" or
+	// "linux:host". Empty uses act_runner's defaults. The runners declare
+	// their labels to the forge each time they start, so a change applies
+	// as the pods roll, without registering again.
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:items:MinLength=1
+	// +kubebuilder:validation:items:MaxLength=255
+	// +optional
+	Labels []string `json:"labels,omitempty"`
+
+	// resources for the runner container, which runs the jobs' Docker
+	// daemon too when rootless.
+	// +optional
+	Resources *corev1.ResourceRequirements `json:"resources,omitempty"`
+
+	// daemonResources for the privileged Docker daemon sidecar that runs
+	// the jobs when the runner isn't rootless. Not read when rootless.
+	// +optional
+	DaemonResources *corev1.ResourceRequirements `json:"daemonResources,omitempty"`
+
+	// config sets act_runner's config.yaml. A change rolls the runner pods.
+	// +optional
+	Config *RunnerConfig `json:"config,omitempty"`
+
 	// org to register the runners in.
 	// +optional
 	Org *OrgRef `json:"org,omitempty"`
@@ -67,6 +94,57 @@ type RunnerStorageSpec struct {
 	// to 10Gi.
 	// +optional
 	Size *resource.Quantity `json:"size,omitempty"`
+}
+
+// RunnerConfig is the part of act_runner's config.yaml the operator sets.
+// Settings left out keep act_runner's defaults.
+type RunnerConfig struct {
+	// capacity is the number of jobs each runner runs at once. act_runner
+	// defaults to 1.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=100
+	// +optional
+	Capacity *int32 `json:"capacity,omitempty"`
+
+	// timeoutMinutes is how long a job may run. act_runner defaults to 180.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=10080
+	// +optional
+	TimeoutMinutes *int32 `json:"timeoutMinutes,omitempty"`
+
+	// network is the Docker network job containers join. Empty creates a
+	// network for each job; "host" shares the Docker daemon's.
+	// +kubebuilder:validation:MaxLength=255
+	// +optional
+	Network string `json:"network,omitempty"`
+
+	// cache configures act_runner's cache server for actions/cache.
+	// +optional
+	Cache *RunnerCacheConfig `json:"cache,omitempty"`
+}
+
+// RunnerCacheConfig configures act_runner's built-in cache server.
+type RunnerCacheConfig struct {
+	// enabled runs the cache server. act_runner enables it by default.
+	// +optional
+	Enabled *bool `json:"enabled,omitempty"`
+
+	// dir is where the cache is stored, on the runner's volume by default.
+	// +kubebuilder:validation:MaxLength=4096
+	// +optional
+	Dir string `json:"dir,omitempty"`
+
+	// host is the address job containers reach the cache server at. Empty
+	// detects it.
+	// +kubebuilder:validation:MaxLength=253
+	// +optional
+	Host string `json:"host,omitempty"`
+
+	// port the cache server listens on. 0 picks a free one.
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=65535
+	// +optional
+	Port *int32 `json:"port,omitempty"`
 }
 
 // RunnerStatus defines the observed state of Runner

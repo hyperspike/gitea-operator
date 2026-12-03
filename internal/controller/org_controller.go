@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -155,8 +156,26 @@ func (r *OrgReconciler) reconcileOrg(ctx context.Context, org *hyperv1.Org) (ctr
 	// The org is ready whatever happens to its teams, so repos owned by it
 	// can proceed even if a team is waiting on a missing user.
 	org.Status.Provisioned = true
-	r.setCondition(org, conditionReady, metav1.ConditionTrue, reasonSynced, "org exists in Gitea and matches the spec")
+	// A failing webhook or Actions setting marks the org not Ready but
+	// doesn't hold back its teams; the error is returned once they're done,
+	// so the settings are retried.
+	settingsErr := s.syncOrgSettings(ctx, org)
+	if settingsErr != nil {
+		r.warn(org, "SyncFailed", "Sync", settingsErr.Error())
+		r.setCondition(org, conditionReady, metav1.ConditionFalse, reasonSyncFailed, settingsErr.Error())
+	} else {
+		r.setCondition(org, conditionReady, metav1.ConditionTrue, reasonSynced, "org exists in Gitea and matches the spec")
+	}
+	res, err := r.syncTeams(ctx, s, org)
+	if settingsErr != nil {
+		return ctrl.Result{}, errors.Join(err, settingsErr)
+	}
+	return res, err
+}
 
+// syncTeams brings the org's teams in line with the spec, reporting how in
+// the TeamsSynced condition.
+func (r *OrgReconciler) syncTeams(ctx context.Context, s *orgSync, org *hyperv1.Org) (ctrl.Result, error) {
 	mapped, err := r.groupMappedTeams(ctx, org)
 	if err != nil {
 		return ctrl.Result{}, err
@@ -189,6 +208,15 @@ func (r *OrgReconciler) reconcileOrg(ctx context.Context, org *hyperv1.Org) (ctr
 	r.setCondition(org, conditionTeamsSynced, metav1.ConditionTrue, reasonSynced,
 		fmt.Sprintf("%d team(s) in sync", len(org.Spec.Teams)))
 	return ctrl.Result{}, nil
+}
+
+// syncOrgSettings applies the org's webhooks and Actions settings.
+func (r *orgSync) syncOrgSettings(ctx context.Context, org *hyperv1.Org) error {
+	name := org.GiteaName()
+	return errors.Join(
+		syncWebhooks(ctx, r.Client, org.Namespace, orgHooks{h: r.h.Client, org: name}, org.Spec.Webhooks, &org.Status.Webhooks),
+		syncActions(ctx, r.Client, org.Namespace, orgActions{h: r.h.Client, org: name}, org.Spec.Actions, &org.Status.Actions),
+	)
 }
 
 // giteaGone reports whether the Gitea instance has been deleted, as opposed
@@ -576,7 +604,11 @@ func compare(fetch, req *g.Organization) bool {
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *OrgReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewControllerManagedBy(mgr).
+	b, err := watchSecretRefs(mgr, ctrl.NewControllerManagedBy(mgr), &hyperv1.Org{}, &hyperv1.OrgList{}, orgSecretRefs)
+	if err != nil {
+		return err
+	}
+	return b.
 		For(&hyperv1.Org{}).
 		// An Auth's groupTeamMap decides which teams' members are left to
 		// group sync.

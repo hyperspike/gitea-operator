@@ -50,6 +50,99 @@ spec:
           spec:
             description: spec is the desired state of the User.
             properties:
+              actions:
+                description: |-
+                  actions sets the user's Actions secrets and variables, which the
+                  user's own repositories can use.
+                properties:
+                  secrets:
+                    description: |-
+                      secrets are Actions secrets, each read from a key of a Secret in the
+                      same namespace. The forge never returns a secret's value, so the
+                      operator writes it again whenever the Kubernetes Secret changes.
+                    items:
+                      description: |-
+                        ActionsSecret is an Actions secret whose value comes from a Kubernetes
+                        Secret.
+                      properties:
+                        name:
+                          description: |-
+                            name of the secret in the forge. Letters, digits and underscores, not
+                            starting with a digit, GITEA_ or GITHUB_.
+                          maxLength: 255
+                          minLength: 1
+                          pattern: ^[a-zA-Z_][a-zA-Z0-9_]*$
+                          type: string
+                          x-kubernetes-validations:
+                          - message: names starting with GITEA_ or GITHUB_ are reserved
+                            rule: '!self.upperAscii().startsWith(''GITEA_'') && !self.upperAscii().startsWith(''GITHUB_'')'
+                        secretKeyRef:
+                          description: |-
+                            secretKeyRef is the key of a Secret, in the same namespace, holding
+                            the value.
+                          properties:
+                            key:
+                              description: The key of the secret to select from.  Must
+                                be a valid secret key.
+                              type: string
+                            name:
+                              default: ""
+                              description: |-
+                                Name of the referent.
+                                This field is effectively required, but due to backwards compatibility is
+                                allowed to be empty. Instances of this type with an empty value here are
+                                almost certainly wrong.
+                                More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                              type: string
+                            optional:
+                              description: Specify whether the Secret or its key must
+                                be defined
+                              type: boolean
+                          required:
+                          - key
+                          type: object
+                          x-kubernetes-map-type: atomic
+                      required:
+                      - name
+                      - secretKeyRef
+                      type: object
+                    maxItems: 100
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
+                  variables:
+                    description: variables are Actions variables.
+                    items:
+                      description: ActionsVariable is an Actions variable.
+                      properties:
+                        name:
+                          description: |-
+                            name of the variable in the forge. Letters, digits and underscores,
+                            not starting with a digit, GITEA_ or GITHUB_.
+                          maxLength: 255
+                          minLength: 1
+                          pattern: ^[a-zA-Z_][a-zA-Z0-9_]*$
+                          type: string
+                          x-kubernetes-validations:
+                          - message: names starting with GITEA_ or GITHUB_ are reserved
+                            rule: '!self.upperAscii().startsWith(''GITEA_'') && !self.upperAscii().startsWith(''GITHUB_'')'
+                        value:
+                          description: value of the variable. The forge doesn't accept
+                            an empty one.
+                          maxLength: 65536
+                          minLength: 1
+                          type: string
+                      required:
+                      - name
+                      - value
+                      type: object
+                    maxItems: 100
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
+                type: object
               admin:
                 description: admin makes the user a site administrator.
                 type: boolean
@@ -131,6 +224,58 @@ spec:
                   type: string
                 type: array
                 x-kubernetes-list-type: atomic
+              tokens:
+                description: |-
+                  tokens are access tokens for the user, each written to a Secret. The
+                  forge only creates a token for the user signing in with its password,
+                  so a user with a sourceId can't have tokens. Each token needs a
+                  Secret of its own.
+                items:
+                  description: AccessToken is a forge access token for a user, written
+                    to a Secret.
+                  properties:
+                    name:
+                      description: name of the token in the forge, unique for the
+                        user.
+                      maxLength: 63
+                      minLength: 1
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    scopes:
+                      description: |-
+                        scopes of the token, such as write:repository, read:package or all.
+                        A token's scopes can't be edited, so changing them replaces the
+                        token.
+                      items:
+                        maxLength: 64
+                        pattern: ^(all|(read|write):[a-z_]+)$
+                        type: string
+                      maxItems: 32
+                      minItems: 1
+                      type: array
+                      x-kubernetes-list-type: set
+                    secretName:
+                      description: |-
+                        secretName is the Secret the token is written to, under the key
+                        "token", with the username under "username". The Secret belongs to
+                        the User. Defaults to "<user>-<name>-token". Deleting the Secret
+                        replaces the token with a new one.
+                      maxLength: 253
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                      type: string
+                  required:
+                  - name
+                  - scopes
+                  type: object
+                maxItems: 32
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+                x-kubernetes-validations:
+                - message: tokens must not share a secretName
+                  rule: self.all(t, !has(t.secretName) || self.filter(u, has(u.secretName)
+                    && u.secretName == t.secretName).size() == 1)
               visibility:
                 description: visibility is not read.
                 type: string
@@ -138,9 +283,55 @@ spec:
             - email
             - instance
             type: object
+            x-kubernetes-validations:
+            - message: tokens need the forge's own password, which a user with a sourceId
+                doesn't sign in with
+              rule: '!has(self.tokens) || size(self.tokens) == 0 || !has(self.sourceId)
+                || self.sourceId == 0'
           status:
             description: status is the observed state of the User.
             properties:
+              actions:
+                description: |-
+                  actions records the Actions secrets and variables the operator
+                  created.
+                properties:
+                  secrets:
+                    description: |-
+                      secrets the operator wrote, with the version of the Kubernetes Secret
+                      each was written from.
+                    items:
+                      description: ActionsSecretStatus is an Actions secret the operator
+                        wrote.
+                      properties:
+                        name:
+                          description: name of the secret in the forge.
+                          maxLength: 255
+                          type: string
+                        source:
+                          description: |-
+                            source identifies the Kubernetes Secret, its resourceVersion and the
+                            key the value was written from. The secret is written again when it
+                            changes. It holds nothing derived from the value.
+                          maxLength: 512
+                          type: string
+                      required:
+                      - name
+                      type: object
+                    maxItems: 100
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
+                  variables:
+                    description: variables the operator created.
+                    items:
+                      maxLength: 255
+                      type: string
+                    maxItems: 100
+                    type: array
+                    x-kubernetes-list-type: set
+                type: object
               conditions:
                 description: |-
                   conditions report the user's state. "Ready" is True once the account exists in the forge and matches the spec,
@@ -210,6 +401,40 @@ spec:
                   It is deprecated in favour of the Ready condition: it is still set,
                   and will be removed in a later release.
                 type: boolean
+              tokens:
+                description: tokens are the access tokens the operator created.
+                items:
+                  description: AccessTokenStatus is an access token the operator created.
+                  properties:
+                    id:
+                      description: id of the token in the forge.
+                      format: int64
+                      type: integer
+                    name:
+                      description: name of the token in the forge.
+                      maxLength: 63
+                      type: string
+                    scopes:
+                      description: scopes the token was created with.
+                      items:
+                        maxLength: 64
+                        type: string
+                      maxItems: 32
+                      type: array
+                      x-kubernetes-list-type: atomic
+                    secretName:
+                      description: secretName is the Secret the token was written
+                        to.
+                      maxLength: 253
+                      type: string
+                  required:
+                  - name
+                  type: object
+                maxItems: 32
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
             type: object
         type: object
     served: true

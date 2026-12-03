@@ -120,15 +120,17 @@ func (r *UserReconciler) reconcileUser(ctx context.Context, user *hyperv1.User) 
 	}
 
 	err = s.upsertUser(ctx, user)
-	if err == nil {
-		user.Status.Provisioned = true
-	}
-	markReadyCondition(user, &user.Status.Conditions, err, metav1.ConditionTrue, reasonSynced,
-		"the account exists in the forge and matches the spec")
 	if err != nil {
+		markReadyCondition(user, &user.Status.Conditions, err, "", "", "")
 		return ctrl.Result{}, err
 	}
-	return ctrl.Result{}, s.importUsers(ctx, user)
+	user.Status.Provisioned = true
+	// A failing token or Actions setting marks the User not Ready but
+	// doesn't hold back the import of other forge accounts.
+	err = s.syncUserSettings(ctx, user)
+	markReadyCondition(user, &user.Status.Conditions, err, metav1.ConditionTrue, reasonSynced,
+		"the account exists in the forge and matches the spec")
+	return ctrl.Result{}, errors.Join(err, s.importUsers(ctx, user))
 }
 
 // importUsers creates a User for each forge account that has none, in the
@@ -382,6 +384,9 @@ func (r *userSync) reconcileSSHKeys(user *hyperv1.User) error {
 // those are left for a person to resolve. Each refusal is a Warning event on
 // the User and an error, so the finalizer is kept and the delete retried.
 func (r *userSync) deleteUser(ctx context.Context, user *hyperv1.User) error {
+	// Deleting the account deletes its tokens too; revoking them first
+	// covers the forge refusing the account's deletion.
+	revokeErr := r.revokeTokens(ctx, user)
 	if err := r.leaveOrgs(ctx, user.Name); err != nil {
 		r.warn(user, "DeleteRefused", "the forge account can't leave its orgs: %v", err)
 		return err
@@ -392,8 +397,23 @@ func (r *userSync) deleteUser(ctx context.Context, user *hyperv1.User) error {
 	}
 	if err != nil {
 		r.warn(user, "DeleteRefused", "the forge refused to delete the account: %v", err)
+		return errors.Join(err, revokeErr)
 	}
-	return err
+	return nil
+}
+
+// syncUserSettings applies the user's Actions settings, through Sudo since
+// they belong to the authenticated user, and its access tokens.
+func (r *userSync) syncUserSettings(ctx context.Context, user *hyperv1.User) error {
+	var actionsErr error
+	if user.Spec.Actions != nil || user.Status.Actions != nil {
+		sudo, err := r.h.Sudo(ctx, user.Name)
+		if err == nil {
+			err = syncActions(ctx, r.Client, user.Namespace, userActions{h: sudo}, user.Spec.Actions, &user.Status.Actions)
+		}
+		actionsErr = err
+	}
+	return errors.Join(actionsErr, r.syncTokens(ctx, user))
 }
 
 // leaveOrgs removes the user from every org it belongs to. A user the forge
@@ -437,8 +457,14 @@ func (r *UserReconciler) warn(user *hyperv1.User, reason, note string, args ...a
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *UserReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewControllerManagedBy(mgr).
+	b, err := watchSecretRefs(mgr, ctrl.NewControllerManagedBy(mgr), &hyperv1.User{}, &hyperv1.UserList{}, userSecretRefs)
+	if err != nil {
+		return err
+	}
+	return b.
 		For(&hyperv1.User{}).
+		// Token Secrets: deleting one replaces its token.
+		Owns(&corev1.Secret{}).
 		Watches(&hyperv1.Gitea{}, usersOnGitea(mgr.GetClient()), readinessChanged).
 		Complete(r)
 }
