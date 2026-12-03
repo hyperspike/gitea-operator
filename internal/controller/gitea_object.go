@@ -140,8 +140,13 @@ func (r *GiteaReconciler) upsertObject(ctx context.Context, gitea *hyperv1.Gitea
 	}
 
 	if !controllerutil.ContainsFinalizer(gitea, objectFinalizer) {
+		// Update returns the stored status, which would drop what this
+		// reconcile has recorded so far.
+		status := gitea.Status.DeepCopy()
 		controllerutil.AddFinalizer(gitea, objectFinalizer)
-		if err := r.Update(ctx, gitea); err != nil {
+		err := r.Update(ctx, gitea)
+		gitea.Status = *status
+		if err != nil {
 			logger.Error(err, "failed to add finalizers")
 			return access, err
 		}

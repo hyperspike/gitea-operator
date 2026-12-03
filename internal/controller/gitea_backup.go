@@ -28,7 +28,6 @@ import (
 	"github.com/robfig/cron/v3"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -142,7 +141,8 @@ func (r *GiteaReconciler) upsertBackupStorage(ctx context.Context, gitea *hyperv
 	}, "\x00")))
 	hash := hex.EncodeToString(sum[:])
 	if granted == bucket && sa.Annotations[backupHashAnnotation] == hash {
-		return r.setBackupBucket(ctx, gitea, bucket)
+		setBackupBucket(gitea, bucket)
+		return nil
 	}
 	if managed {
 		if err := ba.GrantBackup(who, bucket); err != nil {
@@ -161,34 +161,16 @@ func (r *GiteaReconciler) upsertBackupStorage(ctx context.Context, gitea *hyperv
 	if err := r.Update(ctx, sa); err != nil {
 		return err
 	}
-	return r.setBackupBucket(ctx, gitea, bucket)
-}
-
-func (r *GiteaReconciler) setBackupBucket(ctx context.Context, gitea *hyperv1.Gitea, bucket string) error {
-	if gitea.Status.Backup != nil && gitea.Status.Backup.Bucket == bucket {
-		return nil
-	}
-	status := &hyperv1.GiteaBackupStatus{}
-	if gitea.Status.Backup != nil {
-		status = gitea.Status.Backup.DeepCopy()
-	}
-	status.Bucket = bucket
-	return r.updateBackupStatus(ctx, gitea, status)
-}
-
-// updateBackupStatus sets status.backup. It updates the status of a copy and
-// takes back only the status and resourceVersion, so the rest of the
-// reconcile keeps working from the spec it started with. (A merge patch would
-// leave out status.ready while it's false, which the schema requires.)
-func (r *GiteaReconciler) updateBackupStatus(ctx context.Context, gitea *hyperv1.Gitea, status *hyperv1.GiteaBackupStatus) error {
-	patched := gitea.DeepCopy()
-	patched.Status.Backup = status
-	if err := r.Status().Update(ctx, patched); err != nil {
-		return err
-	}
-	gitea.Status.Backup = status
-	gitea.ResourceVersion = patched.ResourceVersion
+	setBackupBucket(gitea, bucket)
 	return nil
+}
+
+// setBackupBucket records the backup bucket in status.backup.
+func setBackupBucket(gitea *hyperv1.Gitea, bucket string) {
+	if gitea.Status.Backup == nil {
+		gitea.Status.Backup = &hyperv1.GiteaBackupStatus{}
+	}
+	gitea.Status.Backup.Bucket = bucket
 }
 
 // revokeBackupStorage removes Gitea's access to its backup bucket before its
@@ -237,8 +219,8 @@ func (r *GiteaReconciler) scheduleBackups(ctx context.Context, gitea *hyperv1.Gi
 		if err != nil {
 			r.Recorder.Eventf(gitea, nil, corev1.EventTypeWarning, "InvalidSchedule",
 				"BackupSchedule", "spec.backup.schedule %q: %v", spec, err)
-			return 0, r.setCondition(ctx, gitea, conditionBackupScheduled, metav1.ConditionFalse,
-				"InvalidSchedule", err.Error())
+			markGitea(gitea, conditionBackupScheduled, metav1.ConditionFalse, "InvalidSchedule", err.Error())
+			return 0, nil
 		}
 		now := r.now()
 		last := gitea.CreationTimestamp.Time
@@ -252,18 +234,9 @@ func (r *GiteaReconciler) scheduleBackups(ctx context.Context, gitea *hyperv1.Gi
 			status.LastScheduleTime = &metav1.Time{Time: due}
 		}
 		requeue = max(sched.Next(now).Sub(now), time.Second)
-		if !apimeta.IsStatusConditionTrue(gitea.Status.Conditions, conditionBackupScheduled) {
-			if err := r.setCondition(ctx, gitea, conditionBackupScheduled, metav1.ConditionTrue,
-				"Scheduled", "backups run on "+spec); err != nil {
-				return 0, err
-			}
-		}
+		markGitea(gitea, conditionBackupScheduled, metav1.ConditionTrue, "Scheduled", "backups run on "+spec)
 	}
-	if !equalBackupStatus(gitea.Status.Backup, status) {
-		if err := r.updateBackupStatus(ctx, gitea, status); err != nil {
-			return 0, err
-		}
-	}
+	gitea.Status.Backup = status
 	return requeue, nil
 }
 
@@ -375,20 +348,6 @@ func latestCompleted(backups []hyperv1.Backup, status *hyperv1.GiteaBackupStatus
 			return
 		}
 	}
-}
-
-func equalBackupStatus(a, b *hyperv1.GiteaBackupStatus) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	same := func(x, y *metav1.Time) bool {
-		if x == nil || y == nil {
-			return x == y
-		}
-		return x.Equal(y)
-	}
-	return a.Bucket == b.Bucket && a.LastSuccessfulBackup == b.LastSuccessfulBackup &&
-		same(a.LastScheduleTime, b.LastScheduleTime) && same(a.LastSuccessfulTime, b.LastSuccessfulTime)
 }
 
 // minNonZero returns the shorter of two requeue delays, where zero means none.

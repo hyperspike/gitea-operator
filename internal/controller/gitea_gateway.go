@@ -287,12 +287,13 @@ func (r *GiteaReconciler) upsertGateway(ctx context.Context, gitea *hyperv1.Gite
 			return err
 		}
 		meta.RemoveStatusCondition(&gitea.Status.Conditions, conditionGatewayReady)
-		return r.Status().Update(ctx, gitea)
+		return nil
 	}
 
 	if !api.HTTPRoute {
-		return r.setGatewayCondition(ctx, gitea, metav1.ConditionFalse, reasonGatewayAPIMissing,
+		r.setGatewayCondition(gitea, metav1.ConditionFalse, reasonGatewayAPIMissing,
 			"spec.gateway is set but the Gateway API HTTPRoute CRD (gateway.networking.k8s.io/v1) is not installed")
+		return nil
 	}
 
 	// The certificate and backend TLS come first: they are what the routes'
@@ -331,7 +332,8 @@ func (r *GiteaReconciler) upsertGateway(ctx context.Context, gitea *hyperv1.Gite
 		ready.pending(reason, message)
 	}
 	status, reason, message := ready.condition()
-	return r.setGatewayCondition(ctx, gitea, status, reason, message)
+	r.setGatewayCondition(gitea, status, reason, message)
+	return nil
 }
 
 // upsertTCPRoute creates or updates the TCPRoute in the served version and
@@ -384,8 +386,8 @@ func (r *GiteaReconciler) deleteGatewayRoutes(ctx context.Context, gitea *hyperv
 
 // setGatewayCondition sets GatewayReady, with an event when its status or
 // reason changes.
-func (r *GiteaReconciler) setGatewayCondition(ctx context.Context, gitea *hyperv1.Gitea,
-	status metav1.ConditionStatus, reason, message string) error {
+func (r *GiteaReconciler) setGatewayCondition(gitea *hyperv1.Gitea,
+	status metav1.ConditionStatus, reason, message string) {
 	prev := meta.FindStatusCondition(gitea.Status.Conditions, conditionGatewayReady)
 	if prev == nil || prev.Status != status || prev.Reason != reason {
 		eventType := corev1.EventTypeNormal
@@ -394,7 +396,7 @@ func (r *GiteaReconciler) setGatewayCondition(ctx context.Context, gitea *hyperv
 		}
 		r.Recorder.Eventf(gitea, nil, eventType, reason, "GatewayStatus", "%s", message)
 	}
-	return setCondition(ctx, r.Client, gitea, &gitea.Status.Conditions, conditionGatewayReady, status, reason, message)
+	markGitea(gitea, conditionGatewayReady, status, reason, message)
 }
 
 // routeStatus is what routesAccepted needs from an HTTPRoute or TCPRoute.

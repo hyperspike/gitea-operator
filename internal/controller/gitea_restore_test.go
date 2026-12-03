@@ -142,7 +142,7 @@ var _ = Describe("Gitea restore", func() {
 		Expect(sts.Spec.Template.Spec.InitContainers[3].Env).To(ContainElement(HaveField("Name", "GITEA_ADMIN_USERNAME")))
 
 		By("finishing once the pod is up")
-		Expect(r.markRestored(ctx, g)).To(Succeed())
+		r.markRestored(g)
 		Expect(apimeta.IsStatusConditionTrue(g.Status.Conditions, conditionRestored)).To(BeTrue())
 		mock.calls = nil
 		_, err = r.upsertObject(ctx, g)

@@ -27,6 +27,8 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/config"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -64,6 +66,7 @@ var _ = Describe("Referenced secrets", func() {
 		var (
 			cancel   context.CancelFunc
 			requests chan types.NamespacedName
+			mgr      ctrl.Manager
 		)
 		ctx := context.Background()
 		repoKey := types.NamespacedName{Name: repoName, Namespace: DEFAULT}
@@ -96,10 +99,15 @@ var _ = Describe("Referenced secrets", func() {
 
 		BeforeEach(func() {
 			requests = make(chan types.NamespacedName, 100)
-			mgr, err := ctrl.NewManager(cfg, ctrl.Options{
+			var err error
+			// The manager's own cache settings, which keep Secrets without
+			// their data.
+			mgr, err = ctrl.NewManager(cfg, ctrl.Options{
 				Scheme:     k8sClient.Scheme(),
 				Metrics:    metricsserver.Options{BindAddress: "0"},
 				Controller: config.Controller{SkipNameValidation: ptr.To(true)},
+				Cache:      CacheOptions(cache.Options{}),
+				Client:     client.Options{Cache: &client.CacheOptions{DisableFor: UncachedObjects()}},
 			})
 			Expect(err).NotTo(HaveOccurred())
 			b, err := watchSecretRefs(mgr, ctrl.NewControllerManagedBy(mgr), &hyperspikeiov1.MigrateRepo{},
@@ -162,6 +170,20 @@ var _ = Describe("Referenced secrets", func() {
 		It("ignores metadata-only changes", func() {
 			updateSecret(secretName, func(s *corev1.Secret) { s.Labels = map[string]string{"touched": "true"} })
 			Consistently(received, time.Second, 50*time.Millisecond).Should(BeFalse())
+		})
+
+		It("caches Secrets without their data, and reads them from the API server", func() {
+			key := types.NamespacedName{Name: secretName, Namespace: DEFAULT}
+			read := &corev1.Secret{}
+			Expect(mgr.GetClient().Get(ctx, key, read)).To(Succeed())
+			Expect(read.Data).NotTo(BeEmpty())
+			Expect(read.Annotations).NotTo(HaveKey(dataHashAnnotation))
+
+			cached := &corev1.Secret{}
+			Expect(mgr.GetCache().Get(ctx, key, cached)).To(Succeed())
+			Expect(cached.Data).To(BeEmpty())
+			Expect(cached.ManagedFields).To(BeEmpty())
+			Expect(cached.Annotations).To(HaveKeyWithValue(dataHashAnnotation, hashSecretData(read.Data)))
 		})
 
 		It("ignores secrets nothing references", func() {

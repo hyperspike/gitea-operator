@@ -120,9 +120,7 @@ func (r *GiteaReconciler) secretValue(ctx context.Context, ns string, ref *corev
 func (r *GiteaReconciler) mailerConfig(ctx context.Context, gitea *hyperv1.Gitea) (sections map[string]string, err error) {
 	spec := gitea.Spec.SMTP
 	if spec == nil {
-		if meta.RemoveStatusCondition(&gitea.Status.Conditions, conditionMailerReady) {
-			return nil, r.Status().Update(ctx, gitea)
-		}
+		meta.RemoveStatusCondition(&gitea.Status.Conditions, conditionMailerReady)
 		return nil, nil
 	}
 
@@ -144,8 +142,8 @@ func (r *GiteaReconciler) mailerConfig(ctx context.Context, gitea *hyperv1.Gitea
 		if !meta.IsStatusConditionPresentAndEqual(gitea.Status.Conditions, conditionMailerReady, metav1.ConditionFalse) {
 			r.Recorder.Eventf(gitea, nil, corev1.EventTypeWarning, "MailerNotConfigured", "Configure", "%s", msg)
 		}
-		return nil, setCondition(ctx, r.Client, gitea, &gitea.Status.Conditions,
-			conditionMailerReady, metav1.ConditionFalse, "InvalidCredentials", msg)
+		markGitea(gitea, conditionMailerReady, metav1.ConditionFalse, "InvalidCredentials", msg)
+		return nil, nil
 	}
 	if err != nil {
 		return nil, err
@@ -156,6 +154,6 @@ func (r *GiteaReconciler) mailerConfig(ctx context.Context, gitea *hyperv1.Gitea
 		"service": serviceSvc(spec),
 	}
 	msg := fmt.Sprintf("sending mail via %s:%d", spec.Host, smtpPort(spec))
-	return sections, setCondition(ctx, r.Client, gitea, &gitea.Status.Conditions,
-		conditionMailerReady, metav1.ConditionTrue, "Configured", msg)
+	markGitea(gitea, conditionMailerReady, metav1.ConditionTrue, "Configured", msg)
+	return sections, nil
 }

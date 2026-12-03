@@ -32,19 +32,26 @@ const (
 	conditionSynced = "Synced"
 )
 
-// setCondition records a condition on obj's status, writing status only when
-// the condition changed so steady-state reconciles don't generate updates.
+// markCondition records a condition in conditions, stamped with obj's
+// generation, and reports whether it changed. It doesn't write the status.
 // conditions must point into obj's status.
-func setCondition(ctx context.Context, c client.Client, obj client.Object, conditions *[]metav1.Condition,
-	conditionType string, status metav1.ConditionStatus, reason, message string) error {
-	changed := meta.SetStatusCondition(conditions, metav1.Condition{
+func markCondition(obj client.Object, conditions *[]metav1.Condition,
+	conditionType string, status metav1.ConditionStatus, reason, message string) bool {
+	return meta.SetStatusCondition(conditions, metav1.Condition{
 		Type:               conditionType,
 		Status:             status,
 		Reason:             reason,
 		Message:            message,
 		ObservedGeneration: obj.GetGeneration(),
 	})
-	if !changed {
+}
+
+// setCondition records a condition on obj's status, writing status only when
+// the condition changed so steady-state reconciles don't generate updates.
+// conditions must point into obj's status.
+func setCondition(ctx context.Context, c client.Client, obj client.Object, conditions *[]metav1.Condition,
+	conditionType string, status metav1.ConditionStatus, reason, message string) error {
+	if !markCondition(obj, conditions, conditionType, status, reason, message) {
 		return nil
 	}
 	return c.Status().Update(ctx, obj)

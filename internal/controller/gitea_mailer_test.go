@@ -98,19 +98,21 @@ FORCE_TRUST_SERVER_CERT=true`))
 		ref := func(key string) *corev1.SecretKeySelector {
 			return &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: name + "-smtp"}, Key: key}
 		}
+		// withSMTP changes the spec, keeping the status mailerConfig built in
+		// memory, as a reconcile would.
 		withSMTP := func(spec *hyperspikeiov1.SMTPSpec) {
+			status := gitea.Status.DeepCopy()
 			Expect(k8sClient.Get(ctx, key, gitea)).To(Succeed())
 			gitea.Spec.SMTP = spec
 			Expect(k8sClient.Update(ctx, gitea)).To(Succeed())
+			gitea.Status = *status
 		}
 		createSecret := func(data map[string]string) {
 			s := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name + "-smtp", Namespace: DEFAULT}, StringData: data}
 			Expect(k8sClient.Create(ctx, s)).To(Succeed())
 		}
 		mailerCondition := func() *metav1.Condition {
-			live := &hyperspikeiov1.Gitea{}
-			Expect(k8sClient.Get(ctx, key, live)).To(Succeed())
-			return meta.FindStatusCondition(live.Status.Conditions, conditionMailerReady)
+			return meta.FindStatusCondition(gitea.Status.Conditions, conditionMailerReady)
 		}
 		authenticated := &hyperspikeiov1.SMTPSpec{
 			Host: "mail.example.com", From: testFrom, User: ref("user"), Password: ref("password"),

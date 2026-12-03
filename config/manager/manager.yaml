@@ -20,7 +20,9 @@ spec:
   selector:
     matchLabels:
       control-plane: controller-manager
-  replicas: 1
+  # Two replicas with leader election: one reconciles, the other takes over
+  # when it goes away.
+  replicas: 2
   template:
     metadata:
       annotations:
@@ -50,18 +52,14 @@ spec:
       #               - linux
       securityContext:
         runAsNonRoot: true
-        # TODO(user): For common cases that do not require escalating privileges
-        # it is recommended to ensure that all your Pods/Containers are restrictive.
-        # More info: https://kubernetes.io/docs/concepts/security/pod-security-standards/#restricted
-        # Please uncomment the following code if your project does NOT have to work on old Kubernetes
-        # versions < 1.19 or on vendors versions which do NOT support this field by default (i.e. Openshift < 4.11 ).
-        # seccompProfile:
-        #   type: RuntimeDefault
+        # The restricted Pod Security Standard. Needs OpenShift 4.11 or later.
+        seccompProfile:
+          type: RuntimeDefault
       containers:
       - command:
         - /manager
         args:
-          - --leader-elect=false
+          - --leader-elect
           - --health-probe-bind-address=:8081
           # By default the operator watches all namespaces. To restrict it, pass a
           # comma-separated list (the cert-manager namespace is always added):
