@@ -73,7 +73,7 @@ FORCE_TRUST_SERVER_CERT=true`))
 		})
 
 		DescribeTable("rejects values the config format can't hold",
-			func(v string) { Expect(configValue("password", v)).To(MatchError(errSMTPCredentials)) },
+			func(v string) { Expect(configValue("password", v)).To(MatchError(errUserInput)) },
 			Entry("newline", "a\nb"),
 			Entry("carriage return", "a\rb"),
 			Entry("leading space", " ab"),

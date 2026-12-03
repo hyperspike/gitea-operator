@@ -336,7 +336,6 @@ func (r *GiteaReconciler) reconcileGitea(ctx context.Context, gitea *hyperv1.Git
 		NAME=gitea
 		PASSWD=gitea
 		USER=gitea`, */
-		"indexer":    "ISSUE_INDEXER_TYPE=db",
 		"metrics":    metricsSvc(gitea),
 		"queue":      queueSvc(gitea, password),
 		"repository": "ROOT=/data/git/gitea-repositories",
@@ -359,6 +358,23 @@ func (r *GiteaReconciler) reconcileGitea(ctx context.Context, gitea *hyperv1.Git
 		return ctrl.Result{}, err
 	}
 	maps.Copy(inlineConfig, mailer)
+	// spec.indexer and the user's own settings go last, over the
+	// operator's defaults.
+	ok, err := r.userConfig(ctx, gitea, inlineConfig)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if !ok {
+		// The user's settings can't be applied, so the pod keeps the ones
+		// it runs with; the referenced Secrets and the Gitea are watched.
+		// The rest of the reconcile goes on, so a rotated object storage
+		// key still reaches the pod and backups stay scheduled.
+		held, err := r.heldUserConfig(ctx, gitea, inlineConfig)
+		if err != nil || !held {
+			// Without a config yet there's no pod to keep running.
+			return ctrl.Result{RequeueAfter: object.requeue}, err
+		}
+	}
 	if err := r.upsertSecret(ctx, gitea, gitea.Name+"-inline-config", inlineConfig, false); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -425,7 +441,11 @@ func (r *GiteaReconciler) reconcileGitea(ctx context.Context, gitea *hyperv1.Git
 		markReady(gitea, false, reasonAPIUnavailable, "Gitea's API isn't answering: "+err.Error())
 		return ctrl.Result{RequeueAfter: time.Second * 5}, nil
 	}
-	markReady(gitea, true, "Available", "Gitea's API is up")
+	if c := meta.FindStatusCondition(gitea.Status.Conditions, conditionConfigReady); c != nil && c.Status == metav1.ConditionFalse {
+		markReady(gitea, false, reasonConfigInvalid, c.Message)
+	} else {
+		markReady(gitea, true, "Available", "Gitea's API is up")
+	}
 	if err := r.adminToken(ctx, gitea); err != nil {
 		return ctrl.Result{RequeueAfter: time.Second * 5}, nil
 	}
