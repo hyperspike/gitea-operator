@@ -1,0 +1,9 @@
+# Configuration for crd-ref-docs, which `make api-docs` runs to write
+# docs/reference/api.md from the types in api/v1.
+processor:
+  ignoreTypes:
+    - "List$"
+  ignoreFields:
+    - "TypeMeta$"
+render:
+  kubernetesVersion: "1.37"

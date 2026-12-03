@@ -25,8 +25,8 @@ spec:
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
-    - jsonPath: .spec.hostname
-      name: Hostname
+    - jsonPath: .status.host
+      name: Host
       priority: 1
       type: string
     - jsonPath: .spec.rootless
@@ -40,7 +40,10 @@ spec:
     name: v1
     schema:
       openAPIV3Schema:
-        description: Gitea is the Schema for the gitea API
+        description: |-
+          Gitea is a Gitea or Forgejo instance (spec.image picks which), with its
+          database, cache, configuration, ingress or Gateway routes, TLS, object
+          storage and backups.
         properties:
           apiVersion:
             description: |-
@@ -1588,6 +1591,27 @@ spec:
                       type: string
                     description: annotations added to the Ingress.
                     type: object
+                  certificate:
+                    description: |-
+                      certificate requests a cert-manager Certificate for host into the
+                      Secret <name>-ingress-tls, which the Ingress serves. Unset, that Secret
+                      is yours to provide, for example through cert-manager's ingress-shim
+                      annotations. Not used with className openshift-default, whose router
+                      serves its own certificate.
+                    properties:
+                      issuer:
+                        description: |-
+                          issuer is the name of the cert-manager Issuer or ClusterIssuer.
+                          Defaults to spec.certIssuer.
+                        type: string
+                      issuerKind:
+                        description: issuerKind is ClusterIssuer or Issuer. Defaults
+                          to spec.certIssuerType.
+                        enum:
+                        - ClusterIssuer
+                        - Issuer
+                        type: string
+                    type: object
                   className:
                     description: |-
                       className is the IngressClass that serves the Ingress. Defaults to
@@ -2372,8 +2396,10 @@ spec:
                 type: string
               prometheus:
                 default: false
-                description: prometheus creates ServiceMonitors for Gitea and its
-                  database and cache.
+                description: |-
+                  prometheus creates ServiceMonitors for Gitea and its database and cache.
+                  Gitea's /metrics then requires a bearer token, generated into the
+                  Secret <name>-metrics-token, which its ServiceMonitor sends.
                 type: boolean
               prometheusLabels:
                 additionalProperties:
@@ -2673,6 +2699,18 @@ spec:
                       attachments, LFS). Defaults to 50Gi.
                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                     x-kubernetes-int-or-string: true
+                  whenDeleted:
+                    description: |-
+                      whenDeleted says what happens to the Gitea data volume, which holds the
+                      repositories, when the Gitea is deleted. Retain (the default) keeps the
+                      PersistentVolumeClaim, data-<name>-0, for you to delete or reuse: a
+                      Gitea of the same name in the namespace picks it up again. Delete
+                      deletes it with the instance. The database's volumes go with the
+                      database either way.
+                    enum:
+                    - Retain
+                    - Delete
+                    type: string
                 type: object
               tls:
                 default: false
@@ -2904,10 +2942,15 @@ spec:
             x-kubernetes-validations:
             - message: ingress and gateway are mutually exclusive
               rule: '!has(self.gateway) || !has(self.ingress) || (!has(self.ingress.host)
-                && !has(self.ingress.className) && !has(self.ingress.annotations))'
+                && !has(self.ingress.className) && !has(self.ingress.annotations)
+                && !has(self.ingress.certificate))'
             - message: gateway.certificate needs an issuer, or spec.certIssuer to
                 default to
               rule: '!has(self.gateway) || !has(self.gateway.certificate) || has(self.gateway.certificate.issuer)
+                || has(self.certIssuer)'
+            - message: ingress.certificate needs an issuer, or spec.certIssuer to
+                default to
+              rule: '!has(self.ingress) || !has(self.ingress.certificate) || has(self.ingress.certificate.issuer)
                 || has(self.certIssuer)'
             - message: backup needs objectStorage of type s3, gcs or azure
               rule: '!has(self.backup) || (has(self.objectStorage) && has(self.objectStorage.type)
@@ -3025,6 +3068,12 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              host:
+                description: |-
+                  host is the external hostname the instance is served at, from
+                  spec.gateway.host or spec.ingress.host.
+                maxLength: 253
+                type: string
               ready:
                 description: |-
                   ready mirrors the Ready condition.

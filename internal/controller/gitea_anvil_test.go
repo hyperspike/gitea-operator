@@ -76,6 +76,22 @@ var _ = Describe("anvil sidecar", func() {
 		}))
 	})
 
+	It("mounts the admin password into the sidecar, so a changed Secret applies without a restart", func() {
+		Expect(r.upsertGiteaSts(ctx, gitea, "aaaa")).To(Succeed())
+		sts := &appsv1.StatefulSet{}
+		Expect(k8sClient.Get(ctx, key, sts)).To(Succeed())
+		var sidecar *corev1.Container
+		for i := range sts.Spec.Template.Spec.Containers {
+			if sts.Spec.Template.Spec.Containers[i].Name == anvilContainer {
+				sidecar = &sts.Spec.Template.Spec.Containers[i]
+			}
+		}
+		Expect(sidecar).NotTo(BeNil())
+		Expect(sidecar.Env).To(ContainElement(corev1.EnvVar{Name: "GITEA_ADMIN_PASSWORD_FILE", Value: "/etc/anvil/admin/password"}))
+		Expect(sidecar.VolumeMounts).To(ContainElement(corev1.VolumeMount{Name: "admin", MountPath: "/etc/anvil/admin", ReadOnly: true}))
+		Expect(sts.Spec.Template.Spec.Volumes).To(ContainElement(HaveField("VolumeSource.Secret.SecretName", name+"-admin")))
+	})
+
 	It("brings a Role from an earlier release up to date", func() {
 		Expect(r.upsertGiteaRole(ctx, gitea)).To(Succeed())
 		role := &rbacv1.Role{}

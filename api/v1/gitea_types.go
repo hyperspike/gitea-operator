@@ -24,9 +24,10 @@ import (
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 )
 
-// GiteaSpec defines the desired state of Gitea
-// +kubebuilder:validation:XValidation:rule="!has(self.gateway) || !has(self.ingress) || (!has(self.ingress.host) && !has(self.ingress.className) && !has(self.ingress.annotations))",message="ingress and gateway are mutually exclusive"
+// GiteaSpec is the desired state of a Gitea or Forgejo instance.
+// +kubebuilder:validation:XValidation:rule="!has(self.gateway) || !has(self.ingress) || (!has(self.ingress.host) && !has(self.ingress.className) && !has(self.ingress.annotations) && !has(self.ingress.certificate))",message="ingress and gateway are mutually exclusive"
 // +kubebuilder:validation:XValidation:rule="!has(self.gateway) || !has(self.gateway.certificate) || has(self.gateway.certificate.issuer) || has(self.certIssuer)",message="gateway.certificate needs an issuer, or spec.certIssuer to default to"
+// +kubebuilder:validation:XValidation:rule="!has(self.ingress) || !has(self.ingress.certificate) || has(self.ingress.certificate.issuer) || has(self.certIssuer)",message="ingress.certificate needs an issuer, or spec.certIssuer to default to"
 // +kubebuilder:validation:XValidation:rule="!has(self.backup) || (has(self.objectStorage) && has(self.objectStorage.type) && self.objectStorage.type in ['s3', 'gcs', 'azure'])",message="backup needs objectStorage of type s3, gcs or azure"
 // +kubebuilder:validation:XValidation:rule="!has(self.restore) || (has(self.objectStorage) && has(self.objectStorage.type) && self.objectStorage.type in ['s3', 'gcs', 'azure'])",message="restore needs objectStorage of type s3, gcs or azure"
 // +kubebuilder:validation:XValidation:rule="!has(self.restore) || !has(self.restore.source) || (has(self.objectStorage) && self.restore.source.type == self.objectStorage.type)",message="restore.source must be in the instance's objectStorage type"
@@ -183,6 +184,8 @@ type GiteaSpec struct {
 	Rootless bool `json:"rootless,omitempty"`
 
 	// prometheus creates ServiceMonitors for Gitea and its database and cache.
+	// Gitea's /metrics then requires a bearer token, generated into the
+	// Secret <name>-metrics-token, which its ServiceMonitor sends.
 	// +kubebuilder:default:=false
 	// +optional
 	Prometheus bool `json:"prometheus,omitempty"`
@@ -362,7 +365,27 @@ type GiteaStorageSpec struct {
 	// to 15Gi.
 	// +optional
 	DatabaseSize *resource.Quantity `json:"databaseSize,omitempty"`
+
+	// whenDeleted says what happens to the Gitea data volume, which holds the
+	// repositories, when the Gitea is deleted. Retain (the default) keeps the
+	// PersistentVolumeClaim, data-<name>-0, for you to delete or reuse: a
+	// Gitea of the same name in the namespace picks it up again. Delete
+	// deletes it with the instance. The database's volumes go with the
+	// database either way.
+	// +kubebuilder:validation:Enum=Retain;Delete
+	// +optional
+	WhenDeleted VolumeDeletePolicy `json:"whenDeleted,omitempty"`
 }
+
+// VolumeDeletePolicy says whether a volume is kept or deleted with its owner.
+type VolumeDeletePolicy string
+
+const (
+	// VolumeRetain keeps the volume.
+	VolumeRetain VolumeDeletePolicy = "Retain"
+	// VolumeDelete deletes the volume.
+	VolumeDelete VolumeDeletePolicy = "Delete"
+)
 
 // Counting the keys zalando takes keeps the rules within CEL's cost budget,
 // which iterating the unbounded resource maps exceeds.
@@ -637,7 +660,7 @@ type GatewaySpec struct {
 	// namespaces the operator creates a ReferenceGrant allowing it. Unset,
 	// the listener's certificate is the Gateway owner's to provide.
 	// +optional
-	Certificate *GatewayCertificateSpec `json:"certificate,omitempty"`
+	Certificate *CertificateIssuerSpec `json:"certificate,omitempty"`
 
 	// ssh exposes git-over-SSH through a TCPRoute, an alternative to
 	// externalSSH. It needs the TCPRoute CRD (standard channel from Gateway
@@ -646,10 +669,11 @@ type GatewaySpec struct {
 	SSH *GatewaySSHSpec `json:"ssh,omitempty"`
 }
 
-// GatewayCertificateSpec selects the cert-manager issuer of the Gateway
-// listener's certificate. It is usually a public issuer such as ACME, unlike
-// spec.certIssuer, which signs Gitea's in-cluster certificate.
-type GatewayCertificateSpec struct {
+// CertificateIssuerSpec selects the cert-manager issuer of the public
+// certificate for spec.ingress or the Gateway listener. It is usually a
+// public issuer such as ACME, unlike spec.certIssuer, which signs Gitea's
+// in-cluster certificate.
+type CertificateIssuerSpec struct {
 	// issuer is the name of the cert-manager Issuer or ClusterIssuer.
 	// Defaults to spec.certIssuer.
 	// +optional
@@ -692,6 +716,14 @@ type IngressSpec struct {
 	// +optional
 	Annotations map[string]string `json:"annotations,omitempty"`
 
+	// certificate requests a cert-manager Certificate for host into the
+	// Secret <name>-ingress-tls, which the Ingress serves. Unset, that Secret
+	// is yours to provide, for example through cert-manager's ingress-shim
+	// annotations. Not used with className openshift-default, whose router
+	// serves its own certificate.
+	// +optional
+	Certificate *CertificateIssuerSpec `json:"certificate,omitempty"`
+
 	// className is the IngressClass that serves the Ingress. Defaults to
 	// "nginx". With "openshift-default", the OpenShift router serves it as
 	// an edge Route with the router's default certificate: the TLS section
@@ -702,7 +734,7 @@ type IngressSpec struct {
 	ClassName string `json:"className,omitempty"`
 }
 
-// GiteaStatus defines the observed state of Gitea
+// GiteaStatus is the observed state of a Gitea instance.
 type GiteaStatus struct {
 	// conditions report the instance's state. "Ready" is True once Gitea's
 	// API answers; DatabaseReady, CacheReady and InstanceReady report the
@@ -721,6 +753,12 @@ type GiteaStatus struct {
 	// backup reports the instance's backups.
 	// +optional
 	Backup *GiteaBackupStatus `json:"backup,omitempty"`
+
+	// host is the external hostname the instance is served at, from
+	// spec.gateway.host or spec.ingress.host.
+	// +kubebuilder:validation:MaxLength=253
+	// +optional
+	Host string `json:"host,omitempty"`
 }
 
 // GiteaBackupStatus reports a Gitea's backups.
@@ -745,11 +783,13 @@ type GiteaBackupStatus struct {
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 
-// Gitea is the Schema for the gitea API
+// Gitea is a Gitea or Forgejo instance (spec.image picks which), with its
+// database, cache, configuration, ingress or Gateway routes, TLS, object
+// storage and backups.
 // +kubebuilder:printcolumn:name="Ready",type="string",JSONPath=`.status.conditions[?(@.type=="Ready")].status`
 // +kubebuilder:printcolumn:name="Reason",type="string",priority=1,JSONPath=`.status.conditions[?(@.type=="Ready")].reason`
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp"
-// +kubebuilder:printcolumn:name="Hostname",type="string",priority=1,JSONPath=".spec.hostname"
+// +kubebuilder:printcolumn:name="Host",type="string",priority=1,JSONPath=".status.host"
 // +kubebuilder:printcolumn:name="Rootless",type="boolean",priority=1,JSONPath=".spec.rootless"
 // +kubebuilder:printcolumn:name="Image",type="string",priority=1,JSONPath=".spec.image"
 type Gitea struct {
@@ -768,7 +808,7 @@ type Gitea struct {
 
 // +kubebuilder:object:root=true
 
-// GiteaList contains a list of Gitea
+// GiteaList is a list of Gitea instances.
 type GiteaList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`

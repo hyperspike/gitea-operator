@@ -221,6 +221,7 @@ func (r *GiteaReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 func (r *GiteaReconciler) reconcileGitea(ctx context.Context, gitea *hyperv1.Gitea) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
 	r.markForgeVersion(gitea)
+	gitea.Status.Host = statusHost(gitea)
 	if !r.postgresServed(gitea) {
 		msg := fmt.Sprintf("spec.postgres.provider is %q, but its operator's CRD isn't installed", postgresProvider(gitea))
 		if c := meta.FindStatusCondition(gitea.Status.Conditions, conditionDatabaseReady); c == nil || c.Reason != reasonPostgresOperatorMissing {
@@ -267,6 +268,9 @@ func (r *GiteaReconciler) reconcileGitea(ctx context.Context, gitea *hyperv1.Git
 		}
 		markGitea(gitea, conditionCacheReady, metav1.ConditionTrue, "Running", "valkey ready")
 	} else {
+		if err := r.deleteValkey(ctx, gitea); err != nil {
+			return ctrl.Result{}, err
+		}
 		meta.RemoveStatusCondition(&gitea.Status.Conditions, conditionCacheReady)
 	}
 	pgUp, pgControlled, err := r.pgRunning(ctx, gitea)
@@ -329,6 +333,10 @@ func (r *GiteaReconciler) reconcileGitea(ctx context.Context, gitea *hyperv1.Git
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+	metricsToken, err := r.metricsToken(ctx, gitea)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
 	inlineConfig := map[string]string{
 		"_generals_": "",
 		"cache":      cacheSvc(gitea, password),
@@ -337,7 +345,7 @@ func (r *GiteaReconciler) reconcileGitea(ctx context.Context, gitea *hyperv1.Git
 		NAME=gitea
 		PASSWD=gitea
 		USER=gitea`, */
-		"metrics":    metricsSvc(gitea),
+		"metrics":    metricsSvc(gitea, metricsToken),
 		"queue":      queueSvc(gitea, password),
 		"repository": "ROOT=/data/git/gitea-repositories",
 		"security":   "INSTALL_LOCK=true",
@@ -412,6 +420,9 @@ func (r *GiteaReconciler) reconcileGitea(ctx context.Context, gitea *hyperv1.Git
 		return ctrl.Result{}, err
 	}
 	if err := r.upsertPDB(ctx, gitea); err != nil {
+		return ctrl.Result{}, err
+	}
+	if err := r.reconcileIngressCertificate(ctx, gitea); err != nil {
 		return ctrl.Result{}, err
 	}
 	if err := r.upsertGiteaIngress(ctx, gitea); err != nil {
@@ -725,6 +736,31 @@ func (r *GiteaReconciler) upsertValkey(ctx context.Context, gitea *hyperv1.Gitea
 	return nil
 }
 
+// deleteValkey deletes the Valkey cluster the Gitea created, once
+// spec.valkey is off: the same reconcile moves Gitea's cache, sessions and
+// queues back to memory and the database, rolling the pod. A Valkey the
+// Gitea doesn't control is left alone, as is a cluster without the Valkey
+// operator's CRD.
+func (r *GiteaReconciler) deleteValkey(ctx context.Context, gitea *hyperv1.Gitea) error {
+	vk := &valkeyv1.Valkey{}
+	err := r.Get(ctx, types.NamespacedName{Name: gitea.Name + "-valkey", Namespace: gitea.Namespace}, vk)
+	if errors.IsNotFound(err) || meta.IsNoMatchError(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !metav1.IsControlledBy(vk, gitea) || vk.DeletionTimestamp != nil {
+		return nil
+	}
+	if err := r.Delete(ctx, vk); client.IgnoreNotFound(err) != nil {
+		return err
+	}
+	r.Recorder.Eventf(gitea, vk, corev1.EventTypeNormal, "Deleted",
+		"CacheDelete", "Valkey %s deleted, since spec.valkey is off", vk.Name)
+	return nil
+}
+
 // }}}
 
 // valkeyRunning - check the valkey CR for state {{{
@@ -844,14 +880,50 @@ CONN_STR=rediss+cluster://:` + password + "@" + gitea.Name + "-valkey." + gitea.
 	return queue
 }
 
-func metricsSvc(gitea *hyperv1.Gitea) string {
+// metricsSvc renders the [metrics] section. Gitea serves /metrics to anyone
+// without a TOKEN, and its HTTP port is the one the Ingress and routes
+// expose, so the endpoint always requires the token.
+func metricsSvc(gitea *hyperv1.Gitea, token string) string {
 	metrics := "ENABLED=false"
 	if gitea.Spec.Prometheus {
 		metrics = `ENABLED=true
 ENABLED_ISSUE_BY_REPOSITORY=true
-ENABLED_ISSUE_BY_LABEL=false`
+ENABLED_ISSUE_BY_LABEL=false
+TOKEN=` + token
 	}
 	return metrics
+}
+
+// metricsTokenSecret names the Secret holding the bearer token Prometheus
+// scrapes Gitea's /metrics with.
+func metricsTokenSecret(gitea *hyperv1.Gitea) string {
+	return gitea.Name + "-metrics-token"
+}
+
+// metricsTokenKey is the key of the token in metricsTokenSecret.
+const metricsTokenKey = "token"
+
+// metricsToken returns the token /metrics requires, creating its Secret the
+// first time. It is "" without spec.prometheus, when metrics are off.
+func (r *GiteaReconciler) metricsToken(ctx context.Context, gitea *hyperv1.Gitea) (string, error) {
+	if !gitea.Spec.Prometheus {
+		return "", nil
+	}
+	token, err := randString(32)
+	if err != nil {
+		return "", err
+	}
+	if err := r.upsertSecret(ctx, gitea, metricsTokenSecret(gitea), map[string]string{metricsTokenKey: token}, true); err != nil {
+		return "", err
+	}
+	secret := &corev1.Secret{}
+	if err := r.Get(ctx, types.NamespacedName{Name: metricsTokenSecret(gitea), Namespace: gitea.Namespace}, secret); err != nil {
+		return "", err
+	}
+	if v := string(secret.Data[metricsTokenKey]); v != "" {
+		return v, nil
+	}
+	return "", fmt.Errorf("secret %s has no %s", metricsTokenSecret(gitea), metricsTokenKey)
 }
 
 func (r *GiteaReconciler) getValkeyPassword(ctx context.Context, gitea *hyperv1.Gitea) (string, error) {
@@ -1228,6 +1300,13 @@ func (r *GiteaReconciler) upsertServiceMonitor(ctx context.Context, gitea *hyper
 			},
 		},
 	}
+	sm.Spec.Endpoints[0].Authorization = &monitoringv1.SafeAuthorization{
+		Type: "Bearer",
+		Credentials: &corev1.SecretKeySelector{
+			LocalObjectReference: corev1.LocalObjectReference{Name: metricsTokenSecret(gitea)},
+			Key:                  metricsTokenKey,
+		},
+	}
 	if gitea.Spec.TLS {
 		scheme := monitoringv1.SchemeHTTPS
 		sm.Spec.Endpoints[0].Scheme = &scheme
@@ -1240,7 +1319,8 @@ func (r *GiteaReconciler) upsertServiceMonitor(ctx context.Context, gitea *hyper
 	if err := controllerutil.SetControllerReference(gitea, sm, r.Scheme); err != nil {
 		return err
 	}
-	err := r.Get(ctx, types.NamespacedName{Name: gitea.Name, Namespace: gitea.Namespace}, sm)
+	existing := &monitoringv1.ServiceMonitor{}
+	err := r.Get(ctx, types.NamespacedName{Name: gitea.Name, Namespace: gitea.Namespace}, existing)
 	if err != nil && errors.IsNotFound(err) {
 		if err := r.Create(ctx, sm); err != nil {
 			logger.Error(err, "failed to create servicemonitor")
@@ -1248,9 +1328,28 @@ func (r *GiteaReconciler) upsertServiceMonitor(ctx context.Context, gitea *hyper
 		}
 		r.Recorder.Eventf(gitea, sm, corev1.EventTypeNormal, "Creating",
 			"ServiceMonitorCreate", "ServiceMonitor %s is being created", gitea.Name)
-	} else {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
+	// Earlier releases created the ServiceMonitor without the token, and
+	// never updated it; bring its endpoints and labels in line.
+	if equality.Semantic.DeepEqual(existing.Spec.Endpoints, sm.Spec.Endpoints) &&
+		equality.Semantic.DeepEqual(existing.Spec.Selector, sm.Spec.Selector) &&
+		equality.Semantic.DeepEqual(existing.Labels, sm.Labels) {
+		return nil
+	}
+	base := existing.DeepCopy()
+	existing.Labels = sm.Labels
+	existing.Spec.Selector = sm.Spec.Selector
+	existing.Spec.Endpoints = sm.Spec.Endpoints
+	if err := r.Patch(ctx, existing, client.MergeFrom(base)); err != nil {
+		logger.Error(err, "failed to update servicemonitor")
+		return err
+	}
+	r.Recorder.Eventf(gitea, existing, corev1.EventTypeNormal, "Updated",
+		"ServiceMonitorUpdate", "ServiceMonitor %s updated", gitea.Name)
 	return nil
 }
 
@@ -1350,10 +1449,10 @@ func (r *GiteaReconciler) upsertMetricsServicePG(ctx context.Context, gitea *hyp
 	l["app.kubernetes.io/component"] = Metrics
 	l["app.kubernetes.io/app"] = "postgres"
 
-	dbLabels := map[string]string{
-		"application": "spilo",
-		"team":        gitea.Name,
-	}
+	// Zalando's pods run the postgres-exporter sidecar the operator adds;
+	// CloudNativePG's instances serve their own exporter. Both name the port
+	// "metrics".
+	dbLabels, _ := databasePods(gitea)
 	svc := &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      gitea.Name + "-db-metrics",
@@ -1377,7 +1476,8 @@ func (r *GiteaReconciler) upsertMetricsServicePG(ctx context.Context, gitea *hyp
 	if err := controllerutil.SetControllerReference(gitea, svc, r.Scheme); err != nil {
 		return err
 	}
-	err := r.Get(ctx, types.NamespacedName{Name: gitea.Name + "-db-metrics", Namespace: gitea.Namespace}, svc)
+	existing := &corev1.Service{}
+	err := r.Get(ctx, types.NamespacedName{Name: gitea.Name + "-db-metrics", Namespace: gitea.Namespace}, existing)
 	if err != nil && errors.IsNotFound(err) {
 		if err := r.Create(ctx, svc); err != nil {
 			logger.Error(err, "failed to create metrics service")
@@ -1385,9 +1485,23 @@ func (r *GiteaReconciler) upsertMetricsServicePG(ctx context.Context, gitea *hyp
 		}
 		r.Recorder.Eventf(gitea, svc, corev1.EventTypeNormal, "Creating",
 			"MetricsServiceCreate", "Metrics Service %s is being created", gitea.Name+"-db-metrics")
-	} else {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
+	// Earlier releases selected Zalando's pods whatever the provider.
+	if equality.Semantic.DeepEqual(existing.Spec.Selector, svc.Spec.Selector) {
+		return nil
+	}
+	base := existing.DeepCopy()
+	existing.Spec.Selector = svc.Spec.Selector
+	if err := r.Patch(ctx, existing, client.MergeFrom(base)); err != nil {
+		logger.Error(err, "failed to update metrics service")
+		return err
+	}
+	r.Recorder.Eventf(gitea, existing, corev1.EventTypeNormal, "Updated",
+		"MetricsServiceUpdate", "Metrics Service %s updated", gitea.Name+"-db-metrics")
 	return nil
 }
 
@@ -1516,6 +1630,13 @@ func (r *GiteaReconciler) upsertSecret(ctx context.Context, gitea *hyperv1.Gitea
 		"SecretUpdate", "Secret %s updated", name)
 	return nil
 }
+
+// adminVolume mounts the admin's password into the anvil sidecar, at
+// adminMountPath.
+const (
+	adminVolume    = "admin"
+	adminMountPath = "/etc/anvil/admin"
+)
 
 // dataVolume is the name of the persistent volume Gitea and the runners
 // keep their state on.
@@ -1786,6 +1907,7 @@ func (r *GiteaReconciler) upsertGiteaSts(ctx context.Context, gitea *hyperv1.Git
 			Selector: &metav1.LabelSelector{
 				MatchLabels: labels(gitea.Name),
 			},
+			PersistentVolumeClaimRetentionPolicy: giteaVolumeRetention(gitea),
 			VolumeClaimTemplates: []corev1.PersistentVolumeClaim{
 				{
 					ObjectMeta: metav1.ObjectMeta{
@@ -1959,7 +2081,22 @@ func (r *GiteaReconciler) upsertGiteaSts(ctx context.Context, gitea *hyperv1.Git
 	inits := sts.Spec.Template.Spec.InitContainers
 	configure := containerNamed(inits, configureContainer)
 	configure.Env = append(configure.Env, admins...)
-	sts.Spec.Template.Spec.Containers[1].Env = append(sts.Spec.Template.Spec.Containers[1].Env, admins...)
+	// The sidecar keeps the admin's password matching the Secret. It reads
+	// it from a mount, which the kubelet updates in place, so changing the
+	// Secret applies without rolling the pod; the env var is the fallback.
+	anvil := &sts.Spec.Template.Spec.Containers[1]
+	anvil.Env = append(anvil.Env, admins...)
+	anvil.Env = append(anvil.Env, corev1.EnvVar{Name: "GITEA_ADMIN_PASSWORD_FILE", Value: adminMountPath + "/" + PASSWORD})
+	anvil.VolumeMounts = append(anvil.VolumeMounts, corev1.VolumeMount{Name: adminVolume, MountPath: adminMountPath, ReadOnly: true})
+	sts.Spec.Template.Spec.Volumes = append(sts.Spec.Template.Spec.Volumes, corev1.Volume{
+		Name: adminVolume,
+		VolumeSource: corev1.VolumeSource{
+			Secret: &corev1.SecretVolumeSource{
+				SecretName: gitea.Name + "-admin",
+				Items:      []corev1.KeyToPath{{Key: PASSWORD, Path: PASSWORD}},
+			},
+		},
+	})
 	if gitea.Spec.TLS {
 		sts.Spec.Template.Spec.Volumes = append(sts.Spec.Template.Spec.Volumes, corev1.Volume{
 			Name: TLS,
@@ -2131,16 +2268,31 @@ func (r *GiteaReconciler) upsertGiteaSts(ctx context.Context, gitea *hyperv1.Git
 		types.NamespacedName{Name: statefulSetPVC(dataVolume, gitea.Name, 0), Namespace: gitea.Namespace}, disk); err != nil {
 		return err
 	}
-	if !templateChanged(&existing.Spec.Template, &sts.Spec.Template) {
+	retentionChanged := !equality.Semantic.DeepEqual(existing.Spec.PersistentVolumeClaimRetentionPolicy,
+		sts.Spec.PersistentVolumeClaimRetentionPolicy)
+	templateDiffers := templateChanged(&existing.Spec.Template, &sts.Spec.Template)
+	if !retentionChanged && !templateDiffers {
 		return nil
 	}
+	existing.Spec.PersistentVolumeClaimRetentionPolicy = sts.Spec.PersistentVolumeClaimRetentionPolicy
 	existing.Spec.Template = sts.Spec.Template
 	if err := r.Update(ctx, existing); err != nil {
 		return err
 	}
-	r.Recorder.Eventf(gitea, nil, corev1.EventTypeNormal, "Updated",
-		"StatefulSetUpdate", "StatefulSet %s pod template updated", gitea.Name)
+	if templateDiffers {
+		r.Recorder.Eventf(gitea, nil, corev1.EventTypeNormal, "Updated",
+			"StatefulSetUpdate", "StatefulSet %s pod template updated", gitea.Name)
+	}
 	return nil
+}
+
+// statusHost is the external hostname status.host reports: the Gateway's or
+// the Ingress's host, or "" when neither sets one.
+func statusHost(gitea *hyperv1.Gitea) string {
+	if gitea.Spec.Gateway != nil {
+		return gitea.Spec.Gateway.Host
+	}
+	return gitea.Spec.Ingress.Host
 }
 
 // openShiftIngressClass is the IngressClass the OpenShift router turns into
@@ -2169,7 +2321,7 @@ func giteaIngress(gitea *hyperv1.Gitea) *netv1.Ingress {
 	if gitea.Spec.TLS {
 		annotations["nginx.ingress.kubernetes.io/backend-protocol"] = "HTTPS"
 	}
-	ingressTLS := []netv1.IngressTLS{{Hosts: []string{hostname}, SecretName: gitea.Name + "-ingress-tls"}}
+	ingressTLS := []netv1.IngressTLS{{Hosts: []string{hostname}, SecretName: ingressCertName(gitea)}}
 	if className == openShiftIngressClass {
 		// Nothing creates <gitea>-ingress-tls on OpenShift, and the router
 		// skips an Ingress whose TLS Secret is missing. Without a TLS section
@@ -2269,6 +2421,36 @@ func (r *GiteaReconciler) upsertGiteaIngress(ctx context.Context, gitea *hyperv1
 	r.Recorder.Eventf(gitea, nil, corev1.EventTypeNormal, "Updated",
 		"IngressUpdate", "Ingress %s updated", gitea.Name)
 	return nil
+}
+
+// ingressCertName names the Secret the Ingress serves TLS from, and the
+// Certificate spec.ingress.certificate writes it with.
+func ingressCertName(gitea *hyperv1.Gitea) string {
+	return gitea.Name + "-ingress-tls"
+}
+
+// reconcileIngressCertificate requests the Ingress's Certificate with
+// spec.ingress.certificate, and deletes the one it requested otherwise. A
+// Certificate cert-manager's ingress-shim made from the Ingress's
+// annotations is the Ingress's, not the Gitea's, so it's left alone.
+func (r *GiteaReconciler) reconcileIngressCertificate(ctx context.Context, gitea *hyperv1.Gitea) error {
+	cert := &certv1.Certificate{ObjectMeta: metav1.ObjectMeta{Name: ingressCertName(gitea), Namespace: gitea.Namespace}}
+	c := gitea.Spec.Ingress.Certificate
+	if gitea.Spec.Gateway != nil || c == nil || gitea.Spec.Ingress.ClassName == openShiftIngressClass {
+		return r.deleteControlled(ctx, gitea, cert, "Certificate")
+	}
+	host := gitea.Spec.Ingress.Host
+	if host == "" {
+		host = externalHost(gitea)
+	}
+	spec := publicCertificateSpec(gitea, c, host, ingressCertName(gitea))
+	err := r.upsertOwned(ctx, gitea, cert, "Certificate", nil, func() { cert.Spec = spec })
+	if meta.IsNoMatchError(err) {
+		r.Recorder.Eventf(gitea, nil, corev1.EventTypeWarning, "CertManagerMissing", "Reconcile",
+			"spec.ingress.certificate is set but cert-manager's Certificate CRD is not installed")
+		return nil
+	}
+	return err
 }
 
 // deleteGiteaIngress deletes the Ingress the operator created, if any.

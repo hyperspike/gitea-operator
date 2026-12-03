@@ -396,7 +396,11 @@ func (r *orgSync) listTeams(orgName string) ([]*g.Team, error) {
 	}
 }
 
-// reconcileTeams applies spec.teams and deletes teams that aren't declared.
+// reconcileTeams applies spec.teams, and deletes the teams the operator
+// managed that the spec no longer declares. Teams created in the forge,
+// which were never in the spec, are left alone. status.teams records the
+// declared teams, so a team that already existed when the spec declared it
+// is managed from then on.
 // It returns a description of each problem that needs a change outside the
 // org to resolve (such as a member that doesn't exist yet); err is reserved
 // for failures worth retrying.
@@ -428,16 +432,35 @@ func (r *orgSync) reconcileTeams(ctx context.Context, org *hyperv1.Org, mapped g
 	for _, t := range org.Spec.Teams {
 		declared[t.Name] = true
 	}
-	for _, t := range teams {
+	managed := make([]string, 0, len(declared))
+	for name := range declared {
+		if name != giteaOwnersTeam {
+			managed = append(managed, name)
+		}
+	}
+	var deleteErr error
+	for _, name := range org.Status.Teams {
+		t := existing[name]
 		// Gitea creates and depends on the Owners team (e.g. repo migrations
 		// fail without it), and it can't be recreated through the API.
-		if declared[t.Name] || t.Name == giteaOwnersTeam {
+		if declared[name] || name == giteaOwnersTeam {
+			continue
+		}
+		if t == nil {
 			continue
 		}
 		if _, err := r.h.DeleteTeam(t.ID); err != nil {
-			return problems, fmt.Errorf("deleting team %q: %w", t.Name, err)
+			// Still managed: the next reconcile retries.
+			managed = append(managed, name)
+			deleteErr = errors.Join(deleteErr, fmt.Errorf("deleting team %q: %w", name, err))
+			continue
 		}
-		r.Recorder.Eventf(org, nil, corev1.EventTypeNormal, "TeamDeleted", "Delete", "deleted team %s, which is not in spec.teams", t.Name)
+		r.Recorder.Eventf(org, nil, corev1.EventTypeNormal, "TeamDeleted", "Delete", "deleted team %s, which spec.teams no longer declares", name)
+	}
+	slices.Sort(managed)
+	org.Status.Teams = managed
+	if deleteErr != nil {
+		return problems, deleteErr
 	}
 	return problems, nil
 }

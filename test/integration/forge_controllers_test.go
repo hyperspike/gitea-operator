@@ -21,6 +21,7 @@ package integration
 import (
 	"context"
 	"net/http"
+	"slices"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -393,18 +394,27 @@ var _ = Describe("Forge controllers", func() {
 					Expect(findTeam(reviewers).UnitsMap).To(HaveKeyWithValue("repo.code", "write"))
 				})
 
-				It("removes a team the spec doesn't declare, but never Owners", func() {
+				It("deletes a team the spec drops, but not one made in the forge, or Owners", func() {
 					_, _, err := api.CreateTeam(orgName, g.CreateTeamOption{
-						Name: "rogue", Permission: g.AccessModeRead, Units: []g.RepoUnitType{g.RepoUnitCode},
+						Name: "made-by-hand", Permission: g.AccessModeRead, Units: []g.RepoUnitType{g.RepoUnitCode},
 					})
 					Expect(err).NotTo(HaveOccurred())
 
 					mustReconcile(ctx, orgs, key(orgName))
+					Expect(findTeam("made-by-hand")).NotTo(BeNil())
 
-					Expect(findTeam("rogue")).To(BeNil())
+					updateOrg(func(o *hyperv1.Org) {
+						o.Spec.Teams = slices.DeleteFunc(o.Spec.Teams, func(t hyperv1.Team) bool { return t.Name == reviewers })
+					})
+
+					Expect(findTeam(reviewers)).To(BeNil())
+					Expect(findTeam("made-by-hand")).NotTo(BeNil())
 					Expect(findTeam("Owners")).NotTo(BeNil())
 					Expect(findTeam(teamName)).NotTo(BeNil())
-					Expect(findTeam(reviewers)).NotTo(BeNil())
+
+					org := &hyperv1.Org{}
+					Expect(k8sClient.Get(ctx, key(orgName), org)).To(Succeed())
+					Expect(org.Status.Teams).To(Equal([]string{teamName}))
 				})
 			})
 

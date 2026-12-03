@@ -184,6 +184,16 @@ helm-chart: manifests kustomize kubebuilder ## Regenerate the Helm chart in dist
 	$(KUBEBUILDER) edit --plugins=helm/v2-alpha --manifests=dist/chart-manifests.yaml
 	hack/helm-chart-patch.sh $(HELM_CHART_DIR)
 
+.PHONY: api-docs
+api-docs: crd-ref-docs ## Regenerate the API reference in docs/reference/api.md from api/v1.
+	$Q$(CRD_REF_DOCS) --source-path=./api/v1 --config=hack/crd-ref-docs/config.yaml \
+		--templates-dir=hack/crd-ref-docs/templates --renderer=markdown \
+		--output-path=docs/reference/api.md
+
+.PHONY: docs-diagrams
+docs-diagrams: ## Regenerate docs/img/*.drawio and their PNGs (needs the draw.io desktop app, or DRAWIO=<path>).
+	$Qpython3 hack/diagrams/generate.py
+
 .PHONY: helm-lint
 helm-lint: helm ## Lint the Helm chart and render it with every option on.
 	$(HELM) lint $(HELM_CHART_DIR)
@@ -316,6 +326,7 @@ GOLANGCI_LINT = $(LOCALBIN)/golangci-lint-$(GOLANGCI_LINT_VERSION)-custom
 GOSEC ?= $(LOCALBIN)/gosec-$(GOSEC_VERSION)
 HELM ?= $(LOCALBIN)/helm-$(HELM_VERSION)
 KUBEBUILDER ?= $(LOCALBIN)/kubebuilder-$(KUBEBUILDER_VERSION)
+CRD_REF_DOCS ?= $(LOCALBIN)/crd-ref-docs-$(CRD_REF_DOCS_VERSION)
 
 ## Tool Versions
 KUSTOMIZE_VERSION ?= v5.8.3
@@ -325,6 +336,7 @@ GOLANGCI_LINT_VERSION ?= v2.15.0
 GOSEC_VERSION ?= v2.30.0
 HELM_VERSION ?= v4.3.2
 KUBEBUILDER_VERSION ?= v4.16.0
+CRD_REF_DOCS_VERSION ?= v0.3.0
 
 .PHONY: kustomize
 kustomize: $(KUSTOMIZE) ## Download kustomize locally if necessary.
@@ -360,6 +372,11 @@ $(HELM): $(LOCALBIN)
 kubebuilder: $(KUBEBUILDER) ## Download kubebuilder locally if necessary.
 $(KUBEBUILDER): $(LOCALBIN)
 	$(call go-install-tool,$(KUBEBUILDER),sigs.k8s.io/kubebuilder/v4,$(KUBEBUILDER_VERSION))
+
+.PHONY: crd-ref-docs
+crd-ref-docs: $(CRD_REF_DOCS) ## Download crd-ref-docs locally if necessary.
+$(CRD_REF_DOCS): $(LOCALBIN)
+	$(call go-install-tool,$(CRD_REF_DOCS),github.com/elastic/crd-ref-docs,$(CRD_REF_DOCS_VERSION))
 
 .PHONY: gosec
 gosec: $(GOSEC) ## Download gosec locally if necessary.

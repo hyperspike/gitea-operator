@@ -31,7 +31,9 @@ spec:
     name: v1
     schema:
       openAPIV3Schema:
-        description: Org is the Schema for the orgs API
+        description: |-
+          Org is an organization in a Gitea instance, with its teams, webhooks and
+          Actions settings. Deleting it deletes the organization.
         properties:
           apiVersion:
             description: |-
@@ -182,7 +184,9 @@ spec:
                 pattern: ^[a-zA-Z0-9_.-]+$
                 type: string
               teams:
-                description: teams in the organization.
+                description: |-
+                  teams in the organization. Removing a team from the list deletes it;
+                  teams created in the forge, outside the spec, are left alone.
                 items:
                   properties:
                     createOrgRepo:
@@ -491,6 +495,17 @@ spec:
                   It is deprecated in favour of the Ready condition: it is still set,
                   and will be removed in a later release.
                 type: boolean
+              teams:
+                description: |-
+                  teams the operator manages: the ones spec.teams declares, including
+                  any that already existed in the forge. A team is deleted once the spec
+                  drops it; teams created in the forge are left alone.
+                items:
+                  maxLength: 255
+                  type: string
+                maxItems: 256
+                type: array
+                x-kubernetes-list-type: set
               webhooks:
                 description: webhooks the operator created.
                 items:

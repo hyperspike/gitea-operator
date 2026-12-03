@@ -32,7 +32,9 @@ spec:
     name: v1
     schema:
       openAPIV3Schema:
-        description: Runner is the Schema for the runners API
+        description: |-
+          Runner is a set of act_runner pods registered to an Org, which run its
+          repositories' Actions jobs in Docker.
         properties:
           apiVersion:
             description: |-

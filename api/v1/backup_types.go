@@ -20,7 +20,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// BackupSpec defines the desired state of Backup.
+// BackupSpec names the instance to back up.
 type BackupSpec struct {
 	// instance is the Gitea to back up. It must be in the Backup's namespace
 	// and have spec.backup set.
@@ -67,7 +67,7 @@ type BackupDestination struct {
 	Path string `json:"path"`
 }
 
-// BackupStatus defines the observed state of Backup.
+// BackupStatus is the progress and result of a Backup.
 type BackupStatus struct {
 	// phase is Pending, Running, Completed or Failed.
 	// +optional
@@ -118,11 +118,11 @@ type BackupStatus struct {
 type Backup struct {
 	metav1.TypeMeta `json:",inline"`
 
-	// metadata is a standard object metadata
+	// metadata is the standard object metadata.
 	// +optional
 	metav1.ObjectMeta `json:"metadata,omitempty,omitzero"`
 
-	// spec defines the desired state of Backup
+	// spec names the instance to back up.
 	// +required
 	Spec BackupSpec `json:"spec"`
 
@@ -133,7 +133,7 @@ type Backup struct {
 
 // +kubebuilder:object:root=true
 
-// BackupList contains a list of Backup
+// BackupList is a list of Backups.
 type BackupList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`

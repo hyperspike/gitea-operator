@@ -62,7 +62,7 @@ spec:
           metadata:
             type: object
           spec:
-            description: spec defines the desired state of Backup
+            description: spec names the instance to back up.
             properties:
               instance:
                 description: |-

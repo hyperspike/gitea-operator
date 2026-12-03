@@ -17,7 +17,9 @@ spec:
   - name: v1
     schema:
       openAPIV3Schema:
-        description: MigrateRepo is the Schema for the migraterepoes API
+        description: |-
+          MigrateRepo imports a repository from another forge or a git URL into a
+          User or Org, once or as a pull mirror. Deleting it deletes the repository.
         properties:
           apiVersion:
             description: |-
@@ -37,7 +39,7 @@ spec:
           metadata:
             type: object
           spec:
-            description: spec defines the desired state of MigrateRepo
+            description: spec is the repository to migrate.
             properties:
               authToken:
                 description: |-
@@ -66,10 +68,14 @@ spec:
                 type: object
                 x-kubernetes-map-type: atomic
               description:
-                description: description is the description of the repository.
+                description: |-
+                  description of the migrated repository. It is kept in sync after the
+                  migration.
                 type: string
               mirror:
-                description: mirror indicates whether to mirror the repository.
+                description: |-
+                  mirror makes the repository a pull mirror that keeps syncing from url,
+                  instead of a one-time import. It can't change after the migration.
                 type: boolean
               org:
                 description: org owns the migrated repository. Set user or org.
@@ -90,7 +96,9 @@ spec:
                 - name
                 type: object
               private:
-                description: private indicates whether the repository is private.
+                description: |-
+                  private makes the migrated repository private. It is kept in sync
+                  after the migration.
                 type: boolean
               service:
                 description: service is the kind of server the repository is migrated
@@ -139,15 +147,11 @@ spec:
             properties:
               conditions:
                 description: |-
-                  conditions represent the current state of the MigrateRepo resource.
-                  Each condition has a unique type and reflects the status of a specific aspect of the resource.
-
-                  Standard condition types include:
-                  - "Available": the resource is fully functional
-                  - "Progressing": the resource is being created or updated
-                  - "Degraded": the resource failed to reach or maintain its desired state
-
-                  The status of each condition is one of True, False, or Unknown.
+                  conditions report the migration's state. "Ready" is True once the
+                  repository exists in the forge, and False, with a reason such as
+                  OwnerNotReady or MigrationFailed, until then. "Synced" is True while
+                  the repository matches the spec, and False with reason
+                  ImmutableFieldChanged when url or mirror changed after the migration.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.

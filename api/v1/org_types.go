@@ -20,7 +20,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// OrgSpec defines the desired state of Org
+// OrgSpec is the desired state of an organization and its teams.
 type OrgSpec struct {
 	// name is the organization's name in Gitea. It defaults to
 	// metadata.name; set it when the Gitea name isn't a valid Kubernetes name
@@ -46,7 +46,8 @@ type OrgSpec struct {
 	// +optional
 	Location string `json:"location,omitempty"`
 
-	// teams in the organization.
+	// teams in the organization. Removing a team from the list deletes it;
+	// teams created in the forge, outside the spec, are left alone.
 	// +listType=atomic
 	// +optional
 	Teams []Team `json:"teams,omitempty"`
@@ -73,13 +74,22 @@ type OrgSpec struct {
 	Instance InstanceType `json:"instance"`
 }
 
-// OrgStatus defines the observed state of Org
+// OrgStatus is the observed state of an Org.
 type OrgStatus struct {
 	// provisioned is true once the org exists in the forge.
 	// It is deprecated in favour of the Ready condition: it is still set,
 	// and will be removed in a later release.
 	// +optional
 	Provisioned bool `json:"provisioned,omitempty"`
+
+	// teams the operator manages: the ones spec.teams declares, including
+	// any that already existed in the forge. A team is deleted once the spec
+	// drops it; teams created in the forge are left alone.
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=256
+	// +kubebuilder:validation:items:MaxLength=255
+	// +optional
+	Teams []string `json:"teams,omitempty"`
 
 	// webhooks the operator created.
 	// +listType=map
@@ -183,7 +193,8 @@ const (
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp"
 // +kubebuilder:validation:XValidation:rule="(has(self.spec) && has(self.spec.name) && self.spec.name != '' ? self.spec.name : self.metadata.name) == (has(oldSelf.spec) && has(oldSelf.spec.name) && oldSelf.spec.name != '' ? oldSelf.spec.name : oldSelf.metadata.name)",message="the Gitea name (spec.name, or metadata.name when unset) is immutable"
 
-// Org is the Schema for the orgs API
+// Org is an organization in a Gitea instance, with its teams, webhooks and
+// Actions settings. Deleting it deletes the organization.
 type Org struct {
 	metav1.TypeMeta `json:",inline"`
 	// metadata is the standard object metadata.
@@ -200,7 +211,7 @@ type Org struct {
 
 // +kubebuilder:object:root=true
 
-// OrgList contains a list of Org
+// OrgList is a list of Orgs.
 type OrgList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`

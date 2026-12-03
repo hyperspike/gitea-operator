@@ -62,7 +62,12 @@ func backendTLSHostname(gitea *hyperv1.Gitea) string {
 // giteaGatewayCertificateSpec is the desired spec of the listener's
 // Certificate.
 func giteaGatewayCertificateSpec(gitea *hyperv1.Gitea) certv1.CertificateSpec {
-	c := gitea.Spec.Gateway.Certificate
+	return publicCertificateSpec(gitea, gitea.Spec.Gateway.Certificate, gitea.Spec.Gateway.Host, gatewayCertName(gitea))
+}
+
+// publicCertificateSpec is the spec of a Certificate for host from the
+// issuer c names, defaulting to spec.certIssuer, written to secret.
+func publicCertificateSpec(gitea *hyperv1.Gitea, c *hyperv1.CertificateIssuerSpec, host, secret string) certv1.CertificateSpec {
 	issuer, kind := c.Issuer, c.IssuerKind
 	if issuer == "" {
 		issuer = gitea.Spec.CertIssuer
@@ -74,8 +79,8 @@ func giteaGatewayCertificateSpec(gitea *hyperv1.Gitea) certv1.CertificateSpec {
 		kind = "ClusterIssuer"
 	}
 	return certv1.CertificateSpec{
-		SecretName: gatewayCertName(gitea),
-		DNSNames:   []string{gitea.Spec.Gateway.Host},
+		SecretName: secret,
+		DNSNames:   []string{host},
 		IssuerRef:  cmetav1.IssuerReference{Name: issuer, Kind: kind},
 	}
 }
@@ -175,7 +180,7 @@ func (r *GiteaReconciler) deleteControlled(ctx context.Context, gitea *hyperv1.G
 		return err
 	}
 	r.Recorder.Eventf(gitea, nil, corev1.EventTypeNormal, "Deleted",
-		kind+"Delete", "%s %s deleted, spec.gateway no longer needs it", kind, obj.GetName())
+		kind+"Delete", "%s %s deleted, the spec no longer needs it", kind, obj.GetName())
 	return nil
 }
 

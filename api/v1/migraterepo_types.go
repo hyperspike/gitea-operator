@@ -21,7 +21,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// MigrateRepoSpec defines the desired state of MigrateRepo
+// MigrateRepoSpec is the repository to migrate and where it goes. The
+// migrated repository is named after the MigrateRepo.
 // +kubebuilder:validation:XValidation:rule="!has(self.service) || self.service == 'git' || has(self.authToken)",message="authToken is required for the github, gitlab, gitea and gogs services"
 type MigrateRepoSpec struct {
 	// user owns the migrated repository. Set user or org.
@@ -36,17 +37,20 @@ type MigrateRepoSpec struct {
 	// http:// and git:// sources unless [migrations] ALLOW_UNENCRYPTED is.
 	// +required
 	URL string `json:"url"`
-	// description is the description of the repository.
+	// description of the migrated repository. It is kept in sync after the
+	// migration.
 	// +optional
 	Description string `json:"description,omitempty"`
-	// private indicates whether the repository is private.
+	// private makes the migrated repository private. It is kept in sync
+	// after the migration.
 	// +optional
 	Private bool `json:"private,omitempty"`
 	// service is the kind of server the repository is migrated from.
 	// +kubebuilder:validation:Enum=git;github;gitlab;gogs;gitea
 	// +optional
 	Service string `json:"service,omitempty"`
-	// mirror indicates whether to mirror the repository.
+	// mirror makes the repository a pull mirror that keeps syncing from url,
+	// instead of a one-time import. It can't change after the migration.
 	// +optional
 	Mirror bool `json:"mirror,omitempty"`
 	// authToken references a Secret key holding an access token for the
@@ -56,20 +60,13 @@ type MigrateRepoSpec struct {
 	AuthToken *corev1.SecretKeySelector `json:"authToken,omitempty"`
 }
 
-// MigrateRepoStatus defines the observed state of MigrateRepo.
+// MigrateRepoStatus is the observed state of a MigrateRepo.
 type MigrateRepoStatus struct {
-	// For Kubernetes API conventions, see:
-	// https://github.com/kubernetes/community/blob/master/contributors/devel/sig-architecture/api-conventions.md#typical-status-properties
-
-	// conditions represent the current state of the MigrateRepo resource.
-	// Each condition has a unique type and reflects the status of a specific aspect of the resource.
-	//
-	// Standard condition types include:
-	// - "Available": the resource is fully functional
-	// - "Progressing": the resource is being created or updated
-	// - "Degraded": the resource failed to reach or maintain its desired state
-	//
-	// The status of each condition is one of True, False, or Unknown.
+	// conditions report the migration's state. "Ready" is True once the
+	// repository exists in the forge, and False, with a reason such as
+	// OwnerNotReady or MigrationFailed, until then. "Synced" is True while
+	// the repository matches the spec, and False with reason
+	// ImmutableFieldChanged when url or mirror changed after the migration.
 	// +listType=map
 	// +listMapKey=type
 	// +optional
@@ -79,15 +76,16 @@ type MigrateRepoStatus struct {
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 
-// MigrateRepo is the Schema for the migraterepoes API
+// MigrateRepo imports a repository from another forge or a git URL into a
+// User or Org, once or as a pull mirror. Deleting it deletes the repository.
 type MigrateRepo struct {
 	metav1.TypeMeta `json:",inline"`
 
-	// metadata is a standard object metadata
+	// metadata is the standard object metadata.
 	// +optional
 	metav1.ObjectMeta `json:"metadata,omitempty,omitzero"`
 
-	// spec defines the desired state of MigrateRepo
+	// spec is the repository to migrate.
 	// +required
 	Spec MigrateRepoSpec `json:"spec"`
 
@@ -98,7 +96,7 @@ type MigrateRepo struct {
 
 // +kubebuilder:object:root=true
 
-// MigrateRepoList contains a list of MigrateRepo
+// MigrateRepoList is a list of MigrateRepos.
 type MigrateRepoList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`

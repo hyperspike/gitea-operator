@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -64,8 +65,14 @@ func (r *RunnerReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	if runner.GetDeletionTimestamp() != nil {
-		// Everything the runner made is owned, and goes with it.
-		return ctrl.Result{}, nil
+		// Everything the runner made in the cluster is owned, and goes with
+		// it; its registrations in the org are removed first.
+		return ctrl.Result{}, r.finalizeRunner(ctx, runner)
+	}
+	if controllerutil.AddFinalizer(runner, runnerFinalizer) {
+		if err := r.Update(ctx, runner); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 	before := runner.DeepCopy()
 	res, err := r.reconcileRunner(ctx, runner)
@@ -125,6 +132,17 @@ func (r *RunnerReconciler) upsertRunner(ctx context.Context, runner *hyperv1.Run
 	}
 	if err := r.pruneRunnerConfig(ctx, runner); err != nil {
 		return fmt.Errorf("config ConfigMap: %w", err)
+	}
+	// Replicas scaled away leave offline registrations behind. Removing
+	// them is housekeeping, so a forge without the API doesn't fail the
+	// reconcile.
+	if n, err := pruneRunners(h, org, runner, int(runnerReplicas(runner)), true); err != nil {
+		if !stderrors.Is(err, errRunnerAPIUnsupported) {
+			log.FromContext(ctx).Error(err, "removing runners scaled away")
+		}
+	} else if n > 0 {
+		r.Recorder.Eventf(runner, nil, corev1.EventTypeNormal, "RunnersRemoved", "Scale",
+			"removed %d offline runners scaled away from org %s", n, org.GiteaName())
 	}
 	return nil
 }
@@ -335,6 +353,7 @@ func runnerStatefulSet(runner *hyperv1.Runner, instanceUrl, instanceName string)
 			Selector: &metav1.LabelSelector{
 				MatchLabels: labels(runner.Name),
 			},
+			PersistentVolumeClaimRetentionPolicy: runnerVolumeRetention(),
 			VolumeClaimTemplates: []corev1.PersistentVolumeClaim{
 				{
 					ObjectMeta: metav1.ObjectMeta{
@@ -581,9 +600,12 @@ func (r *RunnerReconciler) upsertRunnerSts(ctx context.Context, runner *hyperv1.
 
 	replicasChanged := existing.Spec.Replicas == nil || *existing.Spec.Replicas != *sts.Spec.Replicas
 	templateDiffers := templateChanged(&existing.Spec.Template, &sts.Spec.Template)
-	if !replicasChanged && !templateDiffers {
+	retentionChanged := !equality.Semantic.DeepEqual(existing.Spec.PersistentVolumeClaimRetentionPolicy,
+		sts.Spec.PersistentVolumeClaimRetentionPolicy)
+	if !replicasChanged && !templateDiffers && !retentionChanged {
 		return nil
 	}
+	existing.Spec.PersistentVolumeClaimRetentionPolicy = sts.Spec.PersistentVolumeClaimRetentionPolicy
 	existing.Spec.Replicas = sts.Spec.Replicas
 	existing.Spec.Template = sts.Spec.Template
 	if err := r.Update(ctx, existing); err != nil {

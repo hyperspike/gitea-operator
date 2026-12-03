@@ -28,7 +28,9 @@ spec:
     name: v1
     schema:
       openAPIV3Schema:
-        description: Repo is the Schema for the repoes API
+        description: |-
+          Repo is a repository owned by a User or Org. Deleting it deletes the
+          repository.
         properties:
           apiVersion:
             description: |-
@@ -278,8 +280,9 @@ spec:
                 - user
                 x-kubernetes-list-type: map
               default_branch:
-                description: default_branch of the repository (used when initializes
-                  and in template)
+                description: |-
+                  default_branch is the branch the repository is created with. Only read
+                  when the repository is created.
                 type: string
               deployKeys:
                 description: |-
@@ -345,7 +348,10 @@ spec:
                 description: description of the repository.
                 type: string
               gitignores:
-                description: gitignores to use
+                description: |-
+                  gitignores are the .gitignore templates to create the repository with,
+                  comma-separated, such as Go. Only read when the repository is created
+                  with auto_init.
                 type: string
               issue_labels:
                 description: issue_labels is the issue label set to create the repository
@@ -390,7 +396,10 @@ spec:
                 - name
                 x-kubernetes-list-type: map
               license:
-                description: license to use
+                description: |-
+                  license is the license template to create the repository with, such
+                  as Apache-2.0. Only read when the repository is created with
+                  auto_init.
                 type: string
               name:
                 description: |-
@@ -423,31 +432,34 @@ spec:
                 description: private makes the repository private.
                 type: boolean
               push_mirror:
-                description: push_mirror settings
+                description: push_mirror pushes the repository to another remote.
                 properties:
                   enable:
                     description: 'enable is not read: a push mirror is set up whenever
                       remote_url is set.'
                     type: boolean
                   interval:
-                    description: interval for mirroring the repository
+                    description: interval between pushes, as a duration such as 8h0m0s.
                     type: string
                   password:
-                    description: password for authentication
+                    description: |-
+                      password to authenticate to remote_url with, or a token. It is stored
+                      in the Repo.
                     type: string
                   remote_url:
                     description: remote_url the mirror pushes to.
                     type: string
                   sync_on_commit:
-                    description: sync_on_commit indicates whether to sync on every
-                      commit
+                    description: sync_on_commit also pushes after every commit.
                     type: boolean
                   user_name:
-                    description: user_name for authentication
+                    description: user_name to authenticate to remote_url with.
                     type: string
                 type: object
               readme:
-                description: readme of the repository to create
+                description: |-
+                  readme is the README template to create the repository with, such as
+                  Default. Only read when the repository is created with auto_init.
                 type: string
               template:
                 description: template makes the repository a template.
@@ -465,7 +477,10 @@ spec:
                 type: array
                 x-kubernetes-list-type: set
               trust_model:
-                description: trust_model of the repository
+                description: |-
+                  trust_model decides which signed commits the forge shows as verified:
+                  default, collaborator, committer or collaboratorcommitter. Only read
+                  when the repository is created.
                 type: string
               user:
                 description: user owns the repository. Set user or org.

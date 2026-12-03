@@ -21,7 +21,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// AuthSpec defines the desired state of Auth
+// AuthSpec is an OpenID Connect login source and its group-to-team mapping.
 type AuthSpec struct {
 	// provider is the forge's OAuth2 provider name, e.g. openidConnect. An
 	// Auth with an empty provider is ignored.
@@ -40,7 +40,8 @@ type AuthSpec struct {
 	// +required
 	AutoDiscoveryURL string `json:"autoDiscoveryURL"`
 
-	// scopes to request from the OIDC provider
+	// scopes requested from the provider, e.g. openid, email, profile and
+	// the scope that adds the group claim. A change restarts the forge.
 	// +listType=atomic
 	// +required
 	Scopes []string `json:"scopes"`
@@ -67,7 +68,8 @@ type AuthSpec struct {
 	Instance InstanceType `json:"instance"`
 }
 
-// AuthStatus defines the observed state of Auth
+// AuthStatus is the observed state of an Auth, written by the anvil sidecar
+// of its instance.
 type AuthStatus struct {
 	// sourceID is the ID of the login source in Gitea. The source is matched
 	// by name (the Auth's name); the ID is recorded for reference.
@@ -91,7 +93,9 @@ type AuthStatus struct {
 // +kubebuilder:printcolumn:name="Reason",type="string",priority=1,JSONPath=`.status.conditions[?(@.type=="Ready")].reason`
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp"
 
-// Auth is the Schema for the auths API
+// Auth is an OpenID Connect login source in a Gitea instance. The anvil
+// sidecar in the instance's pod writes it into the forge's database, so it
+// must be in the Gitea's namespace. Deleting it deletes the login source.
 type Auth struct {
 	metav1.TypeMeta `json:",inline"`
 	// metadata is the standard object metadata.
@@ -108,7 +112,7 @@ type Auth struct {
 
 // +kubebuilder:object:root=true
 
-// AuthList contains a list of Auth
+// AuthList is a list of Auths.
 type AuthList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`

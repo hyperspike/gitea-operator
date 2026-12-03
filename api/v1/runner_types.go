@@ -22,7 +22,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// RunnerSpec defines the desired state of Runner
+// RunnerSpec is the desired state of a set of Actions runners.
 // +kubebuilder:validation:XValidation:rule="!has(self.userNamespaces) || !self.userNamespaces || self.rootless",message="userNamespaces requires rootless"
 type RunnerSpec struct {
 	// replicas is the number of runners. Defaults to 1.
@@ -147,7 +147,7 @@ type RunnerCacheConfig struct {
 	Port *int32 `json:"port,omitempty"`
 }
 
-// RunnerStatus defines the observed state of Runner
+// RunnerStatus is the observed state of a Runner.
 type RunnerStatus struct {
 	// tls is true when the runner's Gitea instance serves TLS.
 	// +optional
@@ -171,7 +171,8 @@ type RunnerStatus struct {
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 
-// Runner is the Schema for the runners API
+// Runner is a set of act_runner pods registered to an Org, which run its
+// repositories' Actions jobs in Docker.
 // +kubebuilder:printcolumn:name="Ready",type="string",JSONPath=`.status.conditions[?(@.type=="Ready")].status`
 // +kubebuilder:printcolumn:name="Reason",type="string",priority=1,JSONPath=`.status.conditions[?(@.type=="Ready")].reason`
 // +kubebuilder:printcolumn:name="Rootless",type="boolean",priority=1,JSONPath=".spec.rootless"
@@ -192,7 +193,7 @@ type Runner struct {
 
 // +kubebuilder:object:root=true
 
-// RunnerList contains a list of Runner
+// RunnerList is a list of Runners.
 type RunnerList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`

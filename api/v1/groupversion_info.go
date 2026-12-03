@@ -14,7 +14,9 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package v1 contains API Schema definitions for the  v1 API group
+// Package v1 contains the hyperspike.io/v1 API: Gitea and Forgejo instances,
+// their backups, and the users, orgs, repositories, runners and login sources
+// in them.
 // +kubebuilder:object:generate=true
 // +groupName=hyperspike.io
 package v1
