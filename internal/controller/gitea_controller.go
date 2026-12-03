@@ -582,8 +582,14 @@ fi`,
 		return ctrl.Result{RequeueAfter: time.Second * 5}, nil
 	}
 
-	// Come back when the object storage key next needs rotating.
-	return ctrl.Result{RequeueAfter: object.requeue}, nil
+	backupIn, err := r.scheduleBackups(ctx, gitea)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+
+	// Come back when the object storage key next needs rotating, or the
+	// next backup is due.
+	return ctrl.Result{RequeueAfter: minNonZero(object.requeue, backupIn)}, nil
 }
 
 func labels(name string) map[string]string {
@@ -1174,9 +1180,9 @@ func (r *GiteaReconciler) upsertGiteaSa(ctx context.Context, gitea *hyperv1.Gite
 }
 
 // giteaRoleRules are the permissions the anvil sidecar needs: it reads Auths
-// and their client Secrets, adds and removes its finalizer on Auths, reports
-// status, and deletes its own pod to restart Gitea after changing a login
-// source's provider settings.
+// and their client Secrets, adds and removes its finalizer on Auths, writes
+// Backups, reports status, and deletes its own pod to restart Gitea after
+// changing a login source's provider settings.
 // giteaPodName is the name of the Gitea StatefulSet's only pod.
 func giteaPodName(gitea *hyperv1.Gitea) string {
 	return statefulSetPodName(gitea.Name, 0)
@@ -1197,7 +1203,7 @@ func giteaRoleRules(gitea *hyperv1.Gitea) []rbacv1.PolicyRule {
 		},
 		{
 			APIGroups: []string{"hyperspike.io"},
-			Resources: []string{"auths/status"},
+			Resources: []string{"auths/status", "backups/status"},
 			Verbs:     []string{"get", "update", "patch"},
 		},
 		{
@@ -1208,6 +1214,13 @@ func giteaRoleRules(gitea *hyperv1.Gitea) []rbacv1.PolicyRule {
 		{
 			APIGroups: []string{""},
 			Resources: []string{"secrets"},
+			Verbs:     []string{"get", "list", "watch"},
+		},
+		// anvil writes the instance's Backups, reporting progress in their
+		// status.
+		{
+			APIGroups: []string{"hyperspike.io"},
+			Resources: []string{"backups"},
 			Verbs:     []string{"get", "list", "watch"},
 		},
 	}
@@ -2540,6 +2553,7 @@ func (r *GiteaReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		b = b.Owns(&certv1.Certificate{})
 	}
 	return b.Owns(&appsv1.StatefulSet{}).
+		Watches(&hyperv1.Backup{}, backupsToGitea()).
 		Owns(&netv1.Ingress{}).
 		Owns(&netv1.NetworkPolicy{}).
 		For(&hyperv1.Gitea{}).

@@ -3,6 +3,7 @@ module hyperspike.io/gitea-operator/anvil/backends/forgejo
 go 1.27.4
 
 require (
+	code.forgejo.org/xorm/xorm v1.4.1
 	forgejo.org v0.0.0-00010101000000-000000000000
 	hyperspike.io/gitea-operator/anvil v0.0.0
 )
@@ -18,7 +19,6 @@ require (
 	code.forgejo.org/go-chi/binding v1.0.1 // indirect
 	code.forgejo.org/go-chi/cache v1.0.1 // indirect
 	code.forgejo.org/go-chi/session v1.1.0 // indirect
-	code.forgejo.org/xorm/xorm v1.4.1 // indirect
 	filippo.io/edwards25519 v1.2.0 // indirect
 	git.sr.ht/~mariusor/go-xsd-duration v0.0.0-20220703122237-02e73435a078 // indirect
 	github.com/42wim/httpsig v1.3.0 // indirect
@@ -151,6 +151,7 @@ require (
 	github.com/rhysd/actionlint v1.7.12 // indirect
 	github.com/robfig/cron/v3 v3.0.1 // indirect
 	github.com/rs/xid v1.6.0 // indirect
+	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3 // indirect
 	github.com/sirupsen/logrus v1.10.2 // indirect
 	github.com/sorairolake/lzip-go v0.3.8 // indirect
 	github.com/spf13/afero v1.15.0 // indirect

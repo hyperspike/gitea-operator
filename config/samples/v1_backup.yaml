@@ -1,0 +1,12 @@
+# An on-demand backup. The Gitea needs spec.backup set (see v1_gitea.yaml's
+# comment); the operator also creates Backups on spec.backup.schedule.
+apiVersion: hyperspike.io/v1
+kind: Backup
+metadata:
+  labels:
+    app.kubernetes.io/name: gitea-operator
+    app.kubernetes.io/managed-by: kustomize
+  name: before-upgrade
+spec:
+  instance:
+    name: gitea

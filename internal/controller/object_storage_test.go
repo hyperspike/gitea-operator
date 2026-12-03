@@ -310,3 +310,15 @@ var _ = Describe("Gitea object storage", func() {
 		Expect(mock.recorded()).NotTo(ContainElement(HavePrefix("DeleteBucket")))
 	})
 })
+
+func (m *mockObjectClient) GrantBackup(who hclient.Principal, bucket string) error {
+	return m.record("GrantBackup " + who.User + who.Role + " " + bucket)
+}
+
+func (m *mockObjectClient) RevokeBackup(who hclient.Principal, bucket string) error {
+	return m.record("RevokeBackup " + who.User + who.Role + " " + bucket)
+}
+
+func (m *mockObjectClient) DeletePrefix(bucket, prefix string) error {
+	return m.record("DeletePrefix " + bucket + " " + prefix)
+}

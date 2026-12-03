@@ -130,6 +130,11 @@ func (r *GiteaReconciler) upsertObject(ctx context.Context, gitea *hyperv1.Gitea
 		}
 	}
 
+	if err := r.upsertBackupStorage(ctx, gitea, objClient, buckets); err != nil {
+		logger.Error(err, "failed to set up backup storage")
+		return access, err
+	}
+
 	if !controllerutil.ContainsFinalizer(gitea, objectFinalizer) {
 		controllerutil.AddFinalizer(gitea, objectFinalizer)
 		if err := r.Update(ctx, gitea); err != nil {
@@ -376,6 +381,12 @@ func (r *GiteaReconciler) deleteObject(ctx context.Context, gitea *hyperv1.Gitea
 	objClient, err := r.objectClient(ctx, objectStorageOpts(gitea))
 	if err != nil {
 		logger.Error(err, "failed to create object client")
+		return err
+	}
+	// The backup bucket and its backups outlive the Gitea; only Gitea's
+	// access to them goes.
+	if err := r.revokeBackupStorage(ctx, gitea, objClient); err != nil {
+		logger.Error(err, "failed to revoke backup access")
 		return err
 	}
 	if err := objClient.DeleteUser(userName); err != nil {

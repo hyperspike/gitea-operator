@@ -30,6 +30,7 @@ import (
 // GiteaSpec defines the desired state of Gitea
 // +kubebuilder:validation:XValidation:rule="!has(self.gateway) || !has(self.ingress) || (!has(self.ingress.host) && !has(self.ingress.className) && !has(self.ingress.annotations))",message="ingress and gateway are mutually exclusive"
 // +kubebuilder:validation:XValidation:rule="!has(self.gateway) || !has(self.gateway.certificate) || has(self.gateway.certificate.issuer) || has(self.certIssuer)",message="gateway.certificate needs an issuer, or spec.certIssuer to default to"
+// +kubebuilder:validation:XValidation:rule="!has(self.backup) || (has(self.objectStorage) && has(self.objectStorage.type) && self.objectStorage.type in ['s3', 'gcs'])",message="backup needs objectStorage of type s3 or gcs"
 type GiteaSpec struct {
 	// Important: Run "make" to regenerate code after modifying this file
 
@@ -124,6 +125,43 @@ type GiteaSpec struct {
 
 	// Postgres Configuration
 	Postgres PostgresSpec `json:"postgres,omitempty"`
+
+	// Backup enables backups: the operator creates a backup bucket next to
+	// the instance's bucket, lets Gitea write to it, and creates a Backup on
+	// schedule. Needs objectStorage of type s3 or gcs.
+	// +optional
+	Backup *GiteaBackupSpec `json:"backup,omitempty"`
+}
+
+// GiteaBackupSpec configures backups of a Gitea instance. A backup holds what
+// "gitea dump" and "forgejo dump" do (the database, app.ini, the data
+// directory, repositories, LFS, attachments and packages) plus the avatars
+// and Actions logs and artifacts kept in object storage, which the dump
+// commands leave out. Logs, indexers, queues, sessions and repository
+// archives aren't backed up; Gitea rebuilds them.
+//
+// Backups go to the bucket gitea-operator-backup-<name>-<namespace>-<uid>,
+// encrypted like the instance's bucket. Gitea can write and read it but not
+// delete from it; the operator deletes the files of Backups past keep. The
+// bucket and its backups are kept when the Gitea is deleted.
+type GiteaBackupSpec struct {
+	// Schedule is a cron expression for when to take backups, in UTC unless
+	// it starts with CRON_TZ=<zone>, e.g. "0 3 * * *". Empty means backups
+	// are only taken when you create a Backup.
+	// +optional
+	Schedule string `json:"schedule,omitempty"`
+
+	// Keep is how many scheduled backups to keep, counting completed ones:
+	// older scheduled Backups, and their files, are deleted. Backups you
+	// create yourself aren't counted or deleted.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:default:=7
+	// +optional
+	Keep int32 `json:"keep,omitempty"`
+
+	// Suspend stops scheduling backups, leaving existing ones in place.
+	// +optional
+	Suspend bool `json:"suspend,omitempty"`
 }
 
 // NetworkPolicySpec configures the NetworkPolicies for a Gitea instance. They
@@ -413,6 +451,29 @@ type GiteaStatus struct {
 	// Important: Run "make" to regenerate code after modifying this file
 	Conditions []metav1.Condition `json:"conditions,omitempty" patchStrategy:"merge" patchMergeKey:"type" protobuf:"bytes,1,rep,name=conditions"`
 	Ready      bool               `json:"ready"`
+
+	// Backup reports the instance's backups.
+	// +optional
+	Backup *GiteaBackupStatus `json:"backup,omitempty"`
+}
+
+// GiteaBackupStatus reports a Gitea's backups.
+type GiteaBackupStatus struct {
+	// Bucket is the bucket backups are written to.
+	// +optional
+	Bucket string `json:"bucket,omitempty"`
+
+	// LastScheduleTime is when the schedule last created a Backup.
+	// +optional
+	LastScheduleTime *metav1.Time `json:"lastScheduleTime,omitempty"`
+
+	// LastSuccessfulBackup is the most recent Backup that completed.
+	// +optional
+	LastSuccessfulBackup string `json:"lastSuccessfulBackup,omitempty"`
+
+	// LastSuccessfulTime is when it completed.
+	// +optional
+	LastSuccessfulTime *metav1.Time `json:"lastSuccessfulTime,omitempty"`
 }
 
 // +kubebuilder:object:root=true

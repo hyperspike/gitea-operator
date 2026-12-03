@@ -33,3 +33,5 @@ resources:
 - migraterepo_admin_role.yaml
 - migraterepo_editor_role.yaml
 - migraterepo_viewer_role.yaml
+- backup_editor_role.yaml
+- backup_viewer_role.yaml

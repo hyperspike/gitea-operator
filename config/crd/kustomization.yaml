@@ -9,6 +9,7 @@ resources:
 - bases/hyperspike.io_runners.yaml
 - bases/hyperspike.io_auths.yaml
 - bases/hyperspike.io_migraterepoes.yaml
+- bases/hyperspike.io_backups.yaml
 # +kubebuilder:scaffold:crdkustomizeresource
 
 patches:

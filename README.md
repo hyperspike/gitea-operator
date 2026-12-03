@@ -25,6 +25,10 @@ repositories, runners and login sources inside them.
 - **NetworkPolicies**: opt-in ingress policies for Gitea, Postgres and Valkey.
 - **Monitoring**: Prometheus `ServiceMonitor`s.
 - **Storage**: configurable volume sizes, with PVC expansion.
+- **Backups**: scheduled and on-demand `Backup`s of the database, data
+  directory, repositories and object storage, to a separate S3 or GCS bucket
+  that Gitea can write but not delete from, and that outlives the instance.
+  Restore is not implemented yet.
 - **OpenShift**: detected automatically, with configurable ingress classes
   (`openshift-default` for Routes). Not yet verified on a real OpenShift cluster.
 - **In-forge resources**: `User`, `Org` (teams, unit permissions, group sync),
@@ -44,6 +48,7 @@ All resources are in the `hyperspike.io/v1` API group and are namespaced.
 | `MigrateRepo` | A repository migrated (or mirrored) from GitHub, GitLab, Gogs, Gitea or git |
 | `Runner`      | Actions runners registered to an instance or an org                     |
 | `Auth`        | An OpenID Connect login source, with group-to-team mapping               |
+| `Backup`      | One backup of an instance, written to its backup bucket                  |
 
 Samples for each live in [`config/samples`](config/samples). Run
 `kubectl explain gitea.spec` (or any other kind) against a cluster with the
@@ -141,6 +146,53 @@ spec:
     name: platform
 ```
 
+### Backups
+
+Set `spec.backup` on a `Gitea` with S3 or GCS object storage:
+
+```yaml
+spec:
+  objectStorage:
+    type: s3
+    region: us-east-2
+  backup:
+    schedule: "0 3 * * *"   # UTC, or prefix CRON_TZ=<zone>
+    keep: 7                  # scheduled backups to keep
+```
+
+The operator creates a backup bucket, `gitea-operator-backup-<name>-<namespace>-<uid>`,
+hardened like the instance's, and lets Gitea's identity list, read and write
+it but not delete from it. On schedule it creates a `Backup`, which anvil
+writes from inside the forge pod:
+
+| File                    | Holds                                                          |
+|-------------------------|----------------------------------------------------------------|
+| `database.sql.gz`       | every table, as `gitea dump` writes them                       |
+| `data.tar.gz`           | the data directory: `app.ini` (with `SECRET_KEY`), SSH host keys, JWT keys, `custom/` |
+| `repos.tar.gz`          | the repositories and wikis                                     |
+| `storage/<name>.tar.gz` | LFS, attachments, packages, avatars, Actions logs and artifacts |
+| `manifest.json`         | sizes and SHA-256s of the above; written last                  |
+
+That is what `gitea dump` and `forgejo dump` hold, plus the avatars and
+Actions data the dump commands skip when they're in object storage. Logs,
+indexers, sessions, queues and repository archives are left out; the forge
+rebuilds them. For a backup now:
+
+```yaml
+apiVersion: hyperspike.io/v1
+kind: Backup
+metadata:
+  name: before-upgrade
+spec:
+  instance:
+    name: gitea
+```
+
+Deleting a `Backup` deletes its files (the bucket keeps their versions for 30
+days). The operator deletes scheduled `Backup`s past `keep`; ones you create
+are yours to delete. Deleting the `Gitea` keeps the backup bucket and its
+`Backup`s.
+
 ## How it works
 
 The operator (this module, `cmd/` and `internal/`) runs the forge and drives
@@ -148,8 +200,8 @@ users, orgs, repos and runners through the forge's API.
 
 Each forge pod also runs **[anvil](anvil/)**, a sidecar built from this
 repository and released alongside the operator. anvil works against the
-forge's database directly for what the API doesn't cover: the admin password
-and `Auth` login sources. When a login source's provider settings change, anvil
+forge's database directly for what the API doesn't cover: the admin password,
+`Auth` login sources and `Backup`s. When a login source's provider settings change, anvil
 restarts the forge so it reloads them. anvil is built once per forge
 (`ghcr.io/hyperspike/anvil:<tag>` for Gitea, `:<tag>-forgejo` for Forgejo), and
 the operator picks the variant matching `spec.image`.

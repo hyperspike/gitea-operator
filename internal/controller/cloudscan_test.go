@@ -120,7 +120,7 @@ func newCloudScanEnv(t *testing.T, fixture string) *cloudScanEnv {
 		clock: clocktesting.NewFakeClock(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)),
 	}
 	env.r = &GiteaReconciler{
-		Client:          fake.NewClientBuilder().WithScheme(scheme).WithObjects(gitea).Build(),
+		Client:          fake.NewClientBuilder().WithScheme(scheme).WithObjects(gitea).WithStatusSubresource(gitea).Build(),
 		Scheme:          scheme,
 		Recorder:        events.NewFakeRecorder(100),
 		NewObjectClient: rec.ObjectClient,
@@ -228,6 +228,12 @@ func TestCloudScan(t *testing.T) {
 			for _, want := range cloudScanDeleted[mode] {
 				if !hasPrefixed(deleted, want) {
 					t.Errorf("deleted %v, missing %s", deleted, want)
+				}
+			}
+			// Backups outlive the Gitea.
+			for _, d := range deleted {
+				if strings.Contains(d, backupBucketName(env.gitea)) && !strings.Contains(d, "iam") {
+					t.Errorf("deleting the Gitea deleted %s from its backups", d)
 				}
 			}
 		})

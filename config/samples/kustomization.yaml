@@ -7,4 +7,5 @@ resources:
 - runner.yaml
 - v1_auth.yaml
 - v1_migraterepo.yaml
+- v1_backup.yaml
 # +kubebuilder:scaffold:manifestskustomizesamples

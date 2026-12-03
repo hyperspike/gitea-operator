@@ -1,0 +1,155 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: backups.hyperspike.io
+spec:
+  group: hyperspike.io
+  names:
+    kind: Backup
+    listKind: BackupList
+    plural: backups
+    singular: backup
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.instance.name
+      name: Instance
+      type: string
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    - jsonPath: .status.size
+      name: Size
+      type: integer
+    - jsonPath: .status.completedAt
+      name: Completed
+      type: date
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    - jsonPath: .status.forge
+      name: Forge
+      priority: 1
+      type: string
+    name: v1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          Backup is one backup of a Gitea instance: its database, configuration, data
+          directory, repositories and object storage, written by the instance's anvil
+          sidecar to the instance's backup bucket. The operator creates them on
+          spec.backup.schedule; create one yourself for an on-demand backup.
+          Deleting a Backup deletes its files.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: spec defines the desired state of Backup
+            properties:
+              instance:
+                description: |-
+                  Instance is the Gitea to back up. It must be in the Backup's namespace
+                  and have spec.backup set.
+                properties:
+                  labels:
+                    additionalProperties:
+                      type: string
+                    type: object
+                  name:
+                    type: string
+                  namespace:
+                    type: string
+                required:
+                - name
+                type: object
+                x-kubernetes-validations:
+                - message: instance is immutable
+                  rule: self == oldSelf
+            required:
+            - instance
+            type: object
+          status:
+            description: status defines the observed state of Backup
+            properties:
+              completedAt:
+                description: CompletedAt is when the backup completed or failed.
+                format: date-time
+                type: string
+              destination:
+                description: |-
+                  Destination is where the backup is written, set when the Backup is
+                  accepted.
+                properties:
+                  bucket:
+                    description: Bucket the backup is written to.
+                    type: string
+                  endpoint:
+                    description: Endpoint of the object storage.
+                    type: string
+                  path:
+                    description: Path is the prefix of the backup's files in the bucket,
+                      ending in "/".
+                    type: string
+                  region:
+                    description: Region of the bucket.
+                    type: string
+                  type:
+                    description: 'Type of object storage: s3 or gcs.'
+                    type: string
+                required:
+                - bucket
+                - path
+                - type
+                type: object
+              forge:
+                description: |-
+                  Forge is the image of the forge the backup was taken from, e.g.
+                  "gitea/gitea:1.27.3". A backup restores into the same forge, at that
+                  version or newer.
+                type: string
+              message:
+                description: Message explains the phase, e.g. why the backup failed.
+                type: string
+              phase:
+                description: Phase is Pending, Running, Completed or Failed.
+                enum:
+                - Pending
+                - Running
+                - Completed
+                - Failed
+                type: string
+              size:
+                description: Size is the total size of the backup's files, in bytes,
+                  compressed.
+                format: int64
+                type: integer
+              startedAt:
+                description: StartedAt is when anvil started writing the backup.
+                format: date-time
+                type: string
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

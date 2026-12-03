@@ -136,6 +136,7 @@ rules:
   - hyperspike.io
   resources:
   - auths
+  - backups
   - gitea
   - migraterepoes
   - orgs
@@ -155,6 +156,7 @@ rules:
   - hyperspike.io
   resources:
   - auths/finalizers
+  - backups/finalizers
   - gitea/finalizers
   - migraterepoes/finalizers
   - orgs/finalizers
@@ -167,6 +169,7 @@ rules:
   - hyperspike.io
   resources:
   - auths/status
+  - backups/status
   - gitea/status
   - migraterepoes/status
   - orgs/status
