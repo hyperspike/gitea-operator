@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"sync"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -122,9 +123,26 @@ func containerNamed(list []corev1.Container, name string) *corev1.Container {
 // them.
 var staleInitSecrets = []string{"-init", "-config"}
 
+// staleInitChecked holds the UIDs of the Gitea instances whose stale init
+// Secrets this process has already cleaned up. Secret reads bypass the cache
+// (see cache.go), so without it every reconcile would make two API calls
+// that only matter once, after an upgrade.
+var staleInitChecked sync.Map
+
 // deleteStaleInitSecrets deletes the init script Secrets an earlier version
-// of the operator created for this Gitea.
+// of the operator created for this Gitea, once per Gitea and process.
 func (r *GiteaReconciler) deleteStaleInitSecrets(ctx context.Context, gitea *hyperv1.Gitea) error {
+	if _, done := staleInitChecked.Load(gitea.UID); done {
+		return nil
+	}
+	if err := r.deleteInitSecrets(ctx, gitea); err != nil {
+		return err
+	}
+	staleInitChecked.Store(gitea.UID, struct{}{})
+	return nil
+}
+
+func (r *GiteaReconciler) deleteInitSecrets(ctx context.Context, gitea *hyperv1.Gitea) error {
 	for _, suffix := range staleInitSecrets {
 		s := &corev1.Secret{}
 		err := r.Get(ctx, types.NamespacedName{Name: gitea.Name + suffix, Namespace: gitea.Namespace}, s)

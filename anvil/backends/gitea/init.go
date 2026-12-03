@@ -19,7 +19,9 @@ package main
 import (
 	"context"
 	"fmt"
+	"strings"
 
+	"gitea.dev/models/db"
 	"gitea.dev/models/user"
 	"gitea.dev/modules/generate"
 	"gitea.dev/modules/optional"
@@ -57,12 +59,21 @@ func (backend) ApplyConfig(path string, settings []string) error {
 }
 
 func (backend) EnsureAdmin(ctx context.Context, username, password string) error {
-	u, err := user.GetUserByName(ctx, username)
-	if user.IsErrUserNotExist(err) {
-		// CreateUser reads the [service] settings (default visibility,
-		// allowed email domains), so load them as "gitea admin user
-		// create" does.
-		setting.LoadSettings()
+	// CreateUser reads the [service] settings (default visibility, allowed
+	// email domains), and SetPassword reads [security] PASSWORD_HASH_ALGO:
+	// without it the password would get the legacy default hash. Load them
+	// as "gitea admin user create" and "change-password" do.
+	setting.LoadSettings()
+	u := &user.User{}
+	// Only the columns the password reset needs, rather than the whole
+	// User model: this runs on every start, and the forge's schema may be
+	// a release older or newer than the one anvil was built against.
+	found, err := db.GetEngine(ctx).Cols("id", "lower_name").
+		Where("lower_name = ?", strings.ToLower(username)).Get(u)
+	if err != nil {
+		return fmt.Errorf("unable to get user %s: %w", username, err)
+	}
+	if !found {
 		u = &user.User{
 			Name:               username,
 			Email:              anvil.AdminEmail,
@@ -77,9 +88,6 @@ func (backend) EnsureAdmin(ctx context.Context, username, password string) error
 			return fmt.Errorf("unable to create admin %s: %w", username, err)
 		}
 		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("unable to get user %s: %w", username, err)
 	}
 	if err := u.SetPassword(password); err != nil {
 		return fmt.Errorf("unable to set password for user %s: %w", username, err)

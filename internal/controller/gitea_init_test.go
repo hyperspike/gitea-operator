@@ -116,6 +116,8 @@ var _ = Describe("deleteStaleInitSecrets", func() {
 		Expect(apierrors.IsNotFound(err)).To(BeTrue(), "the operator's -init Secret is deleted")
 		Expect(k8sClient.Get(ctx, configKey, &corev1.Secret{})).To(Succeed(), "a Secret the Gitea doesn't control is kept")
 
-		Expect(r.deleteStaleInitSecrets(ctx, gitea)).To(Succeed(), "nothing left to delete")
+		Expect(r.upsertSecret(ctx, gitea, initKey.Name, map[string]string{"init_directory_structure.sh": "#!/bin/bash"}, false)).To(Succeed())
+		Expect(r.deleteStaleInitSecrets(ctx, gitea)).To(Succeed())
+		Expect(k8sClient.Get(ctx, initKey, &corev1.Secret{})).To(Succeed(), "each Gitea is checked once per process")
 	})
 })

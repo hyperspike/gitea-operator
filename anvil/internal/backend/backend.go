@@ -24,6 +24,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -31,6 +32,16 @@ import (
 
 // ConfigPath is the app.ini location shared by the Gitea and Forgejo images.
 const ConfigPath = "/data/gitea/conf/app.ini"
+
+// AppIni is the app.ini the forge reads: GITEA_APP_INI, as the forge reads
+// it, or ConfigPath. Everything in anvil that reads or writes app.ini uses
+// it, so the init containers and the sidecar agree on the file.
+func AppIni() string {
+	if p := os.Getenv("GITEA_APP_INI"); p != "" {
+		return p
+	}
+	return ConfigPath
+}
 
 // OAuth2Source describes the OAuth2 login source an Auth manages. Name
 // identifies the source in the forge.
@@ -82,7 +93,7 @@ func GroupTeamMapEqual(stored string, m map[string]map[string][]string) bool {
 type Backend interface {
 	// Name identifies the forge, e.g. "gitea" or "forgejo".
 	Name() string
-	// InitDB loads the database settings from ConfigPath and connects.
+	// InitDB loads the database settings from AppIni and connects.
 	InitDB(ctx context.Context) error
 	// SetUserPassword sets a user's password and clears must_change_password.
 	SetUserPassword(ctx context.Context, username, password string) error

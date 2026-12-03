@@ -324,11 +324,6 @@ func (r *GiteaReconciler) reconcileGitea(ctx context.Context, gitea *hyperv1.Git
 	if err := r.upsertGiteaRoleBinding(ctx, gitea); err != nil {
 		return ctrl.Result{}, err
 	}
-	// The init scripts once lived in these Secrets; anvil's init
-	// subcommands replaced them.
-	if err := r.deleteStaleInitSecrets(ctx, gitea); err != nil {
-		return ctrl.Result{}, err
-	}
 	password, err := r.getValkeyPassword(ctx, gitea)
 	if err != nil {
 		return ctrl.Result{}, err
@@ -384,6 +379,13 @@ func (r *GiteaReconciler) reconcileGitea(ctx context.Context, gitea *hyperv1.Git
 		hashed = append(hashed, map[string]string{"object-role": object.role})
 	}
 	if err := r.upsertGiteaSts(ctx, gitea, configHash(hashed...)); err != nil {
+		return ctrl.Result{}, err
+	}
+	// The init scripts once lived in these Secrets; anvil's init
+	// subcommands replaced them. Delete them only now that the
+	// StatefulSet's template no longer mounts them, so a pod recreated
+	// from the old template can't be left without its volumes.
+	if err := r.deleteStaleInitSecrets(ctx, gitea); err != nil {
 		return ctrl.Result{}, err
 	}
 	if err := r.upsertPDB(ctx, gitea); err != nil {

@@ -76,7 +76,7 @@ func runInitDirs(backend.Backend) error {
 }
 
 func runEnvToIni(b backend.Backend) error {
-	path := configPath()
+	path := backend.AppIni()
 	_, err := os.Stat(path)
 	exists := err == nil
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -115,13 +115,4 @@ func runConfigure(b backend.Backend) error {
 	}
 	slog.Info("admin account ready")
 	return nil
-}
-
-// configPath is the app.ini to write: GITEA_APP_INI, as the forge reads it,
-// or the images' default.
-func configPath() string {
-	if p := os.Getenv("GITEA_APP_INI"); p != "" {
-		return p
-	}
-	return backend.ConfigPath
 }

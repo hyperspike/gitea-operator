@@ -77,7 +77,7 @@ func TestInlineSettings(t *testing.T) {
 
 func TestSettings(t *testing.T) {
 	const dbHost = "GITEA__DATABASE__HOST=db:5432"
-	dir := writeFiles(t, map[string]string{"security": "INSTALL_LOCK=true"})
+	dir := writeFiles(t, map[string]string{"security": "INSTALL_LOCK=true\nSECRET_KEY=from-file"})
 	secrets := []string{"GITEA__SECURITY__SECRET_KEY=generated"}
 	environ := []string{
 		"HOME=/data/gitea/git",
@@ -93,6 +93,7 @@ func TestSettings(t *testing.T) {
 	if want := []string{
 		"GITEA__SECURITY__SECRET_KEY=generated",
 		"GITEA__SECURITY__INSTALL_LOCK=true",
+		"GITEA__SECURITY__SECRET_KEY=from-file",
 		dbHost,
 		"GITEA__SECURITY__SECRET_KEY=from-env",
 	}; !slices.Equal(fresh, want) {

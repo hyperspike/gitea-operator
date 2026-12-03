@@ -36,7 +36,7 @@ var _ anvil.Backend = backend{}
 func (backend) Name() string { return "forgejo" }
 
 func (backend) InitDB(ctx context.Context) error {
-	setting.InitCfgProvider(anvil.ConfigPath)
+	setting.InitCfgProvider(anvil.AppIni())
 	setting.LoadDBSetting()
 
 	if setting.Database.Type == "" {

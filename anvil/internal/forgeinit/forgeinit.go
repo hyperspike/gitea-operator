@@ -114,8 +114,10 @@ func addMode(path string, mode fs.FileMode) error {
 //     false. An existing app.ini keeps its secrets: changing them would sign
 //     everyone out and break what they encrypt.
 //   - the files in each of dirs, one per section (see InlineSettings).
-//   - the GITEA__ variables in environ, such as the database settings. When
-//     the app.ini exists, the secret settings are dropped from them too.
+//   - the GITEA__ variables in environ, such as the database settings.
+//
+// When the app.ini exists, the secret settings are dropped from the files
+// and the environment too, so nothing replaces the secrets it holds.
 func Settings(exists bool, secrets []string, environ []string, dirs ...string) ([]string, error) {
 	var out []string
 	if !exists {
@@ -125,16 +127,20 @@ func Settings(exists bool, secrets []string, environ []string, dirs ...string) (
 	if err != nil {
 		return nil, err
 	}
-	out = append(out, inline...)
+	keep := func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return !exists || !slices.Contains(secretNames, strings.ToUpper(name))
+	}
+	for _, kv := range inline {
+		if keep(kv) {
+			out = append(out, kv)
+		}
+	}
 	for _, kv := range environ {
 		name, _, _ := strings.Cut(kv, "=")
-		if !strings.HasPrefix(name, envPrefix) {
-			continue
+		if strings.HasPrefix(name, envPrefix) && keep(kv) {
+			out = append(out, kv)
 		}
-		if exists && slices.Contains(secretNames, strings.ToUpper(name)) {
-			continue
-		}
-		out = append(out, kv)
 	}
 	return out, nil
 }
