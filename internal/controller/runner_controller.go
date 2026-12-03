@@ -68,27 +68,32 @@ func (r *RunnerReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		return ctrl.Result{}, nil
 	}
 	before := runner.DeepCopy()
-	err := r.reconcileRunner(ctx, runner)
+	res, err := r.reconcileRunner(ctx, runner)
 	changed := !equality.Semantic.DeepEqual(before.Status, runner.Status)
-	return finishStatus(ctx, r.Client, runner, before, changed, ctrl.Result{}, err)
+	return finishStatus(ctx, r.Client, runner, before, changed, res, err)
 }
 
-func (r *RunnerReconciler) reconcileRunner(ctx context.Context, runner *hyperv1.Runner) error {
+func (r *RunnerReconciler) reconcileRunner(ctx context.Context, runner *hyperv1.Runner) (ctrl.Result, error) {
 	h, git, org, err := hyperspikeClient.BuildFromOrg(ctx, r.Client, runner.Spec.Org, runner.Namespace)
 	if err != nil {
-		if errors.IsNotFound(err) {
-			// The Org and its Gitea are watched; their creation requeues the
-			// Runner.
+		// The Org and its Gitea are watched; their creation requeues the
+		// Runner. Another NotFound, such as the Gitea's admin Secret, isn't,
+		// so it is returned and retried.
+		switch {
+		case errors.IsNotFound(err) && org == nil:
 			markCondition(runner, &runner.Status.Conditions, conditionReady, metav1.ConditionFalse, "OrgNotFound", err.Error())
-			return nil
+			return ctrl.Result{}, nil
+		case errors.IsNotFound(err) && giteaGone(ctx, r.Client, org.Spec.Instance, org.Namespace):
+			markCondition(runner, &runner.Status.Conditions, conditionReady, metav1.ConditionFalse, reasonGiteaNotFound, err.Error())
+			return ctrl.Result{}, nil
 		}
 		markReadyCondition(runner, &runner.Status.Conditions, err, "", "", "")
-		return err
+		return ctrl.Result{}, err
 	}
 	if h == nil || git == nil {
 		markCondition(runner, &runner.Status.Conditions, conditionReady, metav1.ConditionFalse, reasonGiteaNotReady,
 			fmt.Sprintf("waiting for the gitea instance of org %q to be ready", runner.Spec.Org.Name))
-		return nil
+		return waitForGitea(ctx, r.Client, instanceKey(org.Spec.Instance, org.Namespace)), nil
 	}
 	runner.Status.TLS = git.Spec.TLS
 	err = r.upsertRunner(ctx, runner, h, git, org)
@@ -97,7 +102,7 @@ func (r *RunnerReconciler) reconcileRunner(ctx context.Context, runner *hyperv1.
 	}
 	markReadyCondition(runner, &runner.Status.Conditions, err, metav1.ConditionTrue, reasonSynced,
 		"the runner is registered with its org and its StatefulSet is in place")
-	return err
+	return ctrl.Result{}, err
 }
 
 // upsertRunner creates or updates the runner's objects.

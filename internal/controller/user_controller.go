@@ -68,18 +68,18 @@ func (r *UserReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	before := user.DeepCopy()
-	err := r.reconcileUser(ctx, user)
+	res, err := r.reconcileUser(ctx, user)
 	changed := !equality.Semantic.DeepEqual(before.Status, user.Status)
-	return finishStatus(ctx, r.Client, user, before, changed, ctrl.Result{}, err)
+	return finishStatus(ctx, r.Client, user, before, changed, res, err)
 }
 
-func (r *UserReconciler) reconcileUser(ctx context.Context, user *hyperv1.User) error {
+func (r *UserReconciler) reconcileUser(ctx context.Context, user *hyperv1.User) (ctrl.Result, error) {
 	deleting := user.GetDeletionTimestamp() != nil
 	// The finalizer goes on before the account is created, so a crash in
 	// between can't leave an account the operator won't delete.
 	if !deleting && controllerutil.AddFinalizer(user, userFinalizer) {
 		if err := r.Update(ctx, user); err != nil {
-			return err
+			return ctrl.Result{}, err
 		}
 	}
 
@@ -88,31 +88,35 @@ func (r *UserReconciler) reconcileUser(ctx context.Context, user *hyperv1.User) 
 		if apierrors.IsNotFound(err) && giteaGone(ctx, r.Client, user.Spec.Instance, user.Namespace) {
 			if deleting {
 				// No instance, so no account left to delete.
-				return r.removeFinalizer(ctx, user)
+				return ctrl.Result{}, r.removeFinalizer(ctx, user)
 			}
 			// The Gitea is watched; its creation requeues the User.
 			markCondition(user, &user.Status.Conditions, conditionReady, metav1.ConditionFalse, reasonGiteaNotFound, err.Error())
-			return nil
+			return ctrl.Result{}, nil
 		}
 		markReadyCondition(user, &user.Status.Conditions, err, "", "", "")
-		return err
+		return ctrl.Result{}, err
 	}
 	if h == nil {
-		// The Gitea is watched; becoming ready requeues the User.
+		if deleting && !user.Status.Provisioned {
+			// The account was never created, so there's nothing to delete;
+			// don't hold the User for a Gitea that may never be ready.
+			return ctrl.Result{}, r.removeFinalizer(ctx, user)
+		}
 		markCondition(user, &user.Status.Conditions, conditionReady, metav1.ConditionFalse, reasonGiteaNotReady,
 			fmt.Sprintf("waiting for gitea instance %q to be ready", user.Spec.Instance.Name))
-		return nil
+		return waitForGitea(ctx, r.Client, instanceKey(user.Spec.Instance, user.Namespace)), nil
 	}
 	s := &userSync{UserReconciler: r, h: h}
 
 	if deleting {
 		if !controllerutil.ContainsFinalizer(user, userFinalizer) {
-			return nil
+			return ctrl.Result{}, nil
 		}
 		if err := s.deleteUser(ctx, user); err != nil {
-			return err
+			return ctrl.Result{}, err
 		}
-		return r.removeFinalizer(ctx, user)
+		return ctrl.Result{}, r.removeFinalizer(ctx, user)
 	}
 
 	err = s.upsertUser(ctx, user)
@@ -122,9 +126,9 @@ func (r *UserReconciler) reconcileUser(ctx context.Context, user *hyperv1.User) 
 	markReadyCondition(user, &user.Status.Conditions, err, metav1.ConditionTrue, reasonSynced,
 		"the account exists in the forge and matches the spec")
 	if err != nil {
-		return err
+		return ctrl.Result{}, err
 	}
-	return s.importUsers(ctx, user)
+	return ctrl.Result{}, s.importUsers(ctx, user)
 }
 
 // importUsers creates a User for each forge account that has none, in the

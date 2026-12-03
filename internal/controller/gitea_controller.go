@@ -139,10 +139,12 @@ type GiteaReconciler struct {
 }
 
 // pollUnlessWatched is the result for waiting on a kind: nothing when the
-// kind is watched, so its status change requeues the Gitea, and a short
-// poll otherwise.
-func (r *GiteaReconciler) pollUnlessWatched(kind string) ctrl.Result {
-	if r.watched[kind] {
+// kind is watched and the Gitea controls the object, so its status change
+// requeues the Gitea, and a short poll otherwise. Owns only maps objects
+// whose controller is the Gitea; one the operator didn't create, such as a
+// restored or pre-created cluster, has no such reference.
+func (r *GiteaReconciler) pollUnlessWatched(kind string, controlled bool) ctrl.Result {
+	if r.watched[kind] && controlled {
 		return ctrl.Result{}
 	}
 	return ctrl.Result{RequeueAfter: 5 * time.Second}
@@ -250,14 +252,14 @@ func (r *GiteaReconciler) reconcileGitea(ctx context.Context, gitea *hyperv1.Git
 		if err := r.upsertValkey(ctx, gitea); err != nil {
 			return ctrl.Result{}, err
 		}
-		vkUp, err := r.valkeyRunning(ctx, gitea)
+		vkUp, vkControlled, err := r.valkeyRunning(ctx, gitea)
 		if err != nil {
 			return ctrl.Result{}, err
 		}
 		if !vkUp {
 			markGitea(gitea, conditionCacheReady, metav1.ConditionFalse, "Provisioning", "valkey still provisioning")
 			markReady(gitea, false, reasonCacheNotReady, "waiting for Valkey")
-			return r.pollUnlessWatched(kindValkey), nil
+			return r.pollUnlessWatched(kindValkey, vkControlled), nil
 		}
 		if !meta.IsStatusConditionTrue(gitea.Status.Conditions, conditionCacheReady) {
 			r.Recorder.Eventf(gitea, nil, corev1.EventTypeNormal, "Running",
@@ -267,7 +269,7 @@ func (r *GiteaReconciler) reconcileGitea(ctx context.Context, gitea *hyperv1.Git
 	} else {
 		meta.RemoveStatusCondition(&gitea.Status.Conditions, conditionCacheReady)
 	}
-	pgUp, err := r.pgRunning(ctx, gitea)
+	pgUp, pgControlled, err := r.pgRunning(ctx, gitea)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -278,7 +280,7 @@ func (r *GiteaReconciler) reconcileGitea(ctx context.Context, gitea *hyperv1.Git
 		if gitea.Spec.Postgres.Provider == Cnpg {
 			kind = kindCNPG
 		}
-		return r.pollUnlessWatched(kind), nil
+		return r.pollUnlessWatched(kind, pgControlled), nil
 	}
 	if !meta.IsStatusConditionTrue(gitea.Status.Conditions, conditionDatabaseReady) {
 		r.Recorder.Eventf(gitea, nil, corev1.EventTypeNormal, "Running",
@@ -823,33 +825,21 @@ func (r *GiteaReconciler) upsertPG(ctx context.Context, gitea *hyperv1.Gitea) er
 // }}}
 
 // pgRunning - check the postgres CR for state {{{
-func (r *GiteaReconciler) pgRunning(ctx context.Context, gitea *hyperv1.Gitea) (bool, error) {
+// pgRunning reports whether the Gitea's Postgres cluster is up, and whether
+// the Gitea controls it.
+func (r *GiteaReconciler) pgRunning(ctx context.Context, gitea *hyperv1.Gitea) (up, controlled bool, err error) {
 	if gitea.Spec.Postgres.Provider == Cnpg {
 		cnpg := &cnpgv1.Cluster{}
 		if err := r.Get(ctx, types.NamespacedName{Name: gitea.Name + "-db", Namespace: gitea.Namespace}, cnpg); err != nil {
-			return false, client.IgnoreNotFound(err)
+			return false, false, client.IgnoreNotFound(err)
 		}
-		if cnpg.Status.Phase == cnpgv1.PhaseHealthy {
-			return true, nil
-		}
-		return false, nil
+		return cnpg.Status.Phase == cnpgv1.PhaseHealthy, metav1.IsControlledBy(cnpg, gitea), nil
 	}
-	l := labels(gitea.Name)
-	l["app.kubernetes.io/component"] = DATABASE
-	pg := &zalandov1.Postgresql{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      gitea.Name + "-" + gitea.Name,
-			Namespace: gitea.Namespace,
-			Labels:    l,
-		},
-	}
+	pg := &zalandov1.Postgresql{}
 	if err := r.Get(ctx, types.NamespacedName{Name: gitea.Name + "-" + gitea.Name, Namespace: gitea.Namespace}, pg); err != nil {
-		return false, client.IgnoreNotFound(err)
+		return false, false, client.IgnoreNotFound(err)
 	}
-	if pg.Status.PostgresClusterStatus == "Running" {
-		return true, nil
-	}
-	return false, nil
+	return pg.Status.PostgresClusterStatus == "Running", metav1.IsControlledBy(pg, gitea), nil
 }
 
 // }}}
@@ -897,23 +887,14 @@ func (r *GiteaReconciler) upsertValkey(ctx context.Context, gitea *hyperv1.Gitea
 // }}}
 
 // valkeyRunning - check the valkey CR for state {{{
-func (r *GiteaReconciler) valkeyRunning(ctx context.Context, gitea *hyperv1.Gitea) (bool, error) {
-	l := labels(gitea.Name)
-	l["app.kubernetes.io/component"] = "cache"
-	vk := &valkeyv1.Valkey{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      gitea.Name + "-valkey",
-			Namespace: gitea.Namespace,
-			Labels:    l,
-		},
-	}
+// valkeyRunning reports whether the Gitea's Valkey is ready, and whether the
+// Gitea controls it.
+func (r *GiteaReconciler) valkeyRunning(ctx context.Context, gitea *hyperv1.Gitea) (up, controlled bool, err error) {
+	vk := &valkeyv1.Valkey{}
 	if err := r.Get(ctx, types.NamespacedName{Name: gitea.Name + "-valkey", Namespace: gitea.Namespace}, vk); err != nil {
-		return false, client.IgnoreNotFound(err)
+		return false, false, client.IgnoreNotFound(err)
 	}
-	if vk.Status.Ready {
-		return true, nil
-	}
-	return false, nil
+	return vk.Status.Ready, metav1.IsControlledBy(vk, gitea), nil
 }
 
 // }}}
@@ -1634,8 +1615,15 @@ func (r *GiteaReconciler) upsertSecret(ctx context.Context, gitea *hyperv1.Gitea
 	// The data is the operator's: a key it no longer renders, such as a
 	// config section removed from the spec, is removed.
 	existing.Data = data
-	if err := controllerutil.SetControllerReference(gitea, existing, r.Scheme); err != nil {
-		return err
+	// A Secret another controller owns keeps that owner; setting the
+	// Gitea's would fail with AlreadyOwnedError on every reconcile.
+	if owner := metav1.GetControllerOf(existing); owner == nil || owner.UID == gitea.UID {
+		if err := controllerutil.SetControllerReference(gitea, existing, r.Scheme); err != nil {
+			return err
+		}
+	} else if !equality.Semantic.DeepEqual(base.Data, existing.Data) {
+		logger.Info("secret is controlled by another object; updating its data and leaving its owner",
+			"secret", name, "owner", owner.Kind+"/"+owner.Name)
 	}
 	if equality.Semantic.DeepEqual(base, existing) {
 		return nil

@@ -19,10 +19,12 @@ package controller
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/event"
@@ -39,6 +41,22 @@ import (
 // ready. They watch those objects instead of polling: a dependency that is
 // created, deleted, changes its spec or becomes ready or unready requeues
 // the objects that refer to it.
+
+// giteaPollInterval is how often a dependent looks again at a Gitea that is
+// ready but whose client isn't, see waitForGitea.
+const giteaPollInterval = 10 * time.Second
+
+// waitForGitea is the result for a dependent whose Gitea client came back
+// nil. A Gitea that isn't ready is watched, so its becoming ready requeues
+// the dependent. A ready one with no client is a TLS Gitea whose
+// certificate isn't ready, which isn't watched, so look again shortly.
+func waitForGitea(ctx context.Context, c client.Client, key types.NamespacedName) ctrl.Result {
+	g := &hyperv1.Gitea{}
+	if err := c.Get(ctx, key, g); err == nil && g.Status.Ready {
+		return ctrl.Result{RequeueAfter: giteaPollInterval}
+	}
+	return ctrl.Result{}
+}
 
 // readinessChanged passes creates, deletes, spec changes and changes to an
 // object's readiness, and drops other status updates, which the dependents

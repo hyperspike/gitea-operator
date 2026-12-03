@@ -114,13 +114,18 @@ func (r *OrgReconciler) reconcileOrg(ctx context.Context, org *hyperv1.Org) (ctr
 			r.setCondition(org, conditionReady, metav1.ConditionFalse, reasonGiteaNotFound, err.Error())
 			return ctrl.Result{}, nil
 		}
+		r.setCondition(org, conditionReady, metav1.ConditionFalse, reasonSyncFailed, err.Error())
 		return ctrl.Result{}, err
 	}
 	if h == nil {
-		// The Gitea is watched; becoming ready requeues the Org.
+		if deleting && !org.Status.Provisioned {
+			// The org was never created, so there's nothing to delete; don't
+			// hold the Org for a Gitea that may never be ready.
+			return ctrl.Result{}, r.removeFinalizer(ctx, org)
+		}
 		msg := fmt.Sprintf("waiting for gitea instance %q to be ready", org.Spec.Instance.Name)
 		r.setCondition(org, conditionReady, metav1.ConditionFalse, reasonGiteaNotReady, msg)
-		return ctrl.Result{}, nil
+		return waitForGitea(ctx, r.Client, instanceKey(org.Spec.Instance, org.Namespace)), nil
 	}
 	s := &orgSync{OrgReconciler: r, h: h}
 

@@ -19,9 +19,12 @@ package controller
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	g "code.gitea.io/sdk/gitea"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	hyperv1 "hyperspike.io/gitea-operator/api/v1"
@@ -31,6 +34,9 @@ import (
 var (
 	errNoRepoOwner   = errors.New("repo must be created for either user or org")
 	errTwoRepoOwners = errors.New("repo cannot be created for both user and org")
+	// errOwnerNotFound wraps the NotFound for a missing User or Org, telling
+	// it apart from a NotFound for the owner's Gitea or its admin Secret.
+	errOwnerNotFound = errors.New("repo owner not found")
 )
 
 // repoOwner is the Gitea account a repository lives under: the User's name,
@@ -38,6 +44,10 @@ var (
 type repoOwner struct {
 	name   string
 	isUser bool
+	// instance is the owner's Gitea instance.
+	instance types.NamespacedName
+	// provisioned is true once the account exists in Gitea.
+	provisioned bool
 }
 
 func (o repoOwner) kind() string {
@@ -50,13 +60,13 @@ func (o repoOwner) kind() string {
 // resolveRepoOwner validates that exactly one owner is referenced and returns
 // it along with a client for the owner's Gitea instance. The client is nil
 // while the owner or its Gitea instance is still being provisioned; callers
-// should requeue. A NotFound error means the owner resource does not exist.
+// should requeue. errOwnerNotFound means the owner resource does not exist;
+// another NotFound is for its Gitea instance or the instance's admin Secret.
 func resolveRepoOwner(ctx context.Context, c client.Client, user *hyperv1.UserRef, org *hyperv1.OrgRef, ns string) (repoOwner, *hclient.Client, error) {
 	var (
-		owner       repoOwner
-		instance    hyperv1.InstanceType
-		instanceNS  string
-		provisioned bool
+		owner      repoOwner
+		instance   hyperv1.InstanceType
+		instanceNS string
 	)
 	switch {
 	case user == nil && org == nil:
@@ -66,24 +76,34 @@ func resolveRepoOwner(ctx context.Context, c client.Client, user *hyperv1.UserRe
 	case org != nil:
 		o := &hyperv1.Org{}
 		if err := c.Get(ctx, types.NamespacedName{Name: org.Name, Namespace: refNamespace(org.Namespace, ns)}, o); err != nil {
-			return owner, nil, err
+			return owner, nil, ownerGetError(err)
 		}
-		owner = repoOwner{name: o.GiteaName()}
-		instance, instanceNS, provisioned = o.Spec.Instance, o.Namespace, o.Status.Provisioned
+		owner = repoOwner{name: o.GiteaName(), provisioned: o.Status.Provisioned}
+		instance, instanceNS = o.Spec.Instance, o.Namespace
 	default:
 		u := &hyperv1.User{}
 		if err := c.Get(ctx, types.NamespacedName{Name: user.Name, Namespace: refNamespace(user.Namespace, ns)}, u); err != nil {
-			return owner, nil, err
+			return owner, nil, ownerGetError(err)
 		}
-		owner = repoOwner{name: u.Name, isUser: true}
-		instance, instanceNS, provisioned = u.Spec.Instance, u.Namespace, u.Status.Provisioned
+		owner = repoOwner{name: u.Name, isUser: true, provisioned: u.Status.Provisioned}
+		instance, instanceNS = u.Spec.Instance, u.Namespace
 	}
-	if !provisioned {
+	owner.instance = instanceKey(instance, instanceNS)
+	if !owner.provisioned {
 		// the account doesn't exist in Gitea yet
 		return owner, nil, nil
 	}
 	h, _, err := hclient.Build(ctx, c, &instance, instanceNS)
 	return owner, h, err
+}
+
+// ownerGetError marks a NotFound from reading the owner with
+// errOwnerNotFound.
+func ownerGetError(err error) error {
+	if apierrors.IsNotFound(err) {
+		return fmt.Errorf("%w: %w", errOwnerNotFound, err)
+	}
+	return err
 }
 
 func refNamespace(refNS, defaultNS string) string {
@@ -113,4 +133,28 @@ func deleteGiteaRepo(h *g.Client, owner repoOwner, name string) error {
 		return nil
 	}
 	return err
+}
+
+// ownerOrGiteaGone reports whether err from resolveRepoOwner means the
+// owner or its Gitea instance has been deleted, so there is no account left
+// to delete a repository from. Other NotFounds, such as a missing admin
+// Secret, don't count.
+func ownerOrGiteaGone(ctx context.Context, c client.Client, owner repoOwner, err error) bool {
+	if errors.Is(err, errOwnerNotFound) {
+		return true
+	}
+	if !apierrors.IsNotFound(err) || owner.instance.Name == "" {
+		return false
+	}
+	return apierrors.IsNotFound(c.Get(ctx, owner.instance, &hyperv1.Gitea{}))
+}
+
+// waitForOwner is the result for a repository whose owner had no client: an
+// owner not yet in Gitea is watched, and otherwise it's the owner's Gitea
+// being waited on (see waitForGitea).
+func waitForOwner(ctx context.Context, c client.Client, owner repoOwner) ctrl.Result {
+	if !owner.provisioned {
+		return ctrl.Result{}
+	}
+	return waitForGitea(ctx, c, owner.instance)
 }

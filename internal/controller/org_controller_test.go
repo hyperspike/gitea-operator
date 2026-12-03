@@ -80,11 +80,12 @@ var _ = Describe("Org Controller", func() {
 		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, org))).To(BeTrue())
 	})
 
-	It("keeps its finalizer on deletion while the Gitea instance exists", func() {
+	It("keeps its finalizer on deletion while the Gitea instance exists and the org was created in it", func() {
 		newGitea(ctx, giteaName)
 		newOrg(ctx, key.Name, giteaName)
 		_, err := reconcileOrg()
 		Expect(err).NotTo(HaveOccurred())
+		markProvisioned(ctx, &hyperspikeiov1.Org{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: DEFAULT}})
 		Expect(k8sClient.Delete(ctx, getOrg())).To(Succeed())
 
 		_, err = reconcileOrg()
