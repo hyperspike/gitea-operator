@@ -267,6 +267,9 @@ func (r *GiteaReconciler) reconcileGitea(ctx context.Context, gitea *hyperv1.Git
 		}
 		markGitea(gitea, conditionCacheReady, metav1.ConditionTrue, "Running", "valkey ready")
 	} else {
+		if err := r.deleteValkey(ctx, gitea); err != nil {
+			return ctrl.Result{}, err
+		}
 		meta.RemoveStatusCondition(&gitea.Status.Conditions, conditionCacheReady)
 	}
 	pgUp, pgControlled, err := r.pgRunning(ctx, gitea)
@@ -726,6 +729,31 @@ func (r *GiteaReconciler) upsertValkey(ctx context.Context, gitea *hyperv1.Gitea
 	} else {
 		return err
 	}
+	return nil
+}
+
+// deleteValkey deletes the Valkey cluster the Gitea created, once
+// spec.valkey is off: the same reconcile moves Gitea's cache, sessions and
+// queues back to memory and the database, rolling the pod. A Valkey the
+// Gitea doesn't control is left alone, as is a cluster without the Valkey
+// operator's CRD.
+func (r *GiteaReconciler) deleteValkey(ctx context.Context, gitea *hyperv1.Gitea) error {
+	vk := &valkeyv1.Valkey{}
+	err := r.Get(ctx, types.NamespacedName{Name: gitea.Name + "-valkey", Namespace: gitea.Namespace}, vk)
+	if errors.IsNotFound(err) || meta.IsNoMatchError(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !metav1.IsControlledBy(vk, gitea) || vk.DeletionTimestamp != nil {
+		return nil
+	}
+	if err := r.Delete(ctx, vk); client.IgnoreNotFound(err) != nil {
+		return err
+	}
+	r.Recorder.Eventf(gitea, vk, corev1.EventTypeNormal, "Deleted",
+		"CacheDelete", "Valkey %s deleted, since spec.valkey is off", vk.Name)
 	return nil
 }
 
@@ -1868,6 +1896,7 @@ func (r *GiteaReconciler) upsertGiteaSts(ctx context.Context, gitea *hyperv1.Git
 			Selector: &metav1.LabelSelector{
 				MatchLabels: labels(gitea.Name),
 			},
+			PersistentVolumeClaimRetentionPolicy: giteaVolumeRetention(gitea),
 			VolumeClaimTemplates: []corev1.PersistentVolumeClaim{
 				{
 					ObjectMeta: metav1.ObjectMeta{
@@ -2213,15 +2242,21 @@ func (r *GiteaReconciler) upsertGiteaSts(ctx context.Context, gitea *hyperv1.Git
 		types.NamespacedName{Name: statefulSetPVC(dataVolume, gitea.Name, 0), Namespace: gitea.Namespace}, disk); err != nil {
 		return err
 	}
-	if !templateChanged(&existing.Spec.Template, &sts.Spec.Template) {
+	retentionChanged := !equality.Semantic.DeepEqual(existing.Spec.PersistentVolumeClaimRetentionPolicy,
+		sts.Spec.PersistentVolumeClaimRetentionPolicy)
+	templateDiffers := templateChanged(&existing.Spec.Template, &sts.Spec.Template)
+	if !retentionChanged && !templateDiffers {
 		return nil
 	}
+	existing.Spec.PersistentVolumeClaimRetentionPolicy = sts.Spec.PersistentVolumeClaimRetentionPolicy
 	existing.Spec.Template = sts.Spec.Template
 	if err := r.Update(ctx, existing); err != nil {
 		return err
 	}
-	r.Recorder.Eventf(gitea, nil, corev1.EventTypeNormal, "Updated",
-		"StatefulSetUpdate", "StatefulSet %s pod template updated", gitea.Name)
+	if templateDiffers {
+		r.Recorder.Eventf(gitea, nil, corev1.EventTypeNormal, "Updated",
+			"StatefulSetUpdate", "StatefulSet %s pod template updated", gitea.Name)
+	}
 	return nil
 }
 

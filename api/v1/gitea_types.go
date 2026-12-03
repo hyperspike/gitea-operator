@@ -364,7 +364,27 @@ type GiteaStorageSpec struct {
 	// to 15Gi.
 	// +optional
 	DatabaseSize *resource.Quantity `json:"databaseSize,omitempty"`
+
+	// whenDeleted says what happens to the Gitea data volume, which holds the
+	// repositories, when the Gitea is deleted. Retain (the default) keeps the
+	// PersistentVolumeClaim, data-<name>-0, for you to delete or reuse: a
+	// Gitea of the same name in the namespace picks it up again. Delete
+	// deletes it with the instance. The database's volumes go with the
+	// database either way.
+	// +kubebuilder:validation:Enum=Retain;Delete
+	// +optional
+	WhenDeleted VolumeDeletePolicy `json:"whenDeleted,omitempty"`
 }
+
+// VolumeDeletePolicy says whether a volume is kept or deleted with its owner.
+type VolumeDeletePolicy string
+
+const (
+	// VolumeRetain keeps the volume.
+	VolumeRetain VolumeDeletePolicy = "Retain"
+	// VolumeDelete deletes the volume.
+	VolumeDelete VolumeDeletePolicy = "Delete"
+)
 
 // Counting the keys zalando takes keeps the rules within CEL's cost budget,
 // which iterating the unbounded resource maps exceeds.

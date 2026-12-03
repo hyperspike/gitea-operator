@@ -185,8 +185,9 @@ the second command doesn't matter. Sign in as `demo` with the password
 ## 7. Clean up
 
 Deleting a `User`, `Org` or `Repo` deletes it in Gitea. Deleting the `Gitea`
-deletes the instance and its database cluster. Gitea's data volume is kept,
-as a StatefulSet's volumes are, so delete its claim too:
+deletes the instance and its database cluster. Gitea's data volume, which
+holds the repositories, is kept unless `spec.storage.whenDeleted` is
+`Delete`, so delete its claim too:
 
 ```sh
 kubectl delete -f content.yaml

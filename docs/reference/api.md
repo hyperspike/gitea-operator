@@ -642,6 +642,7 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `giteaSize` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#quantity-resource-api)_ | giteaSize is the size of the Gitea data volume (repositories,<br />attachments, LFS). Defaults to 50Gi. |  | Optional: \{\} <br /> |
 | `databaseSize` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#quantity-resource-api)_ | databaseSize is the size of each Postgres instance's volume. Defaults<br />to 15Gi. |  | Optional: \{\} <br /> |
+| `whenDeleted` _[VolumeDeletePolicy](#volumedeletepolicy)_ | whenDeleted says what happens to the Gitea data volume, which holds the<br />repositories, when the Gitea is deleted. Retain (the default) keeps the<br />PersistentVolumeClaim, data-<name>-0, for you to delete or reuse: a<br />Gitea of the same name in the namespace picks it up again. Delete<br />deletes it with the instance. The database's volumes go with the<br />database either way. |  | Enum: [Retain Delete] <br />Optional: \{\} <br /> |
 
 
 #### IndexerSpec
@@ -1381,6 +1382,23 @@ _Appears in:_
 | `actions` _[ActionsStatus](#actionsstatus)_ | actions records the Actions secrets and variables the operator<br />created. |  | Optional: \{\} <br /> |
 | `tokens` _[AccessTokenStatus](#accesstokenstatus) array_ | tokens are the access tokens the operator created. |  | MaxItems: 32 <br />Optional: \{\} <br /> |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#condition-v1-meta) array_ | conditions report the user's state. "Ready" is True once the account exists in the forge and matches the spec,<br />and False, with a reason, while it waits for its Gitea instance or<br />the last attempt failed. |  | Optional: \{\} <br /> |
+
+
+#### VolumeDeletePolicy
+
+_Underlying type:_ _string_
+
+VolumeDeletePolicy says whether a volume is kept or deleted with its owner.
+
+
+
+_Appears in:_
+- [GiteaStorageSpec](#giteastoragespec)
+
+| Field | Description |
+| --- | --- |
+| `Retain` | VolumeRetain keeps the volume.<br /> |
+| `Delete` | VolumeDelete deletes the volume.<br /> |
 
 
 #### Webhook

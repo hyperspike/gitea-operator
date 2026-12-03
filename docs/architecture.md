@@ -48,7 +48,7 @@ For a `Gitea` named `<name>`, in its namespace:
 | Object | Name | When |
 |--------|------|------|
 | StatefulSet (one replica) | `<name>` | always |
-| PersistentVolumeClaim | `data-<name>-0` | always; kept when the `Gitea` is deleted |
+| PersistentVolumeClaim | `data-<name>-0` | always; kept when the `Gitea` is deleted, unless `storage.whenDeleted: Delete` |
 | Service, HTTP (80, or 443 with TLS) and SSH (22) | `<name>` | always |
 | ServiceAccount | `<name>` | always |
 | Secret: admin username, password and API token | `<name>-admin` | always |
@@ -70,7 +70,8 @@ For a `Gitea` named `<name>`, in its namespace:
 | NetworkPolicies | `<name>`, … | `networkPolicy.enabled` |
 
 Everything in the cluster is owned by the `Gitea`, so Kubernetes deletes it
-with the instance, except the data volume claim. Cloud buckets, keys and
+with the instance, except the data volume claim unless
+`spec.storage.whenDeleted` is `Delete`. Cloud buckets, keys and
 identities are deleted by the operator through a finalizer; backup buckets
 are kept.
 

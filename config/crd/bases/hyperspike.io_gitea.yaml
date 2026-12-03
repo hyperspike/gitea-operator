@@ -2678,6 +2678,18 @@ spec:
                       attachments, LFS). Defaults to 50Gi.
                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                     x-kubernetes-int-or-string: true
+                  whenDeleted:
+                    description: |-
+                      whenDeleted says what happens to the Gitea data volume, which holds the
+                      repositories, when the Gitea is deleted. Retain (the default) keeps the
+                      PersistentVolumeClaim, data-<name>-0, for you to delete or reuse: a
+                      Gitea of the same name in the namespace picks it up again. Delete
+                      deletes it with the instance. The database's volumes go with the
+                      database either way.
+                    enum:
+                    - Retain
+                    - Delete
+                    type: string
                 type: object
               tls:
                 default: false

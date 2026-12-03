@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -140,4 +141,27 @@ func growSize(rec events.EventRecorder, owner runtime.Object, what, current stri
 // sizeString formats a size the way the database CRs take it.
 func sizeString(q resource.Quantity) string {
 	return q.String()
+}
+
+// giteaVolumeRetention is the Gitea StatefulSet's claim retention policy:
+// spec.storage.whenDeleted when the Gitea is deleted, and Retain on scale
+// down, which a one-replica StatefulSet never does.
+func giteaVolumeRetention(gitea *hyperv1.Gitea) *appsv1.StatefulSetPersistentVolumeClaimRetentionPolicy {
+	deleted := appsv1.RetainPersistentVolumeClaimRetentionPolicyType
+	if gitea.Spec.Storage != nil && gitea.Spec.Storage.WhenDeleted == hyperv1.VolumeDelete {
+		deleted = appsv1.DeletePersistentVolumeClaimRetentionPolicyType
+	}
+	return &appsv1.StatefulSetPersistentVolumeClaimRetentionPolicy{
+		WhenDeleted: deleted,
+		WhenScaled:  appsv1.RetainPersistentVolumeClaimRetentionPolicyType,
+	}
+}
+
+// runnerVolumeRetention deletes runner volumes with their replicas: they
+// hold only Docker images and build caches, which a new runner rebuilds.
+func runnerVolumeRetention() *appsv1.StatefulSetPersistentVolumeClaimRetentionPolicy {
+	return &appsv1.StatefulSetPersistentVolumeClaimRetentionPolicy{
+		WhenDeleted: appsv1.DeletePersistentVolumeClaimRetentionPolicyType,
+		WhenScaled:  appsv1.DeletePersistentVolumeClaimRetentionPolicyType,
+	}
 }

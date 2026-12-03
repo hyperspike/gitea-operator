@@ -72,10 +72,14 @@ share a runner between orgs with different trust levels.
 
 ## Deleting
 
-Deleting a `Runner` deletes its StatefulSet, Secret and ConfigMap. Its
-volumes' claims (`data-<runner>-<n>`) are kept, as a StatefulSet's are;
-delete them yourself. The runners stay listed as offline in the org's
-settings; remove them there.
+Deleting a `Runner` removes its runners from the org, then deletes its
+StatefulSet, volumes, Secret and ConfigMap. Scaling `replicas` down deletes
+the volumes of the replicas scaled away, and removes their registrations
+once they're offline.
+
+Removing registrations needs the forge's org runners API (Gitea 1.25 and
+later). Without it, a `RunnersNotRemoved` Warning event names the runners
+to remove in the org's settings, and the `Runner` is deleted anyway.
 
 ## Status
 

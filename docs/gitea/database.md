@@ -53,8 +53,8 @@ fine for a single pod. With `spec.tls`, Valkey serves TLS from the same
 issuer, and with `spec.prometheus` it gets ServiceMonitors too.
 
 `CacheReady` reports Valkey's state. Turning Valkey off rolls Gitea back
-onto memory and the database; the Valkey cluster is left in place for you
-to delete.
+onto memory and the database, which signs everyone out, and deletes the
+Valkey cluster the operator created.
 
 ## Volume sizes
 
@@ -63,7 +63,13 @@ spec:
   storage:
     giteaSize: 100Gi     # Gitea's data volume; default 50Gi
     databaseSize: 30Gi   # each Postgres instance; default 15Gi
+    whenDeleted: Retain  # or Delete: what happens to Gitea's volume with the Gitea
 ```
+
+`whenDeleted: Retain`, the default, keeps Gitea's data volume claim,
+`data-<name>-0`, when the `Gitea` is deleted; a new `Gitea` of the same name
+in the namespace picks it up again. `Delete` deletes it with the instance.
+The database's volumes go with the database either way.
 
 Gitea's data volume holds repositories, and attachments, LFS objects and
 packages unless [object storage](../object-storage/README.md) holds those.
