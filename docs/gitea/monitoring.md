@@ -17,10 +17,11 @@ With the [Prometheus operator](https://prometheus-operator.dev) installed,
   into the Secret `<name>-metrics-token`, and adds the Service
   `<name>-metrics` and a ServiceMonitor `<name>` that scrapes with that
   token, over HTTPS when `spec.tls` is set;
-- with the `zalando` provider, adds a
+- adds the Service `<name>-db-metrics` and a ServiceMonitor `<name>-db` for
+  the database: with `zalando`, a
   [postgres-exporter](https://github.com/prometheus-community/postgres_exporter)
-  sidecar to the database pods, the Service `<name>-db-metrics` and a
-  ServiceMonitor `<name>-db`. CloudNativePG databases aren't scraped yet;
+  sidecar the operator adds to the database pods; with `cnpg`, the exporter
+  CloudNativePG runs in every instance;
 - with `valkey`, turns on the Valkey operator's metrics for the cache.
 
 `prometheusLabels` are added to every ServiceMonitor, so your Prometheus's

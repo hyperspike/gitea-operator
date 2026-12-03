@@ -1417,10 +1417,10 @@ func (r *GiteaReconciler) upsertMetricsServicePG(ctx context.Context, gitea *hyp
 	l["app.kubernetes.io/component"] = Metrics
 	l["app.kubernetes.io/app"] = "postgres"
 
-	dbLabels := map[string]string{
-		"application": "spilo",
-		"team":        gitea.Name,
-	}
+	// Zalando's pods run the postgres-exporter sidecar the operator adds;
+	// CloudNativePG's instances serve their own exporter. Both name the port
+	// "metrics".
+	dbLabels, _ := databasePods(gitea)
 	svc := &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      gitea.Name + "-db-metrics",
@@ -1444,7 +1444,8 @@ func (r *GiteaReconciler) upsertMetricsServicePG(ctx context.Context, gitea *hyp
 	if err := controllerutil.SetControllerReference(gitea, svc, r.Scheme); err != nil {
 		return err
 	}
-	err := r.Get(ctx, types.NamespacedName{Name: gitea.Name + "-db-metrics", Namespace: gitea.Namespace}, svc)
+	existing := &corev1.Service{}
+	err := r.Get(ctx, types.NamespacedName{Name: gitea.Name + "-db-metrics", Namespace: gitea.Namespace}, existing)
 	if err != nil && errors.IsNotFound(err) {
 		if err := r.Create(ctx, svc); err != nil {
 			logger.Error(err, "failed to create metrics service")
@@ -1452,9 +1453,23 @@ func (r *GiteaReconciler) upsertMetricsServicePG(ctx context.Context, gitea *hyp
 		}
 		r.Recorder.Eventf(gitea, svc, corev1.EventTypeNormal, "Creating",
 			"MetricsServiceCreate", "Metrics Service %s is being created", gitea.Name+"-db-metrics")
-	} else {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
+	// Earlier releases selected Zalando's pods whatever the provider.
+	if equality.Semantic.DeepEqual(existing.Spec.Selector, svc.Spec.Selector) {
+		return nil
+	}
+	base := existing.DeepCopy()
+	existing.Spec.Selector = svc.Spec.Selector
+	if err := r.Patch(ctx, existing, client.MergeFrom(base)); err != nil {
+		logger.Error(err, "failed to update metrics service")
+		return err
+	}
+	r.Recorder.Eventf(gitea, existing, corev1.EventTypeNormal, "Updated",
+		"MetricsServiceUpdate", "Metrics Service %s updated", gitea.Name+"-db-metrics")
 	return nil
 }
 

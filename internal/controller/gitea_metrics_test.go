@@ -71,4 +71,21 @@ var _ = Describe("Gitea metrics token", func() {
 		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: name + "-metrics-token", Namespace: DEFAULT}, secret)).To(Succeed())
 		Expect(metav1.IsControlledBy(secret, gitea)).To(BeTrue())
 	})
+
+	It("points the database metrics Service at the provider's pods", func() {
+		svcKey := types.NamespacedName{Name: name + "-db-metrics", Namespace: DEFAULT}
+		DeferCleanup(func() { cleanup(ctx, &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: svcKey.Name, Namespace: DEFAULT}}) })
+
+		Expect(r.upsertMetricsServicePG(ctx, gitea)).To(Succeed())
+		svc := &corev1.Service{}
+		Expect(k8sClient.Get(ctx, svcKey, svc)).To(Succeed())
+		Expect(svc.Spec.Selector).To(Equal(map[string]string{"cluster-name": name + "-" + name, "application": "spilo"}))
+
+		// A Service an earlier release made for a cnpg database is corrected.
+		gitea.Spec.Postgres.Provider = "cnpg"
+		Expect(r.upsertMetricsServicePG(ctx, gitea)).To(Succeed())
+		Expect(k8sClient.Get(ctx, svcKey, svc)).To(Succeed())
+		Expect(svc.Spec.Selector).To(Equal(map[string]string{"cnpg.io/cluster": name + "-db"}))
+		Expect(svc.Spec.Ports[0].TargetPort.StrVal).To(Equal("metrics"))
+	})
 })
