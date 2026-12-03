@@ -137,7 +137,7 @@ type GiteaSpec struct {
 	// +optional
 	Storage *GiteaStorageSpec `json:"storage,omitempty"`
 
-	// postgres Configuration
+	// postgres configures the Postgres operator that runs the database.
 	// +optional
 	Postgres PostgresSpec `json:"postgres,omitempty"`
 

@@ -24,11 +24,11 @@ import (
 // RunnerSpec defines the desired state of Runner
 // +kubebuilder:validation:XValidation:rule="!has(self.userNamespaces) || !self.userNamespaces || self.rootless",message="userNamespaces requires rootless"
 type RunnerSpec struct {
-	// replicas is the number of runners.
+	// replicas is the number of runners. Defaults to 1.
 	// +kubebuilder:default:=1
 	// +kubebuilder:validation:Minimum=0
 	// +optional
-	Replicas int32 `json:"replicas"`
+	Replicas *int32 `json:"replicas,omitempty"`
 
 	// rootless runs the Docker daemon as UID 1000 inside a user namespace
 	// (the act_runner "dind-rootless" image) instead of as root in a separate

@@ -324,7 +324,7 @@ func runnerStatefulSet(runner *hyperv1.Runner, instanceUrl, instanceName string)
 			Labels:    labels(runner.Name),
 		},
 		Spec: appsv1.StatefulSetSpec{
-			Replicas: new(runner.Spec.Replicas),
+			Replicas: new(runnerReplicas(runner)),
 			Selector: &metav1.LabelSelector{
 				MatchLabels: labels(runner.Name),
 			},
@@ -562,7 +562,7 @@ func (r *RunnerReconciler) upsertRunnerSts(ctx context.Context, runner *hyperv1.
 	}
 	// Grow each replica's volume; the claim template only applies to new ones.
 	size := runnerSize(runner)
-	for i := range int(runner.Spec.Replicas) {
+	for i := range int(runnerReplicas(runner)) {
 		key := types.NamespacedName{Name: statefulSetPVC(dataVolume, runner.Name, i), Namespace: runner.Namespace}
 		if err := growPVC(ctx, r.Client, r.Recorder, runner, key, size); err != nil {
 			return err
@@ -604,4 +604,13 @@ func runnerPodLabels(runner *hyperv1.Runner) map[string]string {
 	l := labels(runner.Name)
 	l[roleLabel] = roleRunner
 	return l
+}
+
+// runnerReplicas is spec.replicas, or the CRD default of 1 when a client
+// sent the Runner without it.
+func runnerReplicas(runner *hyperv1.Runner) int32 {
+	if runner.Spec.Replicas == nil {
+		return 1
+	}
+	return *runner.Spec.Replicas
 }

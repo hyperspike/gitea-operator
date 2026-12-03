@@ -93,7 +93,7 @@ spec:
                 type: object
               replicas:
                 default: 1
-                description: replicas is the number of runners.
+                description: replicas is the number of runners. Defaults to 1.
                 format: int32
                 minimum: 0
                 type: integer

@@ -21,6 +21,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -72,5 +73,25 @@ var _ = Describe("User Controller", func() {
 		u := &hyperspikeiov1.User{}
 		Expect(k8sClient.Get(ctx, key, u)).To(Succeed())
 		expectWaiting(res, err, u.Status.Conditions, reasonGiteaNotReady)
+	})
+
+	It("generates a password Secret with the default name and key when spec.password is unset", func() {
+		u := &hyperspikeiov1.User{ObjectMeta: metav1.ObjectMeta{Name: "user-nopw", Namespace: DEFAULT}}
+		secretKey := types.NamespacedName{Name: "user-nopw-password", Namespace: DEFAULT}
+		DeferCleanup(func() {
+			cleanup(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: secretKey.Name, Namespace: DEFAULT}})
+		})
+		r := &UserReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
+
+		pw, err := r.password(ctx, u)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(pw).NotTo(BeEmpty())
+		secret := &corev1.Secret{}
+		Expect(k8sClient.Get(ctx, secretKey, secret)).To(Succeed())
+		Expect(string(secret.Data["password"])).To(Equal(pw))
+
+		again, err := r.password(ctx, u)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(again).To(Equal(pw), "the generated password is reused")
 	})
 })

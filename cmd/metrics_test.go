@@ -22,15 +22,22 @@ func TestMetricsOptionsSelfSigned(t *testing.T) {
 	}
 }
 
-func TestMetricsOptionsInsecureIgnoresCertPath(t *testing.T) {
-	opts, watcher, err := metricsOptions(metricsConfig{
-		addr: ":8080", certPath: "/does/not/exist", certName: "tls.crt", keyName: "tls.key",
-	}, nil)
+func TestMetricsOptionsInsecure(t *testing.T) {
+	opts, watcher, err := metricsOptions(metricsConfig{addr: ":8080"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if watcher != nil || opts.SecureServing || opts.FilterProvider != nil {
 		t.Error("plain HTTP metrics should have no certificate or filter")
+	}
+}
+
+func TestMetricsOptionsInsecureRejectsCertPath(t *testing.T) {
+	_, _, err := metricsOptions(metricsConfig{
+		addr: ":8080", certPath: t.TempDir(), certName: "tls.crt", keyName: "tls.key",
+	}, nil)
+	if err == nil {
+		t.Error("a certificate path with plain HTTP metrics should be an error")
 	}
 }
 

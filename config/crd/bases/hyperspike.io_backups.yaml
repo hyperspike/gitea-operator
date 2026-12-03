@@ -91,9 +91,7 @@ spec:
             - instance
             type: object
           status:
-            description: |-
-              status defines the observed state of Backup
-              status is the observed state of the Backup.
+            description: status is the observed state of the Backup.
             properties:
               completedAt:
                 description: completedAt is when the backup completed or failed.

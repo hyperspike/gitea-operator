@@ -133,7 +133,7 @@ var _ = Describe("Volume sizes", func() {
 	)
 
 	It("sizes a runner's volume from the spec, defaulting to 10Gi", func() {
-		runner := &hyperspikeiov1.Runner{ObjectMeta: metav1.ObjectMeta{Name: "r", Namespace: DEFAULT}, Spec: hyperspikeiov1.RunnerSpec{Replicas: 1}}
+		runner := &hyperspikeiov1.Runner{ObjectMeta: metav1.ObjectMeta{Name: "r", Namespace: DEFAULT}, Spec: hyperspikeiov1.RunnerSpec{Replicas: new(int32(1))}}
 		claim := func(sts *appsv1.StatefulSet) resource.Quantity {
 			return sts.Spec.VolumeClaimTemplates[0].Spec.Resources.Requests[corev1.ResourceStorage]
 		}

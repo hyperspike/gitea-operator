@@ -93,7 +93,8 @@ spec:
                 description: private indicates whether the repository is private.
                 type: boolean
               service:
-                description: service The service to pull from
+                description: service is the kind of server the repository is migrated
+                  from.
                 enum:
                 - git
                 - github
@@ -134,9 +135,7 @@ spec:
                 services
               rule: '!has(self.service) || self.service == ''git'' || has(self.authToken)'
           status:
-            description: |-
-              status defines the observed state of MigrateRepo
-              status is the observed state of the MigrateRepo.
+            description: status is the observed state of the MigrateRepo.
             properties:
               conditions:
                 description: |-

@@ -56,13 +56,15 @@ spec:
           metadata:
             type: object
           spec:
-            description: AuthSpec defines the desired state of Auth
+            description: spec is the desired state of the Auth.
             properties:
               autoDiscoveryURL:
-                description: The URL to the OIDC provider (e.g. https://oidc.example.com)
+                description: |-
+                  autoDiscoveryURL is the provider's OpenID discovery URL, e.g.
+                  https://oidc.example.com/.well-known/openid-configuration.
                 type: string
               clientID:
-                description: The client ID for the OIDC provider
+                description: clientID is the Secret key holding the OIDC client ID.
                 properties:
                   key:
                     description: The key of the secret to select from.  Must be a
@@ -85,7 +87,8 @@ spec:
                 type: object
                 x-kubernetes-map-type: atomic
               clientSecret:
-                description: The client secret for the OIDC provider
+                description: clientSecret is the Secret key holding the OIDC client
+                  secret.
                 properties:
                   key:
                     description: The key of the secret to select from.  Must be a
@@ -108,7 +111,8 @@ spec:
                 type: object
                 x-kubernetes-map-type: atomic
               groupClaimName:
-                description: Group Claim name to use for group membership
+                description: groupClaimName is the ID token claim that lists the user's
+                  groups.
                 type: string
               groupTeamMap:
                 additionalProperties:
@@ -118,7 +122,7 @@ spec:
                     type: array
                   type: object
                 description: |-
-                  GroupTeamMap adds users to Gitea teams from their identity provider
+                  groupTeamMap adds users to Gitea teams from their identity provider
                   groups when they sign in: group -> Gitea org name -> team names, for
                   example {"platform-eng": {"hyperspike": ["platform"]}}. Teams it maps
                   are left to group sync: an Org team on the same instance without an
@@ -126,30 +130,38 @@ spec:
                 type: object
               groupTeamMapRemoval:
                 description: |-
-                  GroupTeamMapRemoval also removes users from mapped teams when they are
+                  groupTeamMapRemoval also removes users from mapped teams when they are
                   no longer in the group.
                 type: boolean
               instance:
-                description: The Gitea instance to add the OIDC authentication to
+                description: instance is the Gitea to add the login source to.
                 properties:
                   labels:
                     additionalProperties:
                       type: string
+                    description: labels is not read.
                     type: object
                   name:
+                    description: name of the Gitea.
                     type: string
                   namespace:
+                    description: namespace of the Gitea. Defaults to the referring
+                      object's namespace.
                     type: string
                 required:
                 - name
                 type: object
               provider:
+                description: |-
+                  provider is the forge's OAuth2 provider name, e.g. openidConnect. An
+                  Auth with an empty provider is ignored.
                 type: string
               scopes:
-                description: Scopes to request from the OIDC provider
+                description: scopes to request from the OIDC provider
                 items:
                   type: string
                 type: array
+                x-kubernetes-list-type: atomic
             required:
             - autoDiscoveryURL
             - clientID
@@ -160,11 +172,11 @@ spec:
             - scopes
             type: object
           status:
-            description: AuthStatus defines the observed state of Auth
+            description: status is the observed state of the Auth.
             properties:
               conditions:
                 description: |-
-                  Conditions report the state of the login source in Gitea. "Ready" is
+                  conditions report the state of the login source in Gitea. "Ready" is
                   True once the source exists and matches the spec. "RestartPending" is
                   True while Gitea restarts to load changed provider settings (client
                   ID, client secret, discovery URL or scopes), which it reads only at
@@ -229,7 +241,7 @@ spec:
                 x-kubernetes-list-type: map
               sourceID:
                 description: |-
-                  SourceID is the ID of the login source in Gitea. The source is matched
+                  sourceID is the ID of the login source in Gitea. The source is matched
                   by name (the Auth's name); the ID is recorded for reference.
                 format: int64
                 type: integer
@@ -307,16 +319,20 @@ spec:
             properties:
               instance:
                 description: |-
-                  Instance is the Gitea to back up. It must be in the Backup's namespace
+                  instance is the Gitea to back up. It must be in the Backup's namespace
                   and have spec.backup set.
                 properties:
                   labels:
                     additionalProperties:
                       type: string
+                    description: labels is not read.
                     type: object
                   name:
+                    description: name of the Gitea.
                     type: string
                   namespace:
+                    description: namespace of the Gitea. Defaults to the referring
+                      object's namespace.
                     type: string
                 required:
                 - name
@@ -328,32 +344,32 @@ spec:
             - instance
             type: object
           status:
-            description: status defines the observed state of Backup
+            description: status is the observed state of the Backup.
             properties:
               completedAt:
-                description: CompletedAt is when the backup completed or failed.
+                description: completedAt is when the backup completed or failed.
                 format: date-time
                 type: string
               destination:
                 description: |-
-                  Destination is where the backup is written, set when the Backup is
+                  destination is where the backup is written, set when the Backup is
                   accepted.
                 properties:
                   bucket:
-                    description: Bucket the backup is written to.
+                    description: bucket the backup is written to.
                     type: string
                   endpoint:
-                    description: Endpoint of the object storage.
+                    description: endpoint of the object storage.
                     type: string
                   path:
-                    description: Path is the prefix of the backup's files in the bucket,
+                    description: path is the prefix of the backup's files in the bucket,
                       ending in "/".
                     type: string
                   region:
-                    description: Region of the bucket.
+                    description: region of the bucket.
                     type: string
                   type:
-                    description: 'Type of object storage: s3 or gcs.'
+                    description: 'type of object storage: s3 or gcs.'
                     type: string
                 required:
                 - bucket
@@ -362,15 +378,15 @@ spec:
                 type: object
               forge:
                 description: |-
-                  Forge is the image of the forge the backup was taken from, e.g.
+                  forge is the image of the forge the backup was taken from, e.g.
                   "gitea/gitea:1.27.3". A backup restores into the same forge, at that
                   version or newer.
                 type: string
               message:
-                description: Message explains the phase, e.g. why the backup failed.
+                description: message explains the phase, e.g. why the backup failed.
                 type: string
               phase:
-                description: Phase is Pending, Running, Completed or Failed.
+                description: phase is Pending, Running, Completed or Failed.
                 enum:
                 - Pending
                 - Running
@@ -378,12 +394,12 @@ spec:
                 - Failed
                 type: string
               size:
-                description: Size is the total size of the backup's files, in bytes,
+                description: size is the total size of the backup's files, in bytes,
                   compressed.
                 format: int64
                 type: integer
               startedAt:
-                description: StartedAt is when anvil started writing the backup.
+                description: startedAt is when anvil started writing the backup.
                 format: date-time
                 type: string
             type: object
@@ -411,9 +427,13 @@ spec:
   scope: Namespaced
   versions:
   - additionalPrinterColumns:
-    - jsonPath: .status.ready
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
       name: Ready
-      type: boolean
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Ready")].reason
+      name: Reason
+      priority: 1
+      type: string
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
@@ -452,10 +472,10 @@ spec:
           metadata:
             type: object
           spec:
-            description: GiteaSpec defines the desired state of Gitea
+            description: spec is the desired state of the Gitea.
             properties:
               affinity:
-                description: Affinity for the Gitea pod.
+                description: affinity for the Gitea pod.
                 properties:
                   nodeAffinity:
                     description: Describes node affinity scheduling rules for the
@@ -1368,14 +1388,14 @@ spec:
                 type: object
               backup:
                 description: |-
-                  Backup enables backups: the operator creates a backup bucket next to
+                  backup enables backups: the operator creates a backup bucket next to
                   the instance's bucket, lets Gitea write to it, and creates a Backup on
                   schedule. Needs objectStorage of type s3 or gcs.
                 properties:
                   keep:
                     default: 7
                     description: |-
-                      Keep is how many scheduled backups to keep, counting completed ones:
+                      keep is how many scheduled backups to keep, counting completed ones:
                       older scheduled Backups, and their files, are deleted. Backups you
                       create yourself aren't counted or deleted.
                     format: int32
@@ -1383,35 +1403,38 @@ spec:
                     type: integer
                   schedule:
                     description: |-
-                      Schedule is a cron expression for when to take backups, in UTC unless
+                      schedule is a cron expression for when to take backups, in UTC unless
                       it starts with CRON_TZ=<zone>, e.g. "0 3 * * *". Empty means backups
                       are only taken when you create a Backup.
                     type: string
                   suspend:
-                    description: Suspend stops scheduling backups, leaving existing
+                    description: suspend stops scheduling backups, leaving existing
                       ones in place.
                     type: boolean
                 type: object
               certIssuer:
-                description: TLS Cert-manager Issuer
+                description: certIssuer is the cert-manager issuer for the TLS certificate.
                 type: string
               certIssuerType:
                 default: ClusterIssuer
-                description: Cert-Manger Cluster Issuer Kind
+                description: certIssuerType is the kind of certIssuer.
                 enum:
                 - ClusterIssuer
                 - Issuer
                 type: string
               clusterDomain:
+                description: |-
+                  clusterDomain is the cluster's DNS domain. When empty the operator
+                  detects it, falling back to cluster.local.
                 type: string
               externalSSH:
                 description: |-
-                  Create a LoadBalancer Service named <name>-ssh exposing git-over-SSH on
+                  externalSSH creates a LoadBalancer Service named <name>-ssh exposing git-over-SSH on
                   port 22. SSH is always available in-cluster on the main Service.
                 type: boolean
               gateway:
                 description: |-
-                  Gateway exposes Gitea through the Gateway API instead of an Ingress:
+                  gateway exposes Gitea through the Gateway API instead of an Ingress:
                   the operator creates an HTTPRoute, and optionally a TCPRoute for SSH,
                   attached to existing Gateways. No Ingress is created while it is set.
                   Mutually exclusive with ingress.
@@ -1419,11 +1442,11 @@ spec:
                   annotations:
                     additionalProperties:
                       type: string
-                    description: Annotations added to the routes.
+                    description: annotations added to the routes.
                     type: object
                   certificate:
                     description: |-
-                      Certificate requests a cert-manager Certificate for host, stored in the
+                      certificate requests a cert-manager Certificate for host, stored in the
                       Secret <name>-gateway-tls in this namespace. Reference that Secret from
                       the Gateways' HTTPS listener (certificateRefs); for Gateways in other
                       namespaces the operator creates a ReferenceGrant allowing it. Unset,
@@ -1431,11 +1454,11 @@ spec:
                     properties:
                       issuer:
                         description: |-
-                          Issuer is the name of the cert-manager Issuer or ClusterIssuer.
+                          issuer is the name of the cert-manager Issuer or ClusterIssuer.
                           Defaults to spec.certIssuer.
                         type: string
                       issuerKind:
-                        description: IssuerKind is ClusterIssuer or Issuer. Defaults
+                        description: issuerKind is ClusterIssuer or Issuer. Defaults
                           to spec.certIssuerType.
                         enum:
                         - ClusterIssuer
@@ -1444,7 +1467,7 @@ spec:
                     type: object
                   host:
                     description: |-
-                      Host is the external hostname of the instance. It sets the HTTPRoute's
+                      host is the external hostname of the instance. It sets the HTTPRoute's
                       hostname and Gitea's ROOT_URL, DOMAIN and (unless sshHostname is set)
                       SSH_DOMAIN.
                     example: git.example.com
@@ -1452,7 +1475,7 @@ spec:
                     type: string
                   parentRefs:
                     description: |-
-                      ParentRefs are the Gateways, or Gateway listeners (sectionName), the
+                      parentRefs are the Gateways, or Gateway listeners (sectionName), the
                       HTTPRoute attaches to. A Gateway in another namespace must allow
                       routes from this one in its listener's allowedRoutes.
                     items:
@@ -1608,17 +1631,17 @@ spec:
                     x-kubernetes-list-type: atomic
                   ssh:
                     description: |-
-                      SSH exposes git-over-SSH through a TCPRoute, an alternative to
+                      ssh exposes git-over-SSH through a TCPRoute, an alternative to
                       externalSSH. It needs the TCPRoute CRD (standard channel from Gateway
                       API v1.5, experimental before) and a TCP listener on the Gateways.
                     properties:
                       enabled:
-                        description: Enabled creates the TCPRoute; disabling it deletes
+                        description: enabled creates the TCPRoute; disabling it deletes
                           it.
                         type: boolean
                       port:
                         description: |-
-                          Port of the Gateways' SSH listener, advertised in SSH clone URLs.
+                          port of the Gateways' SSH listener, advertised in SSH clone URLs.
                           Defaults to 22.
                         format: int32
                         maximum: 65535
@@ -1626,7 +1649,7 @@ spec:
                         type: integer
                       sectionName:
                         description: |-
-                          SectionName is the name of the Gateways' TCP listener for SSH. The
+                          sectionName is the name of the Gateways' TCP listener for SSH. The
                           TCPRoute attaches to that listener on each Gateway in parentRefs.
                           When empty, it attaches to the Gateways as a whole, and their
                           listeners decide whether it binds.
@@ -1640,20 +1663,20 @@ spec:
                 type: object
               image:
                 default: gitea/gitea:1.27.3
-                description: Override the operator set image
+                description: image is the Gitea or Forgejo image to run.
                 type: string
               ingress:
-                description: Ingress for external access. Leave it unset when using
+                description: ingress for external access. Leave it unset when using
                   gateway.
                 properties:
                   annotations:
                     additionalProperties:
                       type: string
-                    description: Ingress Annotations
+                    description: annotations added to the Ingress.
                     type: object
                   className:
                     description: |-
-                      ClassName is the IngressClass that serves the Ingress. Defaults to
+                      className is the IngressClass that serves the Ingress. Defaults to
                       "nginx". With "openshift-default", the OpenShift router serves it as
                       an edge Route with the router's default certificate: the TLS section
                       is left out, and when spec.tls is false the
@@ -1661,18 +1684,18 @@ spec:
                       annotation yourself to choose another termination).
                     type: string
                   host:
-                    description: External Hostname of the instance
+                    description: host is the instance's external hostname.
                     example: git.local
                     type: string
                 type: object
               networkPolicy:
                 description: |-
-                  NetworkPolicy creates NetworkPolicies that only let expected clients
+                  networkPolicy creates NetworkPolicies that only let expected clients
                   reach Gitea, its database and its cache.
                 properties:
                   clientsFrom:
                     description: |-
-                      ClientsFrom selects other in-cluster clients of Gitea's HTTP and SSH
+                      clientsFrom selects other in-cluster clients of Gitea's HTTP and SSH
                       ports, such as CI systems.
                     items:
                       description: |-
@@ -1807,13 +1830,14 @@ spec:
                           x-kubernetes-map-type: atomic
                       type: object
                     type: array
+                    x-kubernetes-list-type: atomic
                   enabled:
-                    description: Enabled creates the policies; disabling it deletes
+                    description: enabled creates the policies; disabling it deletes
                       them.
                     type: boolean
                   ingressFrom:
                     description: |-
-                      IngressFrom selects the ingress controller, or the Gateway
+                      ingressFrom selects the ingress controller, or the Gateway
                       implementation's proxies with spec.gateway, which reach Gitea's HTTP
                       port (and its SSH port with spec.gateway.ssh). Defaults by
                       spec.ingress.className: the ingress-nginx namespace for nginx, and
@@ -1953,9 +1977,10 @@ spec:
                           x-kubernetes-map-type: atomic
                       type: object
                     type: array
+                    x-kubernetes-list-type: atomic
                   metricsFrom:
                     description: |-
-                      MetricsFrom selects Prometheus, which scrapes metrics when
+                      metricsFrom selects Prometheus, which scrapes metrics when
                       spec.prometheus is set. Defaults to every namespace, for the metrics
                       ports only.
                     items:
@@ -2091,9 +2116,10 @@ spec:
                           x-kubernetes-map-type: atomic
                       type: object
                     type: array
+                    x-kubernetes-list-type: atomic
                   operatorsFrom:
                     description: |-
-                      OperatorsFrom selects the operators that manage the database and cache,
+                      operatorsFrom selects the operators that manage the database and cache,
                       which connect to the pods they manage. Defaults to the postgres-operator
                       (Zalando) or cnpg-system (CNPG) namespace, and valkey-operator-system.
                     items:
@@ -2229,6 +2255,7 @@ spec:
                           x-kubernetes-map-type: atomic
                       type: object
                     type: array
+                    x-kubernetes-list-type: atomic
                 required:
                 - enabled
                 type: object
@@ -2236,16 +2263,17 @@ spec:
                 additionalProperties:
                   type: string
                 description: |-
-                  NodeSelector constrains the Gitea pod to nodes with these labels, e.g.
+                  nodeSelector constrains the Gitea pod to nodes with these labels, e.g.
                   to pin an instance to nodes with public IPs.
                 type: object
               objectStorage:
-                description: Object Storage for Gitea
+                description: objectStorage puts Gitea's attachments, LFS objects and
+                  packages in a bucket.
                 properties:
                   credentials:
                     default: accessKey
                     description: |-
-                      Credentials is how Gitea authenticates to the bucket. accessKey gives it
+                      credentials is how Gitea authenticates to the bucket. accessKey gives it
                       an IAM user (s3) or service account (gcs) with a key in the
                       <name>-object Secret, rotated weekly. irsa and podIdentity (s3 only)
                       instead let Gitea's ServiceAccount assume an IAM role, through IRSA or
@@ -2257,11 +2285,12 @@ spec:
                     - podIdentity
                     type: string
                   endpoint:
-                    description: Object Storage Endpoint
+                    description: endpoint of the object storage, when not the provider's
+                      default.
                     type: string
                   kmsKey:
                     description: |-
-                      KMSKey is the customer-managed key that encrypts the bucket the operator
+                      kmsKey is the customer-managed key that encrypts the bucket the operator
                       creates: for s3 a KMS key ID, ARN or alias in the bucket's region, for gcs
                       a Cloud KMS key name (projects/P/locations/L/keyRings/R/cryptoKeys/K) in
                       the bucket's location. When empty the operator creates a key for the
@@ -2271,11 +2300,11 @@ spec:
                       created after it is set; minio ignores it.
                     type: string
                   region:
-                    description: Object Cloud Provider Region
+                    description: region of the bucket.
                     type: string
                   roleArn:
                     description: |-
-                      RoleARN is an existing IAM role for irsa or podIdentity. When empty the
+                      roleArn is an existing IAM role for irsa or podIdentity. When empty the
                       operator creates a role that can use only this Gitea's bucket and key,
                       and deletes it with the bucket. A role you supply must trust Gitea's
                       ServiceAccount and grant the bucket itself.
@@ -2283,7 +2312,7 @@ spec:
                     type: string
                   type:
                     default: minio
-                    description: Object Storage Type
+                    description: type of object storage.
                     enum:
                     - minio
                     - gcs
@@ -2298,11 +2327,12 @@ spec:
                   rule: '!has(self.roleArn) || (has(self.credentials) && self.credentials
                     != ''accessKey'')'
               postgres:
-                description: Postgres Configuration
+                description: postgres configures the Postgres operator that runs the
+                  database.
                 properties:
                   provider:
                     default: zalando
-                    description: Postgres Provider
+                    description: provider is the Postgres operator that runs the database.
                     enum:
                     - zalando
                     - cnpg
@@ -2310,16 +2340,17 @@ spec:
                 type: object
               prometheus:
                 default: false
-                description: enable prometheus integrations
+                description: prometheus creates ServiceMonitors for Gitea and its
+                  database and cache.
                 type: boolean
               prometheusLabels:
                 additionalProperties:
                   type: string
-                description: Additional Prometheus Labels
+                description: prometheusLabels are added to the ServiceMonitors.
                 type: object
               restore:
                 description: |-
-                  Restore creates the instance from a backup, before the forge first
+                  restore creates the instance from a backup, before the forge first
                   starts: its database, data directory (keeping this instance's app.ini
                   but the backup's secret keys), repositories and object storage. It can
                   only be set when the Gitea is created, and the instance's database must
@@ -2329,31 +2360,31 @@ spec:
                 properties:
                   backup:
                     description: |-
-                      Backup is a completed Backup in this namespace. Restoring into the
+                      backup is a completed Backup in this namespace. Restoring into the
                       same forge (Gitea or Forgejo) at the backup's version or newer is
                       supported; the forge migrates the database when it starts.
                     type: string
                   source:
                     description: |-
-                      Source is where a backup's files are, for restoring when its Backup no
+                      source is where a backup's files are, for restoring when its Backup no
                       longer exists, e.g. into a new cluster: a Backup's
                       status.destination. The path is the Backup's name followed by "/".
                     properties:
                       bucket:
-                        description: Bucket the backup is written to.
+                        description: bucket the backup is written to.
                         type: string
                       endpoint:
-                        description: Endpoint of the object storage.
+                        description: endpoint of the object storage.
                         type: string
                       path:
-                        description: Path is the prefix of the backup's files in the
+                        description: path is the prefix of the backup's files in the
                           bucket, ending in "/".
                         type: string
                       region:
-                        description: Region of the bucket.
+                        description: region of the bucket.
                         type: string
                       type:
-                        description: 'Type of object storage: s3 or gcs.'
+                        description: 'type of object storage: s3 or gcs.'
                         type: string
                     required:
                     - bucket
@@ -2367,7 +2398,7 @@ spec:
               rootless:
                 default: false
                 description: |-
-                  Rootless runs Gitea from the rootless image variant (spec.image with a
+                  rootless runs Gitea from the rootless image variant (spec.image with a
                   "-rootless" tag suffix) with every container as UID 1000, no added
                   capabilities and a read-only root filesystem, so the pod meets the
                   "restricted" Pod Security Standard. Turning it on or off rolls the
@@ -2375,24 +2406,24 @@ spec:
                 type: boolean
               smtp:
                 description: |-
-                  SMTP configures outgoing mail, used for notifications, password resets
+                  smtp configures outgoing mail, used for notifications, password resets
                   and registration confirmation. Changing it restarts Gitea.
                 properties:
                   from:
-                    description: From address of outgoing mail, e.g. "Gitea <gitea@example.com>".
+                    description: from address of outgoing mail, e.g. "Gitea <gitea@example.com>".
                     minLength: 1
                     type: string
                   host:
-                    description: Host of the SMTP server, without a port.
+                    description: host of the SMTP server, without a port.
                     minLength: 1
                     type: string
                   notifyMail:
                     description: |-
-                      NotifyMail enables email notifications to users (watched repos,
+                      notifyMail enables email notifications to users (watched repos,
                       mentions, reviews). Defaults to true.
                     type: boolean
                   password:
-                    description: Password references a Secret key holding the SMTP
+                    description: password references a Secret key holding the SMTP
                       password.
                     properties:
                       key:
@@ -2418,7 +2449,7 @@ spec:
                     x-kubernetes-map-type: atomic
                   port:
                     description: |-
-                      Port of the SMTP server. Defaults to 465 for smtps, 587 for
+                      port of the SMTP server. Defaults to 465 for smtps, 587 for
                       smtp+starttls and 25 for smtp.
                     format: int32
                     maximum: 65535
@@ -2427,7 +2458,7 @@ spec:
                   protocol:
                     default: smtp+starttls
                     description: |-
-                      Protocol used to talk to the server: smtps (implicit TLS),
+                      protocol used to talk to the server: smtps (implicit TLS),
                       smtp+starttls, or smtp (unencrypted).
                     enum:
                     - smtp
@@ -2435,12 +2466,12 @@ spec:
                     - smtp+starttls
                     type: string
                   skipVerify:
-                    description: SkipVerify disables verification of the server's
+                    description: skipVerify disables verification of the server's
                       TLS certificate.
                     type: boolean
                   user:
                     description: |-
-                      User references a Secret key holding the SMTP username. Omit both user
+                      user references a Secret key holding the SMTP username. Omit both user
                       and password for servers that don't require authentication.
                     properties:
                       key:
@@ -2473,23 +2504,23 @@ spec:
                   rule: has(self.user) == has(self.password)
               sshHostname:
                 description: |-
-                  Hostname advertised in SSH clone URLs, when different from the ingress
+                  sshHostname is advertised in SSH clone URLs, when different from the ingress
                   or gateway host (e.g. a DNS name pointing at the SSH LoadBalancer).
                 type: string
               sshService:
-                description: Settings for the SSH LoadBalancer Service created by
-                  externalSSH.
+                description: sshService configures the SSH LoadBalancer Service created
+                  by externalSSH.
                 properties:
                   annotations:
                     additionalProperties:
                       type: string
                     description: |-
-                      Annotations added to the Service, e.g. to request a specific address
+                      annotations added to the Service, e.g. to request a specific address
                       from MetalLB or a cloud load balancer.
                     type: object
                   externalTrafficPolicy:
                     description: |-
-                      ExternalTrafficPolicy of the Service. Local preserves client source IPs
+                      externalTrafficPolicy of the Service. Local preserves client source IPs
                       and only routes to nodes running Gitea.
                     enum:
                     - Cluster
@@ -2497,30 +2528,31 @@ spec:
                     type: string
                   loadBalancerClass:
                     description: |-
-                      LoadBalancerClass selects the load balancer implementation. It can only
+                      loadBalancerClass selects the load balancer implementation. It can only
                       be set when the Service is created.
                     type: string
                   loadBalancerIP:
                     description: |-
-                      LoadBalancerIP requests a specific IP from load balancers that support
+                      loadBalancerIP requests a specific IP from load balancers that support
                       it, giving the instance a stable public address.
                     type: string
                   loadBalancerSourceRanges:
-                    description: LoadBalancerSourceRanges restricts which client CIDRs
+                    description: loadBalancerSourceRanges restricts which client CIDRs
                       can reach SSH.
                     items:
                       type: string
                     type: array
+                    x-kubernetes-list-type: atomic
                 type: object
               storage:
-                description: Storage sets the size of the Gitea and database volumes.
+                description: storage sets the size of the Gitea and database volumes.
                 properties:
                   databaseSize:
                     anyOf:
                     - type: integer
                     - type: string
                     description: |-
-                      DatabaseSize is the size of each Postgres instance's volume. Defaults
+                      databaseSize is the size of each Postgres instance's volume. Defaults
                       to 15Gi.
                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                     x-kubernetes-int-or-string: true
@@ -2529,17 +2561,17 @@ spec:
                     - type: integer
                     - type: string
                     description: |-
-                      GiteaSize is the size of the Gitea data volume (repositories,
+                      giteaSize is the size of the Gitea data volume (repositories,
                       attachments, LFS). Defaults to 50Gi.
                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                     x-kubernetes-int-or-string: true
                 type: object
               tls:
                 default: false
-                description: Use TLS
+                description: tls serves Gitea over HTTPS with a certificate from cert-manager.
                 type: boolean
               tolerations:
-                description: Tolerations for the Gitea pod.
+                description: tolerations for the Gitea pod.
                 items:
                   description: |-
                     The pod this Toleration is attached to tolerates any taint that matches
@@ -2578,9 +2610,10 @@ spec:
                       type: string
                   type: object
                 type: array
+                x-kubernetes-list-type: atomic
               valkey:
                 default: false
-                description: Use Valkey
+                description: valkey runs a Valkey cache for Gitea.
                 type: boolean
             type: object
             x-kubernetes-validations:
@@ -2605,32 +2638,33 @@ spec:
               rule: '!has(self.restore) || (has(oldSelf.restore) && self.restore ==
                 oldSelf.restore)'
           status:
-            description: GiteaStatus defines the observed state of Gitea
+            description: status is the observed state of the Gitea.
             properties:
               backup:
-                description: Backup reports the instance's backups.
+                description: backup reports the instance's backups.
                 properties:
                   bucket:
-                    description: Bucket is the bucket backups are written to.
+                    description: bucket is the bucket backups are written to.
                     type: string
                   lastScheduleTime:
-                    description: LastScheduleTime is when the schedule last created
+                    description: lastScheduleTime is when the schedule last created
                       a Backup.
                     format: date-time
                     type: string
                   lastSuccessfulBackup:
-                    description: LastSuccessfulBackup is the most recent Backup that
+                    description: lastSuccessfulBackup is the most recent Backup that
                       completed.
                     type: string
                   lastSuccessfulTime:
-                    description: LastSuccessfulTime is when it completed.
+                    description: lastSuccessfulTime is when it completed.
                     format: date-time
                     type: string
                 type: object
               conditions:
                 description: |-
-                  INSERT ADDITIONAL STATUS FIELD - define observed state of cluster
-                  Important: Run "make" to regenerate code after modifying this file
+                  conditions report the instance's state. "Ready" is True once Gitea's
+                  API answers; DatabaseReady, CacheReady and InstanceReady report the
+                  parts it waits for.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -2686,7 +2720,14 @@ spec:
                   - type
                   type: object
                 type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
               ready:
+                description: |-
+                  ready mirrors the Ready condition.
+                  It is deprecated in favour of the Ready condition: it is still set,
+                  and will be removed in a later release.
                 type: boolean
             required:
             - ready
@@ -2739,7 +2780,7 @@ spec:
             properties:
               authToken:
                 description: |-
-                  AuthToken references a Secret key holding an access token for the
+                  authToken references a Secret key holding an access token for the
                   source. Required for every service except git, since those migrate
                   through the service's API.
                 properties:
@@ -2764,29 +2805,35 @@ spec:
                 type: object
                 x-kubernetes-map-type: atomic
               description:
-                description: Description is the description of the repository.
+                description: description is the description of the repository.
                 type: string
               mirror:
-                description: Mirror indicates whether to mirror the repository.
+                description: mirror indicates whether to mirror the repository.
                 type: boolean
               org:
+                description: org owns the migrated repository. Set user or org.
                 properties:
                   labels:
                     additionalProperties:
                       type: string
+                    description: labels is not read.
                     type: object
                   name:
+                    description: name of the Org.
                     type: string
                   namespace:
+                    description: namespace of the Org. Defaults to the referring object's
+                      namespace.
                     type: string
                 required:
                 - name
                 type: object
               private:
-                description: Private indicates whether the repository is private.
+                description: private indicates whether the repository is private.
                 type: boolean
               service:
-                description: Service The service to pull from
+                description: service is the kind of server the repository is migrated
+                  from.
                 enum:
                 - git
                 - github
@@ -2796,20 +2843,25 @@ spec:
                 type: string
               url:
                 description: |-
-                  URL is the source URL of the repository to migrate. Both forges refuse
+                  url is the source URL of the repository to migrate. Both forges refuse
                   a source on a local or private network, such as an in-cluster Service,
                   unless [migrations] ALLOW_LOCALNETWORKS is set, and Forgejo refuses
                   http:// and git:// sources unless [migrations] ALLOW_UNENCRYPTED is.
                 type: string
               user:
+                description: user owns the migrated repository. Set user or org.
                 properties:
                   labels:
                     additionalProperties:
                       type: string
+                    description: labels is not read.
                     type: object
                   name:
+                    description: name of the User.
                     type: string
                   namespace:
+                    description: namespace of the User. Defaults to the referring
+                      object's namespace.
                     type: string
                 required:
                 - name
@@ -2822,7 +2874,7 @@ spec:
                 services
               rule: '!has(self.service) || self.service == ''git'' || has(self.authToken)'
           status:
-            description: status defines the observed state of MigrateRepo
+            description: status is the observed state of the MigrateRepo.
             properties:
               conditions:
                 description: |-
@@ -2931,12 +2983,6 @@ spec:
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
-    - jsonPath: .status.provisioned
-      name: Ready
-      type: boolean
-    - jsonPath: .metadata.creationTimestamp
-      name: Age
-      type: date
     name: v1
     schema:
       openAPIV3Schema:
@@ -2960,52 +3006,63 @@ spec:
           metadata:
             type: object
           spec:
-            description: OrgSpec defines the desired state of Org
+            description: spec is the desired state of the Org.
             properties:
               description:
-                description: A brief explanation of the organization.
+                description: description of the organization.
                 type: string
               fullname:
-                description: The human readable name of the organization.
+                description: fullname is the organization's display name.
                 type: string
               instance:
-                description: the gitea instance to build the org in
+                description: instance is the Gitea to create the organization in.
                 properties:
                   labels:
                     additionalProperties:
                       type: string
+                    description: labels is not read.
                     type: object
                   name:
+                    description: name of the Gitea.
                     type: string
                   namespace:
+                    description: namespace of the Gitea. Defaults to the referring
+                      object's namespace.
                     type: string
                 required:
                 - name
                 type: object
               location:
-                description: The physical location of the org, if any
+                description: location of the organization.
                 type: string
               name:
                 description: |-
-                  Name is the organization's name in Gitea. It defaults to
+                  name is the organization's name in Gitea. It defaults to
                   metadata.name; set it when the Gitea name isn't a valid Kubernetes name
                   (for example, it has capital letters). It can't change after creation.
                 maxLength: 40
                 pattern: ^[a-zA-Z0-9_.-]+$
                 type: string
               teams:
-                description: users list to
+                description: teams in the organization.
                 items:
                   properties:
                     createOrgRepo:
+                      description: |-
+                        createOrgRepo lets the team's members create repositories in the
+                        organization.
                       type: boolean
                     description:
+                      description: description of the team.
                       type: string
                     includeAllRepos:
+                      description: |-
+                        includeAllRepos gives the team access to every repository in the
+                        organization, including ones created later.
                       type: boolean
                     memberPolicy:
                       description: |-
-                        MemberPolicy says how members are managed. Exact makes the team's
+                        memberPolicy says how members are managed. Exact makes the team's
                         members match members, removing anyone else. Additive adds the listed
                         members and never removes one, so members added in Gitea or by an
                         identity provider's group sync stay. Ignore leaves membership alone.
@@ -3018,12 +3075,17 @@ spec:
                       - Ignore
                       type: string
                     members:
+                      description: members are the usernames in the team.
                       items:
                         type: string
                       type: array
+                      x-kubernetes-list-type: atomic
                     name:
+                      description: name of the team.
+                      minLength: 1
                       type: string
                     permission:
+                      description: permission the team has on the organization's repositories.
                       enum:
                       - none
                       - read
@@ -3032,9 +3094,11 @@ spec:
                       - owner
                       type: string
                     units:
+                      description: 'units is not read: use unitsMap.'
                       items:
                         type: string
                       type: array
+                      x-kubernetes-list-type: atomic
                     unitsMap:
                       additionalProperties:
                         description: TeamUnitAccess is a team's access to one repository
@@ -3045,7 +3109,7 @@ spec:
                         - write
                         type: string
                       description: |-
-                        UnitsMap sets the access to each repository unit, as the web UI's
+                        unitsMap sets the access to each repository unit, as the web UI's
                         per-unit table does, for example {"repo.code": "write", "repo.wiki":
                         "read"}. Units it leaves out get no access. When unset, the team gets
                         its permission on every unit. Units are repo.code, repo.issues,
@@ -3064,21 +3128,24 @@ spec:
                     rule: '!has(self.unitsMap) || !has(self.permission) || self.permission
                       in [''none'', ''read'', ''write'']'
                 type: array
+                x-kubernetes-list-type: atomic
               visibility:
-                description: The ACL name of the org. public, private, etc.
+                description: |-
+                  visibility of the organization: public, limited or private. Anything
+                  else is private.
                 type: string
               website:
-                description: The url of the website associated with this org.
+                description: website of the organization.
                 type: string
             required:
             - instance
             type: object
           status:
-            description: OrgStatus defines the observed state of Org
+            description: status is the observed state of the Org.
             properties:
               conditions:
                 description: |-
-                  Conditions report the state of the org in Gitea. "Ready" is True once
+                  conditions report the state of the org in Gitea. "Ready" is True once
                   the org exists and matches the spec; "TeamsSynced" is True once every
                   team and its members are applied. A team member that doesn't exist in
                   Gitea leaves TeamsSynced False with reason MemberNotFound until the
@@ -3142,9 +3209,11 @@ spec:
                 - type
                 x-kubernetes-list-type: map
               provisioned:
+                description: |-
+                  provisioned is true once the org exists in the forge.
+                  It is deprecated in favour of the Ready condition: it is still set,
+                  and will be removed in a later release.
                 type: boolean
-            required:
-            - provisioned
             type: object
         type: object
         x-kubernetes-validations:
@@ -3173,9 +3242,13 @@ spec:
   scope: Namespaced
   versions:
   - additionalPrinterColumns:
-    - jsonPath: .status.provisioned
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
       name: Ready
-      type: boolean
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Ready")].reason
+      name: Reason
+      priority: 1
+      type: string
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
@@ -3202,35 +3275,36 @@ spec:
           metadata:
             type: object
           spec:
-            description: RepoSpec defines the desired state of Repo
+            description: spec is the desired state of the Repo.
             properties:
               archived:
                 description: |-
-                  Archived archives the repository in Gitea, making it read-only.
+                  archived archives the repository in Gitea, making it read-only.
                   Setting it back to false unarchives it.
                 type: boolean
               auto_init:
-                description: Whether the repository should be auto-intialized?
+                description: auto_init creates the repository with an initial commit.
                 type: boolean
               default_branch:
-                description: DefaultBranch of the repository (used when initializes
+                description: default_branch of the repository (used when initializes
                   and in template)
                 type: string
               description:
-                description: a brief explanation of the repo
+                description: description of the repository.
                 type: string
               gitignores:
-                description: Gitignores to use
+                description: gitignores to use
                 type: string
               issue_labels:
-                description: Issue Label set to use
+                description: issue_labels is the issue label set to create the repository
+                  with.
                 type: string
               license:
-                description: License to use
+                description: license to use
                 type: string
               name:
                 description: |-
-                  Name is the repository's name in Gitea. It defaults to metadata.name,
+                  name is the repository's name in Gitea. It defaults to metadata.name,
                   so metadata.name can be unique in the namespace (for example
                   "<org>-<repo>") while repositories in different orgs share a name. It
                   can't change after creation.
@@ -3238,77 +3312,150 @@ spec:
                 pattern: ^[a-zA-Z0-9_.-]+$
                 type: string
               org:
+                description: org owns the repository. Set user or org.
                 properties:
                   labels:
                     additionalProperties:
                       type: string
+                    description: labels is not read.
                     type: object
                   name:
+                    description: name of the Org.
                     type: string
                   namespace:
+                    description: namespace of the Org. Defaults to the referring object's
+                      namespace.
                     type: string
                 required:
                 - name
                 type: object
               private:
-                description: Whether the repository is private
+                description: private makes the repository private.
                 type: boolean
               push_mirror:
-                description: Mirror settings
+                description: push_mirror settings
                 properties:
                   enable:
-                    description: 'Enable is not read: a push mirror is set up whenever
+                    description: 'enable is not read: a push mirror is set up whenever
                       remote_url is set.'
                     type: boolean
                   interval:
-                    description: Interval for mirroring the repository
+                    description: interval for mirroring the repository
                     type: string
                   password:
-                    description: Password for authentication
+                    description: password for authentication
                     type: string
                   remote_url:
-                    description: Remote URL for the mirror
+                    description: remote_url the mirror pushes to.
                     type: string
                   sync_on_commit:
-                    description: SyncOnCommit indicates whether to sync on every commit
+                    description: sync_on_commit indicates whether to sync on every
+                      commit
                     type: boolean
                   user_name:
-                    description: UserName for authentication
+                    description: user_name for authentication
                     type: string
                 type: object
               readme:
-                description: Readme of the repository to create
+                description: readme of the repository to create
                 type: string
               template:
-                description: Whether the repository is template
+                description: template makes the repository a template.
                 type: boolean
               trust_model:
-                description: TrustModel of the repository
+                description: trust_model of the repository
                 type: string
               user:
+                description: user owns the repository. Set user or org.
                 properties:
                   labels:
                     additionalProperties:
                       type: string
+                    description: labels is not read.
                     type: object
                   name:
+                    description: name of the User.
                     type: string
                   namespace:
+                    description: namespace of the User. Defaults to the referring
+                      object's namespace.
                     type: string
                 required:
                 - name
                 type: object
             type: object
           status:
-            description: RepoStatus defines the observed state of Repo
+            description: status is the observed state of the Repo.
             properties:
+              conditions:
+                description: |-
+                  conditions report the repository's state. "Ready" is True once it exists in the forge and matches the spec,
+                  and False, with a reason, while it waits for its Gitea instance or
+                  the last attempt failed.
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
               provisioned:
                 description: |-
-                  INSERT ADDITIONAL STATUS FIELD - define observed state of cluster
-                  Important: Run "make" to regenerate code after modifying this file
+                  provisioned is true once the repository exists in the forge.
+                  It is deprecated in favour of the Ready condition: it is still set,
+                  and will be removed in a later release.
                 type: boolean
-            required:
-            - provisioned
             type: object
         type: object
         x-kubernetes-validations:
@@ -3337,9 +3484,13 @@ spec:
   scope: Namespaced
   versions:
   - additionalPrinterColumns:
-    - jsonPath: .status.provisioned
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
       name: Ready
-      type: boolean
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Ready")].reason
+      name: Reason
+      priority: 1
+      type: string
     - jsonPath: .spec.rootless
       name: Rootless
       priority: 1
@@ -3370,87 +3521,161 @@ spec:
           metadata:
             type: object
           spec:
-            description: RunnerSpec defines the desired state of Runner
+            description: spec is the desired state of the Runner.
             properties:
               instance:
-                description: the gitea instance to create global runners in
+                description: 'instance is not read: runners are registered in org,
+                  on its Gitea.'
                 properties:
                   labels:
                     additionalProperties:
                       type: string
+                    description: labels is not read.
                     type: object
                   name:
+                    description: name of the Gitea.
                     type: string
                   namespace:
+                    description: namespace of the Gitea. Defaults to the referring
+                      object's namespace.
                     type: string
                 required:
                 - name
                 type: object
               org:
-                description: The Gitea Org to create org runners in
+                description: org to register the runners in.
                 properties:
                   labels:
                     additionalProperties:
                       type: string
+                    description: labels is not read.
                     type: object
                   name:
+                    description: name of the Org.
                     type: string
                   namespace:
+                    description: namespace of the Org. Defaults to the referring object's
+                      namespace.
                     type: string
                 required:
                 - name
                 type: object
               replicas:
                 default: 1
+                description: replicas is the number of runners. Defaults to 1.
+                format: int32
+                minimum: 0
                 type: integer
               rootless:
                 default: false
                 description: |-
-                  Rootless runs the Docker daemon as UID 1000 inside a user namespace
+                  rootless runs the Docker daemon as UID 1000 inside a user namespace
                   (the act_runner "dind-rootless" image) instead of as root in a separate
                   privileged sidecar, so a job that escapes its container lands as an
                   unprivileged user. On its own the pod is still privileged, which
                   rootless Docker needs to set up its namespaces; see userNamespaces.
                 type: boolean
               storage:
-                description: Storage sets the size of each runner's volume.
+                description: storage sets the size of each runner's volume.
                 properties:
                   size:
                     anyOf:
                     - type: integer
                     - type: string
                     description: |-
-                      Size of each runner's volume (Docker images, build caches). Defaults
+                      size of each runner's volume (Docker images, build caches). Defaults
                       to 10Gi.
                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                     x-kubernetes-int-or-string: true
                 type: object
               userNamespaces:
                 description: |-
-                  UserNamespaces runs the runner pod in its own user namespace
+                  userNamespaces runs the runner pod in its own user namespace
                   (hostUsers: false) and drops privileged mode: the pod gets an unmasked
                   /proc, unconfined seccomp and AppArmor profiles, the SETUID and SETGID
                   capabilities, and /dev/net/tun from the node. Requires rootless, and
                   nodes that support user namespaces (Kubernetes 1.33+, a Linux 6.3+
                   kernel and containerd 2.0+ or CRI-O 1.25+).
                 type: boolean
-            required:
-            - replicas
-            - rootless
             type: object
             x-kubernetes-validations:
             - message: userNamespaces requires rootless
               rule: '!has(self.userNamespaces) || !self.userNamespaces || self.rootless'
           status:
-            description: RunnerStatus defines the observed state of Runner
+            description: status is the observed state of the Runner.
             properties:
+              conditions:
+                description: |-
+                  conditions report the runner's state. "Ready" is True once its registration token, ServiceAccount and StatefulSet are in place,
+                  and False, with a reason, while it waits for its Gitea instance or
+                  the last attempt failed.
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
               provisioned:
+                description: |-
+                  provisioned is true once the runner StatefulSet has been created.
+                  It is deprecated in favour of the Ready condition: it is still set,
+                  and will be removed in a later release.
                 type: boolean
               tls:
-                description: TLS detected at the instance deployment
+                description: tls is true when the runner's Gitea instance serves TLS.
                 type: boolean
-            required:
-            - provisioned
             type: object
         type: object
     served: true
@@ -3474,9 +3699,13 @@ spec:
   scope: Namespaced
   versions:
   - additionalPrinterColumns:
-    - jsonPath: .status.provisioned
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
       name: Ready
-      type: boolean
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Ready")].reason
+      name: Reason
+      priority: 1
+      type: string
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
@@ -3503,33 +3732,51 @@ spec:
           metadata:
             type: object
           spec:
-            description: UserSpec defines the desired state of User
+            description: spec is the desired state of the User.
             properties:
               admin:
+                description: admin makes the user a site administrator.
                 type: boolean
               email:
+                description: email is the user's email address.
+                maxLength: 254
+                minLength: 3
+                pattern: ^[^@\s]+@[^@\s]+$
                 type: string
               fullName:
+                description: fullName is the user's display name.
+                maxLength: 100
                 type: string
               instance:
-                description: the gitea instance to add the user to
+                description: instance is the Gitea to create the user in.
                 properties:
                   labels:
                     additionalProperties:
                       type: string
+                    description: labels is not read.
                     type: object
                   name:
+                    description: name of the Gitea.
                     type: string
                   namespace:
+                    description: namespace of the Gitea. Defaults to the referring
+                      object's namespace.
                     type: string
                 required:
                 - name
                 type: object
               loginName:
+                description: |-
+                  loginName is the user's name at the login source. Defaults to
+                  metadata.name.
+                maxLength: 255
                 type: string
               password:
-                description: a secret reference to the secret where the password is
-                  stored
+                description: |-
+                  password is the Secret key holding the user's password, read when the
+                  account is created. If the Secret doesn't exist the operator creates it
+                  with a random password. The name defaults to "<user>-password" and the
+                  key to "password".
                 properties:
                   key:
                     description: The key of the secret to select from.  Must be a
@@ -3553,28 +3800,100 @@ spec:
                 x-kubernetes-map-type: atomic
               sendNotify:
                 default: false
+                description: sendNotify emails the user when the account is created.
                 type: boolean
               sourceId:
+                description: |-
+                  sourceId is the ID of the login source the user signs in with, when
+                  not the forge's own passwords.
                 format: int64
+                minimum: 0
                 type: integer
               sshkeys:
-                description: a string list of public ssh keys
+                description: sshkeys are public SSH keys added to the account.
                 items:
                   type: string
                 type: array
+                x-kubernetes-list-type: atomic
               visibility:
+                description: visibility is not read.
                 type: string
             required:
             - email
             - instance
             type: object
           status:
-            description: UserStatus defines the observed state of User
+            description: status is the observed state of the User.
             properties:
+              conditions:
+                description: |-
+                  conditions report the user's state. "Ready" is True once the account exists in the forge and matches the spec,
+                  and False, with a reason, while it waits for its Gitea instance or
+                  the last attempt failed.
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
               provisioned:
+                description: |-
+                  provisioned is true once the user exists in the forge.
+                  It is deprecated in favour of the Ready condition: it is still set,
+                  and will be removed in a later release.
                 type: boolean
-            required:
-            - provisioned
             type: object
         type: object
     served: true
@@ -3795,9 +4114,6 @@ rules:
   - ""
   resources:
   - configmaps
-  - secrets
-  - serviceaccounts
-  - services
   verbs:
   - create
   - delete
@@ -3833,6 +4149,20 @@ rules:
   resources:
   - pods
   verbs:
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  - serviceaccounts
+  - services
+  verbs:
+  - create
   - delete
   - get
   - list
@@ -4469,6 +4799,7 @@ spec:
           capabilities:
             drop:
             - ALL
+          readOnlyRootFilesystem: true
       securityContext:
         runAsNonRoot: true
         seccompProfile:

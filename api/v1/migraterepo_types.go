@@ -42,7 +42,7 @@ type MigrateRepoSpec struct {
 	// private indicates whether the repository is private.
 	// +optional
 	Private bool `json:"private,omitempty"`
-	// service The service to pull from
+	// service is the kind of server the repository is migrated from.
 	// +kubebuilder:validation:Enum=git;github;gitlab;gogs;gitea
 	// +optional
 	Service string `json:"service,omitempty"`
@@ -91,7 +91,6 @@ type MigrateRepo struct {
 	// +required
 	Spec MigrateRepoSpec `json:"spec"`
 
-	// status defines the observed state of MigrateRepo
 	// status is the observed state of the MigrateRepo.
 	// +optional
 	Status MigrateRepoStatus `json:"status,omitempty,omitzero"`

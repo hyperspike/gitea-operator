@@ -1915,7 +1915,8 @@ spec:
                   rule: '!has(self.roleArn) || (has(self.credentials) && self.credentials
                     != ''accessKey'')'
               postgres:
-                description: postgres Configuration
+                description: postgres configures the Postgres operator that runs the
+                  database.
                 properties:
                   provider:
                     default: zalando

@@ -125,7 +125,6 @@ type Backup struct {
 	// +required
 	Spec BackupSpec `json:"spec"`
 
-	// status defines the observed state of Backup
 	// status is the observed state of the Backup.
 	// +optional
 	Status BackupStatus `json:"status,omitempty,omitzero"`

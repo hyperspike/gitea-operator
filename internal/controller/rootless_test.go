@@ -126,7 +126,7 @@ var _ = Describe("rootless", func() {
 		runner := func(rootless, userns bool) *hyperspikeiov1.Runner {
 			return &hyperspikeiov1.Runner{
 				ObjectMeta: metav1.ObjectMeta{Name: "runner-rootless", Namespace: DEFAULT},
-				Spec:       hyperspikeiov1.RunnerSpec{Replicas: 1, Rootless: rootless, UserNamespaces: userns},
+				Spec:       hyperspikeiov1.RunnerSpec{Replicas: new(int32(1)), Rootless: rootless, UserNamespaces: userns},
 			}
 		}
 		mounts := func(c corev1.Container) map[string]string {
@@ -217,7 +217,7 @@ var _ = Describe("rootless", func() {
 			r = &RunnerReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(20)}
 			rn = &hyperspikeiov1.Runner{
 				ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace},
-				Spec:       hyperspikeiov1.RunnerSpec{Replicas: 1},
+				Spec:       hyperspikeiov1.RunnerSpec{Replicas: new(int32(1))},
 			}
 			Expect(k8sClient.Create(ctx, rn)).To(Succeed())
 		})
@@ -252,7 +252,7 @@ var _ = Describe("rootless", func() {
 		It("still scales replicas", func() {
 			Expect(r.upsertRunnerSts(ctx, rn, "http://gitea", "gitea")).To(Succeed())
 			Expect(k8sClient.Get(ctx, key, rn)).To(Succeed())
-			rn.Spec.Replicas = 3
+			rn.Spec.Replicas = new(int32(3))
 			Expect(k8sClient.Update(ctx, rn)).To(Succeed())
 			Expect(r.upsertRunnerSts(ctx, rn, "http://gitea", "gitea")).To(Succeed())
 			Expect(live().Spec.Replicas).To(HaveValue(BeEquivalentTo(3)))

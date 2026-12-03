@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/tls"
+	"errors"
 	"path/filepath"
 
 	"sigs.k8s.io/controller-runtime/pkg/certwatcher"
@@ -27,7 +28,8 @@ type metricsConfig struct {
 // path it also returns the watcher that reloads the certificate when it
 // is renewed; the caller adds it to the manager. A certificate that can't
 // be read is an error rather than a silent fallback to a self-signed one,
-// so a scraper that verifies the certificate doesn't start failing unnoticed.
+// so a scraper that verifies the certificate doesn't start failing unnoticed;
+// so is a certificate path given while serving plain HTTP.
 func metricsOptions(
 	cfg metricsConfig, tlsOpts []func(*tls.Config),
 ) (metricsserver.Options, *certwatcher.CertWatcher, error) {
@@ -39,7 +41,13 @@ func metricsOptions(
 	if cfg.secure {
 		opts.FilterProvider = filters.WithAuthenticationAndAuthorization
 	}
-	if !cfg.secure || cfg.certPath == "" {
+	if !cfg.secure {
+		if cfg.certPath != "" {
+			return opts, nil, errors.New("--metrics-cert-path needs --metrics-secure")
+		}
+		return opts, nil, nil
+	}
+	if cfg.certPath == "" {
 		return opts, nil, nil
 	}
 	watcher, err := certwatcher.New(

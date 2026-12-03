@@ -62,7 +62,8 @@ type UserSpec struct {
 
 	// password is the Secret key holding the user's password, read when the
 	// account is created. If the Secret doesn't exist the operator creates it
-	// with a random password.
+	// with a random password. The name defaults to "<user>-password" and the
+	// key to "password".
 	// +optional
 	Password corev1.SecretKeySelector `json:"password,omitempty"`
 

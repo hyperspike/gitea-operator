@@ -166,18 +166,32 @@ func (r *UserReconciler) removeFinalizer(ctx context.Context, user *hyperv1.User
 	return r.Update(ctx, user)
 }
 
+// passwordRef is spec.password with the documented defaults filled in, so a
+// User that leaves it out still gets a generated password.
+func passwordRef(user *hyperv1.User) (name, key string) {
+	name, key = user.Spec.Password.Name, user.Spec.Password.Key
+	if name == "" {
+		name = user.Name + "-password"
+	}
+	if key == "" {
+		key = "password"
+	}
+	return name, key
+}
+
 func (r *UserReconciler) password(ctx context.Context, user *hyperv1.User) (string, error) {
+	name, key := passwordRef(user)
 	secret := &corev1.Secret{}
-	err := r.Get(ctx, types.NamespacedName{Name: user.Spec.Password.Name, Namespace: user.Namespace}, secret)
+	err := r.Get(ctx, types.NamespacedName{Name: name, Namespace: user.Namespace}, secret)
 	if err != nil {
 		if apierrors.IsNotFound(err) {
-			secret.Name = user.Spec.Password.Name
+			secret.Name = name
 			secret.Namespace = user.Namespace
 			pw, err := randString(16)
 			if err != nil {
 				return "", err
 			}
-			secret.Data = map[string][]byte{user.Spec.Password.Key: []byte(pw)}
+			secret.Data = map[string][]byte{key: []byte(pw)}
 			if err := r.Create(ctx, secret); err != nil {
 				return "", err
 			}
@@ -185,7 +199,7 @@ func (r *UserReconciler) password(ctx context.Context, user *hyperv1.User) (stri
 		}
 		return "", err
 	}
-	return string(secret.Data[user.Spec.Password.Key]), nil
+	return string(secret.Data[key]), nil
 }
 
 func compareUsers(u1, u2 *g.User) bool {
