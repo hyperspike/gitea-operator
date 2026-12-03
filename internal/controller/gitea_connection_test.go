@@ -83,19 +83,46 @@ var _ = Describe("Gitea connections", func() {
 		Expect(k8sClient.Create(ctx, backup)).To(MatchError(ContainSubstring("managed inside the forge's pod")))
 	})
 
-	It("reports a missing token Secret and retries", func() {
+	It("needs a name or a connection", func() {
+		Expect(k8sClient.Create(ctx, org(hyperspikeiov1.InstanceType{}))).To(MatchError(ContainSubstring("set name or connection")))
+	})
+
+	It("waits for a missing token Secret, which is watched", func() {
 		Expect(k8sClient.Create(ctx, org(hyperspikeiov1.InstanceType{Connection: conn()}))).To(Succeed())
 		r := &OrgReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(10)}
 		_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
-		Expect(apierrors.IsNotFound(err)).To(BeTrue(), "%v", err)
+		Expect(err).NotTo(HaveOccurred())
 
 		got := &hyperspikeiov1.Org{}
 		Expect(k8sClient.Get(ctx, key, got)).To(Succeed())
 		cond := meta.FindStatusCondition(got.Status.Conditions, conditionReady)
 		Expect(cond).NotTo(BeNil())
 		Expect(cond.Status).To(Equal(metav1.ConditionFalse))
+		Expect(cond.Reason).To(Equal(reasonGiteaNotFound))
 		Expect(cond.Message).To(ContainSubstring("external-token"))
 		Expect(orgSecretRefs(got)).To(ContainElement("external-token"))
+	})
+
+	It("releases a deleted Org whose token Secret is gone, as in a namespace being deleted", func() {
+		Expect(k8sClient.Create(ctx, org(hyperspikeiov1.InstanceType{Connection: conn()}))).To(Succeed())
+		r := &OrgReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(10)}
+		_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		Expect(err).NotTo(HaveOccurred())
+		got := &hyperspikeiov1.Org{}
+		Expect(k8sClient.Get(ctx, key, got)).To(Succeed())
+		Expect(got.Finalizers).To(ContainElement(orgFinalizer))
+
+		Expect(k8sClient.Delete(ctx, got)).To(Succeed())
+		_, err = r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, got))).To(BeTrue())
+	})
+
+	It("counts a repository's owner on a connection without its token as gone", func() {
+		owner := repoOwner{instance: instanceKey(hyperspikeiov1.InstanceType{Connection: conn()}, DEFAULT),
+			ref: hyperspikeiov1.InstanceType{Connection: conn()}, refNS: DEFAULT}
+		missing := apierrors.NewNotFound(corev1.Resource("secrets"), "external-token")
+		Expect(ownerOrGiteaGone(ctx, k8sClient, owner, missing)).To(BeTrue())
 	})
 
 	It("registers runners instance-wide on a connection", func() {

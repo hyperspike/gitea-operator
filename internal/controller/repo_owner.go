@@ -46,6 +46,10 @@ type repoOwner struct {
 	isUser bool
 	// instance is the owner's Gitea instance.
 	instance types.NamespacedName
+	// ref and refNS are the owner's spec.instance and namespace, which
+	// tell whether a connection's token Secret is gone.
+	ref   hyperv1.InstanceType
+	refNS string
 	// provisioned is true once the account exists in Gitea.
 	provisioned bool
 }
@@ -89,6 +93,7 @@ func resolveRepoOwner(ctx context.Context, c client.Client, user *hyperv1.UserRe
 		instance, instanceNS = u.Spec.Instance, u.Namespace
 	}
 	owner.instance = instanceKey(instance, instanceNS)
+	owner.ref, owner.refNS = instance, instanceNS
 	if !owner.provisioned {
 		// the account doesn't exist in Gitea yet
 		return owner, nil, nil
@@ -138,15 +143,15 @@ func deleteGiteaRepo(h *g.Client, owner repoOwner, name string) error {
 // ownerOrGiteaGone reports whether err from resolveRepoOwner means the
 // owner or its Gitea instance has been deleted, so there is no account left
 // to delete a repository from. Other NotFounds, such as a missing admin
-// Secret, don't count.
+// Secret, don't count, except a connection's token Secret (see giteaGone).
 func ownerOrGiteaGone(ctx context.Context, c client.Client, owner repoOwner, err error) bool {
 	if errors.Is(err, errOwnerNotFound) {
 		return true
 	}
-	if !apierrors.IsNotFound(err) || owner.instance.Name == "" {
+	if !apierrors.IsNotFound(err) || (owner.instance.Name == "" && owner.ref.Connection == nil) {
 		return false
 	}
-	return apierrors.IsNotFound(c.Get(ctx, owner.instance, &hyperv1.Gitea{}))
+	return giteaGone(ctx, c, owner.ref, owner.refNS)
 }
 
 // waitForOwner is the result for a repository whose owner had no client: an

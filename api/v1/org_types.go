@@ -71,6 +71,7 @@ type OrgSpec struct {
 	Visibility string `json:"visibility,omitempty"`
 	// instance is the Gitea to create the organization in.
 	// +required
+	// +kubebuilder:validation:XValidation:rule="has(self.connection) || has(self.name)",message="set name or connection"
 	Instance InstanceType `json:"instance"`
 }
 

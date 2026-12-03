@@ -250,6 +250,8 @@ spec:
                     type: string
                 type: object
                 x-kubernetes-validations:
+                - message: set name or connection
+                  rule: has(self.connection) || has(self.name)
                 - message: set either name and namespace, or connection
                   rule: '!has(self.connection) || ((!has(self.name) || size(self.name)
                     == 0) && !has(self.namespace))'

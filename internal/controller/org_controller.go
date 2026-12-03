@@ -34,6 +34,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -220,11 +221,16 @@ func (r *orgSync) syncOrgSettings(ctx context.Context, org *hyperv1.Org) error {
 }
 
 // giteaGone reports whether the Gitea instance has been deleted, as opposed
-// to some other object hclient.Build needs being missing.
+// to some other object hclient.Build needs being missing. A connection
+// counts as gone when its token Secret is: deleting a namespace deletes it
+// alongside the resources that use it, and those mustn't be held by their
+// finalizers for a token that won't come back. The Secret is watched, so
+// creating it again picks the resources up.
 func giteaGone(ctx context.Context, c client.Client, instance hyperv1.InstanceType, ns string) bool {
-	if instance.Connection != nil {
-		// A connection's NotFound is one of its Secrets.
-		return false
+	if conn := instance.Connection; conn != nil {
+		err := c.Get(ctx, types.NamespacedName{Name: conn.TokenSecretRef.Name, Namespace: refNamespace(instance.Namespace, ns)},
+			&corev1.Secret{})
+		return apierrors.IsNotFound(err)
 	}
 	err := c.Get(ctx, instanceKey(instance, ns), &hyperv1.Gitea{})
 	return apierrors.IsNotFound(err)

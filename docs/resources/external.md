@@ -47,8 +47,13 @@ register instance-wide; a `Runner` with `spec.org` uses the org's.
   applies at once.
 - **Reachability.** The operator must reach the URL. A `Runner`'s pods
   register at the same URL, so it must work from them too. While the forge
-  can't be reached, or a Secret is missing, `Ready` is False with the error
-  and the operator retries with backoff.
+  can't be reached, or the CA Secret is missing, `Ready` is False with the
+  error and the operator retries with backoff.
+- **Deleting the token Secret** counts as the forge going away, as deleting
+  a `Gitea` does: `Ready` is False with `GiteaNotFound` until the Secret is
+  back, and a resource deleted meanwhile is released without removing what
+  it made in the forge. That keeps a namespace being deleted, which takes
+  the Secret with it, from being held by the resources' finalizers.
 
 ## What isn't available
 
