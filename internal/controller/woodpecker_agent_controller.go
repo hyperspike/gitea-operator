@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -51,7 +52,21 @@ const (
 	// woodpeckerAgentOwnerLabel marks the pipeline Role and RoleBinding,
 	// which may be in another namespace than the agent.
 	woodpeckerAgentOwnerLabel = "hyperspike.io/woodpecker-agent"
+	// woodpeckerPipelinesAnnotation on a namespace lists the namespaces,
+	// comma-separated, whose agents may run pipelines in it, or "*" for
+	// any. Agents get rights to create pods and Secrets there, so a
+	// namespace other than the agent's own must opt in.
+	woodpeckerPipelinesAnnotation = "hyperspike.io/woodpecker-agent-namespaces"
+	// woodpeckerAgentSecretHash on the agents' and the server's pod
+	// templates rolls them when the agent secret or token changes: they read
+	// it once, at start.
+	woodpeckerAgentSecretHash = "hyperspike.io/agent-secret-hash" // #nosec G101 -- an annotation name, not a credential
 )
+
+// pipelineNamespacePollInterval is how often an agent whose pipeline
+// namespace hasn't let it in looks again: namespaces aren't watched, so
+// the operator needs no right to list them all.
+const pipelineNamespacePollInterval = time.Minute
 
 // woodpeckerAgentConfigSize is the volume holding agent.conf, a few bytes.
 var woodpeckerAgentConfigSize = resource.MustParse("64Mi")
@@ -73,6 +88,7 @@ type WoodpeckerAgentReconciler struct {
 // +kubebuilder:rbac:groups="",resources=pods,verbs=create;delete;get;list;watch
 // +kubebuilder:rbac:groups="",resources=pods/log,verbs=get
 // +kubebuilder:rbac:groups="",resources=persistentvolumeclaims;services;secrets,verbs=create;delete
+// +kubebuilder:rbac:groups="",resources=namespaces,verbs=get
 
 // Reconcile runs Woodpecker agents that run workflows as pods: a
 // ServiceAccount, a Role and RoleBinding in the pipeline namespace, the
@@ -92,9 +108,9 @@ func (r *WoodpeckerAgentReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		}
 	}
 	before := agent.DeepCopy()
-	err := r.reconcileAgent(ctx, agent)
+	res, err := r.reconcileAgent(ctx, agent)
 	changed := !equality.Semantic.DeepEqual(before.Status, agent.Status)
-	return finishStatus(ctx, r.Client, agent, before, changed, ctrl.Result{}, err)
+	return finishStatus(ctx, r.Client, agent, before, changed, res, err)
 }
 
 // agentServer is what the agents connect with: the server's gRPC address,
@@ -104,24 +120,64 @@ type agentServer struct {
 	secret  corev1.SecretKeySelector
 	secure  bool
 	ca      *corev1.SecretKeySelector
-	// caHash rolls the agents when the CA changes.
-	caHash string
+	// secretHash and caHash roll the agents when their secret or CA
+	// changes.
+	secretHash string
+	caHash     string
 }
 
-func (r *WoodpeckerAgentReconciler) reconcileAgent(ctx context.Context, agent *hyperv1.WoodpeckerAgent) error {
+func (r *WoodpeckerAgentReconciler) reconcileAgent(ctx context.Context, agent *hyperv1.WoodpeckerAgent) (ctrl.Result, error) {
 	srv, ok, err := r.resolveServer(ctx, agent)
 	if err != nil {
 		markReadyCondition(agent, &agent.Status.Conditions, err, "", "", "")
-		return err
+		return ctrl.Result{}, err
 	}
 	if !ok {
-		return nil
+		return ctrl.Result{}, nil
+	}
+	allowed, err := r.pipelineNamespaceAllowed(ctx, agent)
+	if err != nil {
+		markReadyCondition(agent, &agent.Status.Conditions, err, "", "", "")
+		return ctrl.Result{}, err
+	}
+	if !allowed {
+		// Rights granted before the namespace withdrew its consent go.
+		if err := r.deletePipelineRBAC(ctx, agent, ""); err != nil {
+			return ctrl.Result{}, err
+		}
+		ns := pipelineNamespace(agent)
+		markCondition(agent, &agent.Status.Conditions, conditionReady, metav1.ConditionFalse, "PipelineNamespaceNotAllowed",
+			fmt.Sprintf("namespace %s doesn't list %s in its %s annotation", ns, agent.Namespace, woodpeckerPipelinesAnnotation))
+		// Namespaces aren't watched; look again later.
+		return ctrl.Result{RequeueAfter: pipelineNamespacePollInterval}, nil
 	}
 	agent.Status.Server = srv.address
 	err = r.upsertAgent(ctx, agent, srv)
 	markReadyCondition(agent, &agent.Status.Conditions, err, metav1.ConditionTrue, reasonSynced,
 		"the agents' StatefulSet is in place, connecting to "+srv.address)
-	return err
+	return ctrl.Result{}, err
+}
+
+// pipelineNamespaceAllowed reports whether the agents may run pipelines in
+// their pipeline namespace: their own, or one whose
+// woodpeckerPipelinesAnnotation lists theirs. Without that, anyone who can
+// create a WoodpeckerAgent could have the operator grant them pods and
+// Secrets in any namespace.
+func (r *WoodpeckerAgentReconciler) pipelineNamespaceAllowed(ctx context.Context, agent *hyperv1.WoodpeckerAgent) (bool, error) {
+	name := pipelineNamespace(agent)
+	if name == agent.Namespace {
+		return true, nil
+	}
+	ns := &corev1.Namespace{}
+	if err := r.Get(ctx, types.NamespacedName{Name: name}, ns); err != nil {
+		return false, client.IgnoreNotFound(err)
+	}
+	for allowed := range strings.SplitSeq(ns.Annotations[woodpeckerPipelinesAnnotation], ",") {
+		if allowed = strings.TrimSpace(allowed); allowed == "*" || allowed == agent.Namespace {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // resolveServer finds what the agents connect with. ok is false, with the
@@ -147,6 +203,8 @@ func (r *WoodpeckerAgentReconciler) resolveServer(ctx context.Context, agent *hy
 			}
 			if ref == s.CASecretRef {
 				srv.caHash = shortHash([]byte(v))
+			} else {
+				srv.secretHash = shortHash([]byte(v))
 			}
 		}
 		return srv, true, nil
@@ -189,6 +247,7 @@ func (r *WoodpeckerAgentReconciler) resolveServer(ctx context.Context, agent *hy
 			LocalObjectReference: corev1.LocalObjectReference{Name: s.Name},
 			Key:                  woodpeckerAgentSecretKey,
 		},
+		secretHash: shortHash([]byte(value)),
 	}, true, nil
 }
 
@@ -210,17 +269,22 @@ func woodpeckerPipelineRules() []rbacv1.PolicyRule {
 	}
 }
 
+// agentOwner is the woodpeckerAgentOwnerLabel value of an agent's pipeline
+// RBAC: a hash, since its namespace and name together can be longer than a
+// label value may be.
 func agentOwner(agent *hyperv1.WoodpeckerAgent) string {
-	return agent.Namespace + "." + agent.Name
+	return shortHash([]byte(agent.Namespace + "/" + agent.Name))
 }
 
 // pipelineRBACName names the Role and RoleBinding in the pipeline
-// namespace, which several namespaces' agents may share.
+// namespace, which several namespaces' agents may share, so there the name
+// carries a hash of the agent's namespace and name: joining them with a
+// dash would let agent x in a-b and agent x-a in b share one.
 func pipelineRBACName(agent *hyperv1.WoodpeckerAgent) string {
 	if pipelineNamespace(agent) == agent.Namespace {
 		return agent.Name + "-pipelines"
 	}
-	return agent.Name + "-" + agent.Namespace + "-pipelines"
+	return agent.Name + "-" + agentOwner(agent) + "-pipelines"
 }
 
 func (r *WoodpeckerAgentReconciler) upsertAgent(ctx context.Context, agent *hyperv1.WoodpeckerAgent, srv agentServer) error {
@@ -398,7 +462,10 @@ func woodpeckerAgentStatefulSet(agent *hyperv1.WoodpeckerAgent, srv agentServer,
 	}
 	applyRestricted(&pod, openShift)
 	l := woodpeckerLabels(agent.Name)
-	tmpl := corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: maps.Clone(l)}, Spec: pod}
+	tmpl := corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{
+		Labels:      maps.Clone(l),
+		Annotations: map[string]string{woodpeckerAgentSecretHash: srv.secretHash},
+	}, Spec: pod}
 	if srv.ca != nil {
 		applyRunnerCA(runnerTarget{
 			ca: &corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{

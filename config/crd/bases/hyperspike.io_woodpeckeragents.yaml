@@ -251,6 +251,9 @@ spec:
                 - address
                 - tokenSecretRef
                 type: object
+                x-kubernetes-validations:
+                - message: caSecretRef needs secure
+                  rule: '!has(self.caSecretRef) || self.secure'
               woodpecker:
                 description: |-
                   woodpecker is the server, managed by the operator, to register with,

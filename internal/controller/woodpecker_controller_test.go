@@ -218,7 +218,7 @@ var _ = Describe("Woodpecker", func() {
 		wp.Name = key.Name
 		git := &hyperspikeiov1.Gitea{ObjectMeta: metav1.ObjectMeta{Name: giteaName, Namespace: DEFAULT},
 			Spec: hyperspikeiov1.GiteaSpec{Ingress: hyperspikeiov1.IngressSpec{Host: "git.wp.example"}}}
-		tmpl := woodpeckerServerPod(wp, &woodpeckerForge{h: &hclient.Client{}, git: git, org: testOrgName}, woodpeckerOAuth{clientID: "cid"}, false)
+		tmpl := woodpeckerServerPod(wp, &woodpeckerForge{h: &hclient.Client{}, git: git, org: testOrgName}, woodpeckerOAuth{clientID: "cid"}, []byte("shared"), false)
 		env := map[string]string{}
 		for _, e := range tmpl.Spec.Containers[0].Env {
 			Expect(e.ValueFrom).To(BeNil(), e.Name)
@@ -262,9 +262,19 @@ var _ = Describe("WoodpeckerAgent", func() {
 		return &WoodpeckerAgentReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(100)}
 	}
 
+	// allowPipelines sets the pipeline namespace's list of the namespaces
+	// whose agents may run pipelines in it.
+	allowPipelines := func(namespaces string) {
+		ns := &corev1.Namespace{}
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: pipelines}, ns)).To(Succeed())
+		ns.Annotations = map[string]string{woodpeckerPipelinesAnnotation: namespaces}
+		Expect(k8sClient.Update(ctx, ns)).To(Succeed())
+	}
+
 	BeforeEach(func() {
 		ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: pipelines}}
 		Expect(client.IgnoreAlreadyExists(k8sClient.Create(ctx, ns))).To(Succeed())
+		allowPipelines("")
 	})
 	AfterEach(func() {
 		cleanup(ctx, &hyperspikeiov1.WoodpeckerAgent{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace}})
@@ -284,6 +294,8 @@ var _ = Describe("WoodpeckerAgent", func() {
 			{}: "exactly one of woodpecker and server",
 			{Server: server, Woodpecker: &hyperspikeiov1.WoodpeckerRef{Name: "ci"}}: "exactly one of woodpecker and server",
 			{Server: server, Replicas: new(int32(2))}:                               "at most one replica",
+			{Server: &hyperspikeiov1.WoodpeckerServer{Address: "grpc.example.com:443", TokenSecretRef: tokenRef,
+				CASecretRef: &tokenRef}}: "caSecretRef needs secure",
 		} {
 			err := k8sClient.Create(ctx, &hyperspikeiov1.WoodpeckerAgent{
 				ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace}, Spec: *spec})
@@ -311,6 +323,16 @@ var _ = Describe("WoodpeckerAgent", func() {
 			ObjectMeta: metav1.ObjectMeta{Name: tokenRef.Name, Namespace: DEFAULT},
 			Data:       map[string][]byte{runnerTokenKey: []byte("t")},
 		})).To(Succeed())
+		// Another namespace has to let the agents' namespace in.
+		res, err = r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.RequeueAfter).NotTo(BeZero())
+		Expect(k8sClient.Get(ctx, key, agent)).To(Succeed())
+		Expect(meta.FindStatusCondition(agent.Status.Conditions, conditionReady).Reason).To(Equal("PipelineNamespaceNotAllowed"))
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, types.NamespacedName{Name: pipelineRBACName(agent), Namespace: pipelines},
+			&rbacv1.Role{}))).To(BeTrue())
+
+		allowPipelines("other, " + DEFAULT)
 		_, err = r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(k8sClient.Get(ctx, key, agent)).To(Succeed())
@@ -338,6 +360,17 @@ var _ = Describe("WoodpeckerAgent", func() {
 		rb := &rbacv1.RoleBinding{}
 		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: name, Namespace: pipelines}, rb)).To(Succeed())
 		Expect(rb.Subjects).To(ConsistOf(rbacv1.Subject{Kind: "ServiceAccount", Name: key.Name, Namespace: DEFAULT}))
+		Expect(sts.Spec.Template.Annotations).To(HaveKeyWithValue(woodpeckerAgentSecretHash, shortHash([]byte("t"))))
+
+		// Withdrawing the consent takes the rights away.
+		allowPipelines("other")
+		_, err = r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, types.NamespacedName{Name: name, Namespace: pipelines}, &rbacv1.Role{}))).To(BeTrue())
+		allowPipelines("*")
+		_, err = r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: name, Namespace: pipelines}, role)).To(Succeed())
 
 		Expect(k8sClient.Delete(ctx, agent)).To(Succeed())
 		_, err = r.Reconcile(ctx, reconcile.Request{NamespacedName: key})

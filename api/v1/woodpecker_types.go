@@ -237,6 +237,7 @@ type WoodpeckerRef struct {
 
 // WoodpeckerServer is a Woodpecker server's gRPC endpoint and an agent
 // token for it.
+// +kubebuilder:validation:XValidation:rule="!has(self.caSecretRef) || self.secure",message="caSecretRef needs secure"
 type WoodpeckerServer struct {
 	// address is the server's gRPC host:port, such as
 	// grpc.ci.example.com:443.

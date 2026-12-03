@@ -65,14 +65,17 @@ const (
 	// woodpeckerSecretsDir is where the server and agents read their
 	// credentials, through the *_FILE settings, so none are in the pod's
 	// environment.
-	woodpeckerSecretsDir = "/run/secrets/woodpecker"
+	woodpeckerSecretsDir = "/run/secrets/woodpecker" // #nosec G101 -- a directory, not a credential
 
 	// woodpeckerOAuthIDAnnotation on the OAuth Secret records the forge's
 	// id for the application whose credentials it holds.
 	woodpeckerOAuthIDAnnotation = "hyperspike.io/oauth-application-id"
 	// woodpeckerOwnerLabel marks the database objects the operator makes in
 	// the Gitea's namespace for a Woodpecker, which may be in another one.
-	woodpeckerOwnerLabel = "hyperspike.io/woodpecker"
+	// Its value is a hash, since the Woodpecker's namespace and name can be
+	// longer than a label value may be; woodpeckerRefAnnotation holds them.
+	woodpeckerOwnerLabel    = "hyperspike.io/woodpecker"
+	woodpeckerRefAnnotation = "hyperspike.io/woodpecker-ref"
 
 	woodpeckerAgentSecretKey = "secret"
 	woodpeckerDatasourceKey  = "datasource"
@@ -248,8 +251,10 @@ func woodpeckerDBName(wp *hyperv1.Woodpecker) (pg, object string) {
 	return "woodpecker_" + h, "woodpecker-" + h
 }
 
+// woodpeckerOwner is the woodpeckerOwnerLabel value of a Woodpecker's
+// database objects.
 func woodpeckerOwner(wp *hyperv1.Woodpecker) string {
-	return wp.Namespace + "." + wp.Name
+	return shortHash([]byte(wp.Namespace + "/" + wp.Name))
 }
 
 // upsertWoodpeckerDatabase makes Woodpecker's role and database on the
@@ -269,6 +274,12 @@ func (r *WoodpeckerReconciler) upsertWoodpeckerDatabase(ctx context.Context, wp 
 		}
 		l[woodpeckerOwnerLabel] = woodpeckerOwner(wp)
 		obj.SetLabels(l)
+		a := obj.GetAnnotations()
+		if a == nil {
+			a = map[string]string{}
+		}
+		a[woodpeckerRefAnnotation] = wp.Namespace + "/" + wp.Name
+		obj.SetAnnotations(a)
 	}
 
 	// CloudNativePG reads the role's password from a basic-auth Secret in
@@ -373,8 +384,11 @@ type woodpeckerOAuth struct {
 	clientID string
 }
 
+// woodpeckerOAuthName names the forge's OAuth2 application. A namespace
+// has no dots, so the dot keeps two Woodpeckers' names apart, which a dash
+// wouldn't (x in a-b and b-x in a); deleteOAuthByName relies on that.
 func woodpeckerOAuthName(wp *hyperv1.Woodpecker) string {
-	return "woodpecker-" + wp.Namespace + "-" + wp.Name
+	return "woodpecker-" + wp.Namespace + "." + wp.Name
 }
 
 // upsertWoodpeckerOAuth keeps the forge's OAuth2 application Woodpecker
@@ -454,7 +468,8 @@ func woodpeckerLabels(name string) map[string]string {
 }
 
 // woodpeckerServerPod renders the server's pod template.
-func woodpeckerServerPod(wp *hyperv1.Woodpecker, f *woodpeckerForge, oauth woodpeckerOAuth, openShift bool) corev1.PodTemplateSpec {
+func woodpeckerServerPod(wp *hyperv1.Woodpecker, f *woodpeckerForge, oauth woodpeckerOAuth, agentSecret []byte,
+	openShift bool) corev1.PodTemplateSpec {
 	image := wp.Spec.Image
 	if image == "" {
 		image = woodpeckerServerImage
@@ -524,8 +539,11 @@ func woodpeckerServerPod(wp *hyperv1.Woodpecker, f *woodpeckerForge, oauth woodp
 		ObjectMeta: metav1.ObjectMeta{
 			Labels: l,
 			// The server reads its credentials at start; a new OAuth2
-			// application rolls it.
-			Annotations: map[string]string{"hyperspike.io/oauth-client-hash": shortHash([]byte(oauth.clientID))},
+			// application or agent secret rolls it.
+			Annotations: map[string]string{
+				"hyperspike.io/oauth-client-hash": shortHash([]byte(oauth.clientID)),
+				woodpeckerAgentSecretHash:         shortHash(agentSecret),
+			},
 		},
 		Spec: pod,
 	}
@@ -545,13 +563,15 @@ func (r *WoodpeckerReconciler) upsertWoodpeckerServer(ctx context.Context, wp *h
 	f *woodpeckerForge, oauth woodpeckerOAuth) error {
 	agent := &corev1.Secret{}
 	err := r.Get(ctx, client.ObjectKey{Name: wp.Name + "-agent", Namespace: wp.Namespace}, agent)
-	if apierrors.IsNotFound(err) {
+	agentSecret := agent.Data[woodpeckerAgentSecretKey]
+	if apierrors.IsNotFound(err) || (err == nil && len(agentSecret) == 0) {
 		buf := make([]byte, 32)
 		if _, err := rand.Read(buf); err != nil {
 			return err
 		}
+		agentSecret = []byte(hex.EncodeToString(buf))
 		err = r.upsertWoodpeckerSecret(ctx, wp, wp.Name+"-agent",
-			map[string][]byte{woodpeckerAgentSecretKey: []byte(hex.EncodeToString(buf))}, nil)
+			map[string][]byte{woodpeckerAgentSecretKey: agentSecret}, nil)
 	}
 	if err != nil {
 		return fmt.Errorf("agent secret: %w", err)
@@ -569,7 +589,7 @@ func (r *WoodpeckerReconciler) upsertWoodpeckerServer(ctx context.Context, wp *h
 		}
 	}
 
-	tmpl := woodpeckerServerPod(wp, f, oauth, r.OpenShift)
+	tmpl := woodpeckerServerPod(wp, f, oauth, agentSecret, r.OpenShift)
 	if err := setTemplateHash(&tmpl); err != nil {
 		return err
 	}

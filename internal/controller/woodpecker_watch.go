@@ -78,11 +78,11 @@ func woodpeckersForOrg(c client.Client) handler.EventHandler {
 }
 
 // woodpeckerForDatabaseObject requeues the Woodpecker a CloudNativePG
-// Database or DatabaseRole was made for, from its owner label: they live in
-// the Gitea's namespace, so they can't have the Woodpecker as owner.
+// Database or DatabaseRole was made for, from its ref annotation: they live
+// in the Gitea's namespace, so they can't have the Woodpecker as owner.
 func woodpeckerForDatabaseObject() handler.EventHandler {
 	return handler.EnqueueRequestsFromMapFunc(func(_ context.Context, obj client.Object) []reconcile.Request {
-		ns, name, ok := strings.Cut(obj.GetLabels()[woodpeckerOwnerLabel], ".")
+		ns, name, ok := strings.Cut(obj.GetAnnotations()[woodpeckerRefAnnotation], "/")
 		if !ok {
 			return nil
 		}

@@ -67,7 +67,7 @@ For a `Woodpecker` named `ci`:
 
 | Object | Where | Holds |
 |--------|-------|-------|
-| OAuth2 application `woodpecker-<namespace>-ci` | the forge, owned by the operator's admin user | redirect `<url>/authorize` |
+| OAuth2 application `woodpecker-<namespace>.ci` | the forge, owned by the operator's admin user | redirect `<url>/authorize` |
 | Secret `ci-oauth` | Woodpecker's namespace | its client id and secret |
 | `DatabaseRole`, `Database` and basic-auth Secret `woodpecker-<hash>` | the Gitea's namespace | role and database `woodpecker_<hash>`, dropped when deleted |
 | Secret `ci-db` | Woodpecker's namespace | the connection string |
@@ -99,7 +99,25 @@ backend. Each agent keeps the ID the server gave it in a small volume, so a
 restarted agent is the same agent. The operator grants the agents'
 ServiceAccount a Role in the pipeline namespace to manage pods, their logs,
 Services, PersistentVolumeClaims and Secrets; the operator holds the same
-rights so it can grant them.
+rights so it can grant them. A change to the agent secret or token rolls
+the agents, and a change to the shared agent secret rolls the server.
+
+A pipeline namespace other than the agents' own has to let them in, since
+running pipelines there means creating pods and Secrets in it. Annotate it
+with the namespaces whose agents may, comma-separated, or `*` for any:
+
+```yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ci-pipelines
+  annotations:
+    hyperspike.io/woodpecker-agent-namespaces: ci
+```
+
+Until it does, `Ready` is False with `PipelineNamespaceNotAllowed`, and the
+operator looks again every minute. Removing the agents' namespace from
+the annotation removes their Role and RoleBinding there.
 
 `labels` are offered to workflows, which pick agents with their `labels`
 section:
