@@ -1042,7 +1042,7 @@ spec:
                 description: |-
                   backup enables backups: the operator creates a backup bucket next to
                   the instance's bucket, lets Gitea write to it, and creates a Backup on
-                  schedule. Needs objectStorage of type s3 or gcs.
+                  schedule. Needs objectStorage of type s3, gcs or azure.
                 properties:
                   keep:
                     default: 7
@@ -2186,8 +2186,9 @@ spec:
                     default: accessKey
                     description: |-
                       credentials is how Gitea authenticates to the bucket. accessKey gives it
-                      an IAM user (s3) or service account (gcs) with a key in the
-                      <name>-object Secret, rotated weekly. irsa and podIdentity (s3 only)
+                      an IAM user (s3), a service account (gcs) or a storage account key
+                      (azure) in the <name>-object Secret, rotated weekly. irsa and
+                      podIdentity (s3 only)
                       instead let Gitea's ServiceAccount assume an IAM role, through IRSA or
                       EKS Pod Identity, so no key exists; podIdentity needs the operator's
                       --eks-cluster-name.
@@ -2197,22 +2198,30 @@ spec:
                     - podIdentity
                     type: string
                   endpoint:
-                    description: endpoint of the object storage, when not the provider's
-                      default.
+                    description: |-
+                      endpoint of the object storage, when not the provider's default. For
+                      azure it is the storage account's full blob endpoint URL, for clouds
+                      other than Azure's public one.
                     type: string
                   kmsKey:
                     description: |-
                       kmsKey is the customer-managed key that encrypts the bucket the operator
                       creates: for s3 a KMS key ID, ARN or alias in the bucket's region, for gcs
                       a Cloud KMS key name (projects/P/locations/L/keyRings/R/cryptoKeys/K) in
-                      the bucket's location. When empty the operator creates a key for the
-                      bucket, and schedules it for deletion when the bucket is deleted. A gcs
-                      key you supply must grant the project's Cloud Storage service agent
-                      roles/cloudkms.cryptoKeyEncrypterDecrypter. It applies to buckets
-                      created after it is set; minio ignores it.
+                      the bucket's location, for azure a Key Vault key identifier
+                      (https://V.vault.azure.net/keys/K, optionally with a version to pin).
+                      When empty the operator creates a key for the bucket, and schedules it
+                      for deletion when the bucket is deleted. A gcs key you supply must grant
+                      the project's Cloud Storage service agent
+                      roles/cloudkms.cryptoKeyEncrypterDecrypter; an azure key's vault must
+                      grant the operator's encryption identity Key Vault Crypto Service
+                      Encryption User. It applies to buckets created after it is set; minio
+                      ignores it.
                     type: string
                   region:
-                    description: region of the bucket.
+                    description: |-
+                      region of the bucket. For azure it is the storage account's location,
+                      such as westeurope, and is required.
                     type: string
                   roleArn:
                     description: |-
@@ -2224,11 +2233,14 @@ spec:
                     type: string
                   type:
                     default: minio
-                    description: type of object storage.
+                    description: |-
+                      type of object storage. azure is Azure Blob Storage, which only Gitea
+                      supports, not Forgejo.
                     enum:
                     - minio
                     - gcs
                     - s3
+                    - azure
                     type: string
                 type: object
                 x-kubernetes-validations:
@@ -2238,6 +2250,8 @@ spec:
                 - message: roleArn needs credentials irsa or podIdentity
                   rule: '!has(self.roleArn) || (has(self.credentials) && self.credentials
                     != ''accessKey'')'
+                - message: azure needs a region
+                  rule: '!has(self.type) || self.type != ''azure'' || has(self.region)'
               podAnnotations:
                 additionalProperties:
                   type: string
@@ -2436,7 +2450,7 @@ spec:
                   but the backup's secret keys), repositories and object storage. It can
                   only be set when the Gitea is created, and the instance's database must
                   be empty. Once restored the Gitea reports the Restored condition, and
-                  removing restore has no effect. Needs objectStorage of type s3 or gcs,
+                  removing restore has no effect. Needs objectStorage of type s3, gcs or azure,
                   with the backup in the same provider.
                 properties:
                   backup:
@@ -2455,7 +2469,9 @@ spec:
                         description: bucket the backup is written to.
                         type: string
                       endpoint:
-                        description: endpoint of the object storage.
+                        description: |-
+                          endpoint of the object storage. For azure it is the URL of the bucket's
+                          blob container, derived from bucket when empty.
                         type: string
                       path:
                         description: path is the prefix of the backup's files in the
@@ -2465,7 +2481,7 @@ spec:
                         description: region of the bucket.
                         type: string
                       type:
-                        description: 'type of object storage: s3 or gcs.'
+                        description: 'type of object storage: s3, gcs or azure.'
                         type: string
                     required:
                     - bucket
@@ -2891,12 +2907,12 @@ spec:
                 default to
               rule: '!has(self.gateway) || !has(self.gateway.certificate) || has(self.gateway.certificate.issuer)
                 || has(self.certIssuer)'
-            - message: backup needs objectStorage of type s3 or gcs
+            - message: backup needs objectStorage of type s3, gcs or azure
               rule: '!has(self.backup) || (has(self.objectStorage) && has(self.objectStorage.type)
-                && self.objectStorage.type in [''s3'', ''gcs''])'
-            - message: restore needs objectStorage of type s3 or gcs
+                && self.objectStorage.type in [''s3'', ''gcs'', ''azure''])'
+            - message: restore needs objectStorage of type s3, gcs or azure
               rule: '!has(self.restore) || (has(self.objectStorage) && has(self.objectStorage.type)
-                && self.objectStorage.type in [''s3'', ''gcs''])'
+                && self.objectStorage.type in [''s3'', ''gcs'', ''azure''])'
             - message: restore.source must be in the instance's objectStorage type
               rule: '!has(self.restore) || !has(self.restore.source) || (has(self.objectStorage)
                 && self.restore.source.type == self.objectStorage.type)'
@@ -2918,6 +2934,9 @@ spec:
                 !(k.upperAscii() in [''ENABLED'', ''TOKEN''])))) && (!has(self.configFrom)
                 || self.configFrom.all(e, e.section.lowerAscii() != ''metrics'' ||
                 !(e.key.upperAscii() in [''ENABLED'', ''TOKEN'']))))'
+            - message: Forgejo can't use objectStorage of type azure
+              rule: '!has(self.objectStorage) || !has(self.objectStorage.type) ||
+                self.objectStorage.type != ''azure'' || !has(self.image) || !self.image.lowerAscii().contains(''forgejo'')'
           status:
             description: status is the observed state of the Gitea.
             properties:

@@ -35,6 +35,9 @@ const (
 	restorePathEnv     = "ANVIL_RESTORE_PATH"
 	restoreEndpointEnv = "ANVIL_RESTORE_ENDPOINT"
 	restoreRegionEnv   = "ANVIL_RESTORE_REGION"
+	restoreTypeEnv     = "ANVIL_RESTORE_TYPE"
+	// restoreTokenEnv is the operator's token for an Azure backup.
+	restoreTokenEnv = "ANVIL_RESTORE_TOKEN"
 )
 
 // restoreCommand is the argument that runs a restore instead of the sidecar.
@@ -49,10 +52,12 @@ func runRestore(b backend.Backend) int {
 		return 1
 	}
 	src := backup.Source{
+		Type:     os.Getenv(restoreTypeEnv),
 		Bucket:   os.Getenv(restoreBucketEnv),
 		Path:     os.Getenv(restorePathEnv),
 		Endpoint: os.Getenv(restoreEndpointEnv),
 		Region:   os.Getenv(restoreRegionEnv),
+		Token:    os.Getenv(restoreTokenEnv),
 	}
 	if src.Bucket == "" || src.Path == "" {
 		slog.Error(fmt.Sprintf("%s and %s must be set", restoreBucketEnv, restorePathEnv))
@@ -62,7 +67,14 @@ func runRestore(b backend.Backend) int {
 	defer stop()
 	slog.Info("restoring backup", slog.String("backend", b.Name()),
 		slog.String("bucket", src.Bucket), slog.String("path", src.Path))
-	store, err := r.BackupSource(ctx, src)
+	var store backup.Store
+	var err error
+	if src.Type == backup.Azure {
+		// The forge's account key only opens its own storage account.
+		store, err = backup.OpenAzure(ctx, src, nil)
+	} else {
+		store, err = r.BackupSource(ctx, src)
+	}
 	if err != nil {
 		slog.Error("open the backup", slog.String("error", err.Error()))
 		return 1

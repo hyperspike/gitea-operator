@@ -47,6 +47,7 @@ import (
 	gwv1b1 "sigs.k8s.io/gateway-api/apis/v1beta1"
 
 	hyperspikeiov1 "hyperspike.io/gitea-operator/api/v1"
+	hclient "hyperspike.io/gitea-operator/internal/client"
 	"hyperspike.io/gitea-operator/internal/controller"
 	"hyperspike.io/gitea-operator/internal/crds"
 	// +kubebuilder:scaffold:imports
@@ -89,6 +90,23 @@ func main() {
 	flag.StringVar(&issuer, "oidc-issuer", os.Getenv("OIDC_ISSUER"),
 		"The cluster's service account token issuer, for Gitea object storage using IRSA. "+
 			"Empty (the default) reads it from the API server.")
+	flag.StringVar(&hclient.Azure.SubscriptionID, "azure-subscription-id", os.Getenv("AZURE_SUBSCRIPTION_ID"),
+		"The Azure subscription that holds Gitea object storage of type azure.")
+	flag.StringVar(&hclient.Azure.ResourceGroup, "azure-resource-group", os.Getenv("AZURE_RESOURCE_GROUP"),
+		"The resource group the operator creates storage accounts in, for object storage of type azure.")
+	flag.StringVar(&hclient.Azure.KeyVault, "azure-key-vault", os.Getenv("AZURE_KEY_VAULT_ID"),
+		"The resource ID of the Key Vault the operator creates storage account keys in. It needs purge "+
+			"protection. Not needed when every azure Gitea sets spec.objectStorage.kmsKey.")
+	flag.StringVar(&hclient.Azure.EncryptionIdentity, "azure-encryption-identity",
+		os.Getenv("AZURE_ENCRYPTION_IDENTITY_ID"),
+		"The resource ID of the user-assigned managed identity storage accounts reach their Key Vault key with.")
+	var azureSubnets, azureIPRanges string
+	flag.StringVar(&azureSubnets, "azure-subnets", os.Getenv("AZURE_SUBNETS"),
+		"Comma-separated resource IDs of the subnets, with the Microsoft.Storage service endpoint, that may "+
+			"reach azure storage accounts; Gitea's nodes must be in one. Every other network is denied.")
+	flag.StringVar(&azureIPRanges, "azure-ip-ranges", os.Getenv("AZURE_IP_RANGES"),
+		"Comma-separated public IP addresses or CIDRs that may reach azure storage accounts, such as the "+
+			"cluster's egress addresses, as well as --azure-subnets.")
 	flag.StringVar(&watchNamespaces, "watch-namespaces", os.Getenv("WATCH_NAMESPACE"),
 		"Comma-separated list of namespaces to watch. Empty (the default) watches all namespaces. "+
 			"Defaults to the WATCH_NAMESPACE environment variable. When restricted, the cert-manager "+
@@ -114,6 +132,8 @@ func main() {
 	opts := zap.Options{}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
+	hclient.Azure.Subnets = splitList(azureSubnets)
+	hclient.Azure.IPRanges = splitList(azureIPRanges)
 
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
 

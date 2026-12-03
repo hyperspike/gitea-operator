@@ -99,7 +99,7 @@ func (r *GiteaReconciler) upsertRestoreAccess(ctx context.Context, gitea *hyperv
 	ba, ok := c.(hclient.BackupAccess)
 	if !ok {
 		if gitea.Spec.Restore != nil {
-			return fmt.Errorf("restores need object storage type s3 or gcs")
+			return fmt.Errorf("restores need object storage type s3, gcs or azure")
 		}
 		return nil
 	}
@@ -193,17 +193,34 @@ func (r *GiteaReconciler) markRestored(gitea *hyperv1.Gitea) {
 // object storage settings anvil connects with) and before migrate brings the
 // restored database up to the forge's schema.
 func addRestoreContainer(gitea *hyperv1.Gitea, spec *corev1.PodSpec, src *hyperv1.BackupDestination) {
+	endpoint := src.Endpoint
+	if src.Type == Azure && endpoint == "" {
+		endpoint = hclient.AzureContainerURL(src.Bucket)
+	}
+	vars := env(map[string]string{
+		homeEnv:                  gitHome,
+		"TMPDIR":                 "/tmp/gitea",
+		"ANVIL_RESTORE_TYPE":     src.Type,
+		"ANVIL_RESTORE_BUCKET":   src.Bucket,
+		"ANVIL_RESTORE_PATH":     src.Path,
+		"ANVIL_RESTORE_ENDPOINT": endpoint,
+		"ANVIL_RESTORE_REGION":   src.Region,
+	})
+	if src.Type == Azure {
+		// Gitea's account key can't read another storage account; the
+		// restore reads with the token upsertBackupTokens keeps.
+		vars = append(vars, corev1.EnvVar{
+			Name: "ANVIL_RESTORE_TOKEN",
+			ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
+				LocalObjectReference: corev1.LocalObjectReference{Name: backupTokenSecret(gitea)},
+				Key:                  restoreTokenKey,
+			}},
+		})
+	}
 	c := corev1.Container{
-		Name:  restoreContainer,
-		Image: anvilImage(gitea),
-		Env: env(map[string]string{
-			homeEnv:                  gitHome,
-			"TMPDIR":                 "/tmp/gitea",
-			"ANVIL_RESTORE_BUCKET":   src.Bucket,
-			"ANVIL_RESTORE_PATH":     src.Path,
-			"ANVIL_RESTORE_ENDPOINT": src.Endpoint,
-			"ANVIL_RESTORE_REGION":   src.Region,
-		}),
+		Name:         restoreContainer,
+		Image:        anvilImage(gitea),
+		Env:          vars,
 		VolumeMounts: volumes(nil),
 		Command:      []string{anvilBinary, "restore"},
 		SecurityContext: &corev1.SecurityContext{

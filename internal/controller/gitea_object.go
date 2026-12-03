@@ -87,6 +87,10 @@ func (r *GiteaReconciler) objectClient(ctx context.Context, opts *hclient.Object
 func (r *GiteaReconciler) upsertObject(ctx context.Context, gitea *hyperv1.Gitea) (objectAccess, error) {
 	logger := log.FromContext(ctx)
 
+	// Forgejo has no Azure Blob storage, and Azure no S3 API.
+	if objectStorageType(gitea) == Azure && isForgejo(gitea.Spec.Image) {
+		return objectAccess{}, errors.New("forgejo can't use object storage of type azure")
+	}
 	objClient, err := r.objectClient(ctx, objectStorageOpts(gitea))
 	if err != nil {
 		logger.Error(err, "failed to create object client")
@@ -133,6 +137,10 @@ func (r *GiteaReconciler) upsertObject(ctx context.Context, gitea *hyperv1.Gitea
 		logger.Error(err, "failed to set up restore access")
 		return access, err
 	}
+	if err := r.upsertBackupTokens(ctx, gitea, objClient); err != nil {
+		logger.Error(err, "failed to set up backup tokens")
+		return access, err
+	}
 
 	if !controllerutil.ContainsFinalizer(gitea, objectFinalizer) {
 		// Update returns the stored status, which would drop what this
@@ -174,8 +182,8 @@ func parseTime(s string, fallback time.Time) time.Time {
 }
 
 // upsertObjectKey keeps Gitea's access key in the <name>-object Secret, and
-// rotates it on S3 and GCS: a new key replaces it every keyRotation, and the
-// old one is deleted keyGrace later.
+// rotates it on S3, GCS and Azure: a new key replaces it every keyRotation,
+// and the old one is deleted (on Azure, regenerated) keyGrace later.
 func (r *GiteaReconciler) upsertObjectKey(ctx context.Context, gitea *hyperv1.Gitea, c hclient.ObjectClient) (objectAccess, error) {
 	logger := log.FromContext(ctx)
 	user := objectUserName(gitea)
@@ -199,7 +207,7 @@ func (r *GiteaReconciler) upsertObjectKey(ctx context.Context, gitea *hyperv1.Gi
 		}
 	}
 	// Minio's keys are the user's, given to the operator.
-	if gitea.Spec.ObjectStorage.Type != S3 && gitea.Spec.ObjectStorage.Type != GCS {
+	if t := gitea.Spec.ObjectStorage.Type; t != S3 && t != GCS && t != Azure {
 		return objectAccess{access: data[objectAccessKey], secret: data[objectSecretKey]}, nil
 	}
 

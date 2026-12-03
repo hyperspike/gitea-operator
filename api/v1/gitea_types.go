@@ -27,12 +27,13 @@ import (
 // GiteaSpec defines the desired state of Gitea
 // +kubebuilder:validation:XValidation:rule="!has(self.gateway) || !has(self.ingress) || (!has(self.ingress.host) && !has(self.ingress.className) && !has(self.ingress.annotations))",message="ingress and gateway are mutually exclusive"
 // +kubebuilder:validation:XValidation:rule="!has(self.gateway) || !has(self.gateway.certificate) || has(self.gateway.certificate.issuer) || has(self.certIssuer)",message="gateway.certificate needs an issuer, or spec.certIssuer to default to"
-// +kubebuilder:validation:XValidation:rule="!has(self.backup) || (has(self.objectStorage) && has(self.objectStorage.type) && self.objectStorage.type in ['s3', 'gcs'])",message="backup needs objectStorage of type s3 or gcs"
-// +kubebuilder:validation:XValidation:rule="!has(self.restore) || (has(self.objectStorage) && has(self.objectStorage.type) && self.objectStorage.type in ['s3', 'gcs'])",message="restore needs objectStorage of type s3 or gcs"
+// +kubebuilder:validation:XValidation:rule="!has(self.backup) || (has(self.objectStorage) && has(self.objectStorage.type) && self.objectStorage.type in ['s3', 'gcs', 'azure'])",message="backup needs objectStorage of type s3, gcs or azure"
+// +kubebuilder:validation:XValidation:rule="!has(self.restore) || (has(self.objectStorage) && has(self.objectStorage.type) && self.objectStorage.type in ['s3', 'gcs', 'azure'])",message="restore needs objectStorage of type s3, gcs or azure"
 // +kubebuilder:validation:XValidation:rule="!has(self.restore) || !has(self.restore.source) || (has(self.objectStorage) && self.restore.source.type == self.objectStorage.type)",message="restore.source must be in the instance's objectStorage type"
 // +kubebuilder:validation:XValidation:rule="!has(self.restore) || (has(oldSelf.restore) && self.restore == oldSelf.restore)",message="restore can only be set when the Gitea is created, and can't change"
 // +kubebuilder:validation:XValidation:rule="!has(self.smtp) || ((!has(self.config) || self.config.all(c, c.section.lowerAscii() != 'mailer' && (c.section.lowerAscii() != 'service' || c.settings.all(k, k.upperAscii() != 'ENABLE_NOTIFY_MAIL')))) && (!has(self.configFrom) || self.configFrom.all(e, e.section.lowerAscii() != 'mailer' && (e.section.lowerAscii() != 'service' || e.key.upperAscii() != 'ENABLE_NOTIFY_MAIL'))))",message="with smtp set, the operator owns [mailer] and [service] ENABLE_NOTIFY_MAIL"
 // +kubebuilder:validation:XValidation:rule="!has(self.prometheus) || !self.prometheus || ((!has(self.config) || self.config.all(c, c.section.lowerAscii() != 'metrics' || c.settings.all(k, !(k.upperAscii() in ['ENABLED', 'TOKEN'])))) && (!has(self.configFrom) || self.configFrom.all(e, e.section.lowerAscii() != 'metrics' || !(e.key.upperAscii() in ['ENABLED', 'TOKEN']))))",message="with prometheus set, the operator owns [metrics] ENABLED and TOKEN"
+// +kubebuilder:validation:XValidation:rule="!has(self.objectStorage) || !has(self.objectStorage.type) || self.objectStorage.type != 'azure' || !has(self.image) || !self.image.lowerAscii().contains('forgejo')",message="Forgejo can't use objectStorage of type azure"
 type GiteaSpec struct {
 	// ingress for external access. Leave it unset when using gateway.
 	// +optional
@@ -237,14 +238,14 @@ type GiteaSpec struct {
 	// but the backup's secret keys), repositories and object storage. It can
 	// only be set when the Gitea is created, and the instance's database must
 	// be empty. Once restored the Gitea reports the Restored condition, and
-	// removing restore has no effect. Needs objectStorage of type s3 or gcs,
+	// removing restore has no effect. Needs objectStorage of type s3, gcs or azure,
 	// with the backup in the same provider.
 	// +optional
 	Restore *GiteaRestoreSpec `json:"restore,omitempty"`
 
 	// backup enables backups: the operator creates a backup bucket next to
 	// the instance's bucket, lets Gitea write to it, and creates a Backup on
-	// schedule. Needs objectStorage of type s3 or gcs.
+	// schedule. Needs objectStorage of type s3, gcs or azure.
 	// +optional
 	Backup *GiteaBackupSpec `json:"backup,omitempty"`
 }
@@ -386,35 +387,45 @@ type PostgresSpec struct {
 
 // +kubebuilder:validation:XValidation:rule="!has(self.credentials) || self.credentials == 'accessKey' || self.type == 's3'",message="irsa and podIdentity need type s3"
 // +kubebuilder:validation:XValidation:rule="!has(self.roleArn) || (has(self.credentials) && self.credentials != 'accessKey')",message="roleArn needs credentials irsa or podIdentity"
+// +kubebuilder:validation:XValidation:rule="!has(self.type) || self.type != 'azure' || has(self.region)",message="azure needs a region"
 type ObjectSpec struct {
-	// type of object storage.
+	// type of object storage. azure is Azure Blob Storage, which only Gitea
+	// supports, not Forgejo.
 	// +kubebuilder:default:="minio"
-	// +kubebuilder:validation:Enum=minio;gcs;s3
+	// +kubebuilder:validation:Enum=minio;gcs;s3;azure
 	// +optional
 	Type string `json:"type,omitempty"`
 
-	// endpoint of the object storage, when not the provider's default.
+	// endpoint of the object storage, when not the provider's default. For
+	// azure it is the storage account's full blob endpoint URL, for clouds
+	// other than Azure's public one.
 	// +optional
 	Endpoint string `json:"endpoint,omitempty"`
 
-	// region of the bucket.
+	// region of the bucket. For azure it is the storage account's location,
+	// such as westeurope, and is required.
 	// +optional
 	Region string `json:"region,omitempty"`
 
 	// kmsKey is the customer-managed key that encrypts the bucket the operator
 	// creates: for s3 a KMS key ID, ARN or alias in the bucket's region, for gcs
 	// a Cloud KMS key name (projects/P/locations/L/keyRings/R/cryptoKeys/K) in
-	// the bucket's location. When empty the operator creates a key for the
-	// bucket, and schedules it for deletion when the bucket is deleted. A gcs
-	// key you supply must grant the project's Cloud Storage service agent
-	// roles/cloudkms.cryptoKeyEncrypterDecrypter. It applies to buckets
-	// created after it is set; minio ignores it.
+	// the bucket's location, for azure a Key Vault key identifier
+	// (https://V.vault.azure.net/keys/K, optionally with a version to pin).
+	// When empty the operator creates a key for the bucket, and schedules it
+	// for deletion when the bucket is deleted. A gcs key you supply must grant
+	// the project's Cloud Storage service agent
+	// roles/cloudkms.cryptoKeyEncrypterDecrypter; an azure key's vault must
+	// grant the operator's encryption identity Key Vault Crypto Service
+	// Encryption User. It applies to buckets created after it is set; minio
+	// ignores it.
 	// +optional
 	KMSKey string `json:"kmsKey,omitempty"`
 
 	// credentials is how Gitea authenticates to the bucket. accessKey gives it
-	// an IAM user (s3) or service account (gcs) with a key in the
-	// <name>-object Secret, rotated weekly. irsa and podIdentity (s3 only)
+	// an IAM user (s3), a service account (gcs) or a storage account key
+	// (azure) in the <name>-object Secret, rotated weekly. irsa and
+	// podIdentity (s3 only)
 	// instead let Gitea's ServiceAccount assume an IAM role, through IRSA or
 	// EKS Pod Identity, so no key exists; podIdentity needs the operator's
 	// --eks-cluster-name.

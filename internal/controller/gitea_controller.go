@@ -93,6 +93,7 @@ func randString(n int) (string, error) {
 const (
 	GCS             = "gcs"
 	S3              = "s3"
+	Azure           = "azure"
 	Gitea           = "gitea"
 	Metrics         = "metrics"
 	objectFinalizer = "object.hyperspike.io/finalizer"
@@ -783,6 +784,20 @@ HOST=rediss+cluster://:` + password + "@" + gitea.Name + "-valkey." + gitea.Name
 
 func storageSvc(gitea *hyperv1.Gitea, access, secret string) string {
 	storage := `TYPE=local`
+	if objectStorageType(gitea) == Azure {
+		// Gitea's azureblob storage authenticates only with an account key;
+		// access names which of the account's two keys secret is.
+		account := hclient.AzureAccountName(objectBucketName(gitea))
+		endPoint := gitea.Spec.ObjectStorage.Endpoint
+		if endPoint == "" {
+			endPoint = "https://" + account + ".blob.core.windows.net/"
+		}
+		return `STORAGE_TYPE=azureblob
+AZURE_BLOB_ENDPOINT=` + endPoint + `
+AZURE_BLOB_ACCOUNT_NAME=` + account + `
+AZURE_BLOB_ACCOUNT_KEY=` + secret + `
+AZURE_BLOB_CONTAINER=` + hclient.AzureContainer
+	}
 	if gitea.Spec.ObjectStorage != nil {
 		region := objectStorageRegion(gitea)
 		endPoint := gitea.Spec.ObjectStorage.Endpoint
@@ -1408,6 +1423,7 @@ func objectStorageOpts(gitea *hyperv1.Gitea) *hclient.ObjectOpts {
 		CloudProvider: gitea.Spec.ObjectStorage.Type,
 		Region:        objectStorageRegion(gitea),
 		KMSKey:        gitea.Spec.ObjectStorage.KMSKey,
+		Bucket:        objectBucketName(gitea),
 	}
 }
 

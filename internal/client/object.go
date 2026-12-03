@@ -46,6 +46,10 @@ type ObjectOpts struct {
 	// KMSKey is the customer-managed key buckets are encrypted with. Empty
 	// means a key is created per bucket.
 	KMSKey string
+	// Bucket is the Gitea's own bucket. On Azure its keys belong to the
+	// bucket's storage account rather than to a user, so the key calls act
+	// on it.
+	Bucket string
 }
 
 func NewObjectClient(ctx context.Context, opts *ObjectOpts) (ObjectClient, error) {
@@ -58,6 +62,12 @@ func NewObjectClient(ctx context.Context, opts *ObjectOpts) (ObjectClient, error
 		return g, nil
 	case "s3":
 		a := &AWSObjectClient{ctx: ctx}
+		if err := a.Auth(opts); err != nil {
+			return nil, err
+		}
+		return a, nil
+	case "azure":
+		a := &AzureObjectClient{ctx: ctx}
 		if err := a.Auth(opts); err != nil {
 			return nil, err
 		}

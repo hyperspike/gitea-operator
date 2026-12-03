@@ -117,7 +117,7 @@ func (r *BackupReconciler) accept(ctx context.Context, backup *hyperv1.Backup) (
 	backup.Status.Message = "waiting for anvil to start the backup"
 	backup.Status.Destination = &hyperv1.BackupDestination{
 		Type:     opts.CloudProvider,
-		Endpoint: opts.Endpoint,
+		Endpoint: backupEndpoint(gitea, gitea.Status.Backup.Bucket),
 		Region:   opts.Region,
 		Bucket:   gitea.Status.Backup.Bucket,
 		Path:     backup.Name + "/",

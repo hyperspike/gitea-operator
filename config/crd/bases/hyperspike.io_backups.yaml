@@ -106,7 +106,9 @@ spec:
                     description: bucket the backup is written to.
                     type: string
                   endpoint:
-                    description: endpoint of the object storage.
+                    description: |-
+                      endpoint of the object storage. For azure it is the URL of the bucket's
+                      blob container, derived from bucket when empty.
                     type: string
                   path:
                     description: path is the prefix of the backup's files in the bucket,
@@ -116,7 +118,7 @@ spec:
                     description: region of the bucket.
                     type: string
                   type:
-                    description: 'type of object storage: s3 or gcs.'
+                    description: 'type of object storage: s3, gcs or azure.'
                     type: string
                 required:
                 - bucket

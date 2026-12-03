@@ -273,6 +273,7 @@ var _ = Describe("Gitea object storage", func() {
 			g := newObjectGitea(spec)
 			_, _, err := upsertKeys(ctx, r, g)
 			Expect(err).NotTo(HaveOccurred())
+			want.Bucket = objectBucketName(g)
 			Expect(mock.builtWith()).To(Equal([]hclient.ObjectOpts{want}))
 		},
 		Entry("s3 defaults to us-east-1", hyperspikeiov1.ObjectSpec{Type: S3}, "",

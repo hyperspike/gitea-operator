@@ -60,6 +60,10 @@ type Restorer interface {
 // Source is where a backup's files are.
 type Source struct {
 	Endpoint, Region, Bucket, Path string
+	// Type is the object storage type, as in the Backup's destination.
+	Type string
+	// Token is the operator's token for the bucket, on Azure.
+	Token string
 }
 
 // Restore restores the backup in src into a new forge: the data directory

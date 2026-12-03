@@ -24,6 +24,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
@@ -128,6 +129,31 @@ var _ = Describe("Backup Controller", func() {
 		Expect(b.Status.StartedAt.Time).To(BeTemporally("==", now))
 		Expect(b.Status.CompletedAt).NotTo(BeNil())
 	})
+
+	DescribeTable("fails an azure backup without the token for its bucket",
+		func(token *corev1.Secret, message string) {
+			b := newBackup(testInstance, hyperv1.BackupPending)
+			b.Status.Destination.Type = backup.Azure
+			b.Status.Destination.Endpoint = "https://gitea0.blob.core.windows.net/gitea"
+			objs := []client.Object{b}
+			if token != nil {
+				objs = append(objs, token)
+			}
+			setup(objs...)
+			_, err := r.Reconcile(context.Background(), reqFor(name))
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(forge.bucket).To(BeEmpty(), "an azure backup doesn't go through the forge's storage")
+			got := get()
+			Expect(got.Status.Phase).To(Equal(hyperv1.BackupFailed))
+			Expect(got.Status.Message).To(ContainSubstring(message))
+		},
+		Entry("no Secret", nil, "backup token"),
+		Entry("a token for another bucket", &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: testInstance + backupTokenSuffix, Namespace: testNamespace},
+			Data:       map[string][]byte{backupTokenKey: []byte("si=backup&sig=x"), backupTokenBucketKey: []byte("elsewhere")},
+		}, `for bucket "elsewhere"`),
+	)
 
 	It("fails a backup it can't open the bucket for", func() {
 		forge.destErr = errors.New("access denied")

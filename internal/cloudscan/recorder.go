@@ -39,9 +39,9 @@ const (
 	fakeTime = "2026-01-01T00:00:00Z"
 )
 
-// Recorder fakes the AWS IAM, KMS and S3 APIs and the GCP Cloud Storage,
-// IAM and Cloud KMS APIs, recording what is created on them as a Terraform
-// plan. It also answers the calls that delete what the operator created,
+// Recorder fakes the AWS IAM, KMS and S3 APIs, the GCP Cloud Storage, IAM
+// and Cloud KMS APIs, and Azure's Storage resource provider and Key Vault,
+// recording what is created on them as a Terraform plan. It also answers the calls that delete what the operator created,
 // and notes those deletions, so the delete path can be tested against it.
 type Recorder struct {
 	mu      sync.Mutex
@@ -50,7 +50,11 @@ type Recorder struct {
 	deleted []string
 	servers []*httptest.Server
 
-	awsIAM, awsKMS, awsSTS, eks, s3, gcs, gcpIAM, gcpKMS *httptest.Server
+	awsIAM, awsKMS, awsSTS, eks, s3, gcs, gcpIAM, gcpKMS, azureARM, azureKV, azureBlob *httptest.Server
+
+	azureAccounts  map[string]*azureAccountState // storage account name
+	azureVaultKeys map[string]*resource          // Key Vault key name
+	azureACLs      map[string]string             // container URL path to its stored access policies
 
 	users     map[string]*resource // IAM user name
 	roles     map[string]*resource // IAM role name
@@ -80,6 +84,10 @@ func NewRecorder() *Recorder {
 		keyRings:  map[string]*resource{},
 		keys:      map[string]*resource{},
 		bucketIAM: map[string]map[string]bool{},
+
+		azureAccounts:  map[string]*azureAccountState{},
+		azureVaultKeys: map[string]*resource{},
+		azureACLs:      map[string]string{},
 	}
 	r.awsIAM = r.serve(r.serveAWSIAM)
 	r.awsKMS = r.serve(r.serveAWSKMS)
@@ -89,6 +97,9 @@ func NewRecorder() *Recorder {
 	r.gcs = r.serve(r.serveGCS)
 	r.gcpIAM = r.serve(r.serveGCPIAM)
 	r.gcpKMS = r.serve(r.serveGCPKMS)
+	r.azureARM = r.serve(r.serveAzureARM)
+	r.azureKV = r.serveTLS(r.serveAzureKeyVault)
+	r.azureBlob = r.serve(r.serveAzureBlob)
 	return r
 }
 
@@ -178,6 +189,8 @@ func (r *Recorder) ObjectClient(ctx context.Context, opts *hclient.ObjectOpts) (
 			return nil, err
 		}
 		return hclient.NewGCPObjectClient(ctx, sc, ic, kc, ProjectID, ProjectNumber, opts), nil
+	case "azure":
+		return r.azureClient(ctx, opts)
 	}
 	return nil, fmt.Errorf("cloudscan: cloud provider %q is not recorded", opts.CloudProvider)
 }
@@ -191,7 +204,21 @@ func (e errUnmapped) Error() string {
 }
 
 func (r *Recorder) serve(handle func(w http.ResponseWriter, req *http.Request, body []byte) error) *httptest.Server {
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+	s := httptest.NewServer(r.handler(handle))
+	r.servers = append(r.servers, s)
+	return s
+}
+
+// serveTLS is serve over HTTPS, for clients that won't send a token over
+// plain HTTP. Its Client trusts the server's certificate.
+func (r *Recorder) serveTLS(handle func(w http.ResponseWriter, req *http.Request, body []byte) error) *httptest.Server {
+	s := httptest.NewTLSServer(r.handler(handle))
+	r.servers = append(r.servers, s)
+	return s
+}
+
+func (r *Recorder) handler(handle func(w http.ResponseWriter, req *http.Request, body []byte) error) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		body, err := io.ReadAll(req.Body)
 		if err == nil {
 			r.mu.Lock()
@@ -206,9 +233,7 @@ func (r *Recorder) serve(handle func(w http.ResponseWriter, req *http.Request, b
 			// hang a test instead of failing it.
 			http.Error(w, err.Error(), http.StatusBadRequest)
 		}
-	}))
-	r.servers = append(r.servers, s)
-	return s
+	})
 }
 
 // link refers to a recorded resource when there is one, and falls back to

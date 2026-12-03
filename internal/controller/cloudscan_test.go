@@ -26,7 +26,9 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/tools/events"
 	clocktesting "k8s.io/utils/clock/testing"
@@ -34,6 +36,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	hyperv1 "hyperspike.io/gitea-operator/api/v1"
+	hclient "hyperspike.io/gitea-operator/internal/client"
 	"hyperspike.io/gitea-operator/internal/cloudscan"
 )
 
@@ -65,14 +68,19 @@ var (
 			"google_storage_bucket", "google_service_account",
 			"google_storage_bucket_iam_member", "google_storage_hmac_key",
 		}},
+		Azure + "/" + credentialsAccessKey: {want: []string{
+			"azurerm_key_vault_key", "azurerm_storage_account",
+			"azurerm_storage_management_policy", "azurerm_storage_container",
+		}},
 	}
 
 	// cloudScanDeleted is what deleting a Gitea's object storage must remove.
 	cloudScanDeleted = map[string][]string{
-		S3 + "/" + credentialsAccessKey:   {"s3-bucket ", "kms-key ", "kms-alias ", "iam DeleteUser "},
-		S3 + "/" + credentialsIRSA:        {"s3-bucket ", "kms-key ", "iam DeleteRole "},
-		S3 + "/" + credentialsPodIdentity: {"s3-bucket ", "kms-key ", "iam DeleteRole ", "pod-identity-association "},
-		GCS + "/" + credentialsAccessKey:  {"gcs-bucket ", "kms-key-version ", "gcp-service-account "},
+		S3 + "/" + credentialsAccessKey:    {"s3-bucket ", "kms-key ", "kms-alias ", "iam DeleteUser "},
+		S3 + "/" + credentialsIRSA:         {"s3-bucket ", "kms-key ", "iam DeleteRole "},
+		S3 + "/" + credentialsPodIdentity:  {"s3-bucket ", "kms-key ", "iam DeleteRole ", "pod-identity-association "},
+		GCS + "/" + credentialsAccessKey:   {"gcs-bucket ", "kms-key-version ", "gcp-service-account "},
+		Azure + "/" + credentialsAccessKey: {"storage-account-key ", "storage-account ", "key-vault-key "},
 	}
 )
 
@@ -243,7 +251,7 @@ func TestCloudScan(t *testing.T) {
 // TestObjectKeyRotation rotates the access key weekly, and deletes the old
 // key a day later, once Gitea's pod has rolled onto the new one.
 func TestObjectKeyRotation(t *testing.T) {
-	for _, fixture := range []string{"s3.yaml", "gcs.yaml"} {
+	for _, fixture := range []string{"s3.yaml", "gcs.yaml", "azure.yaml"} {
 		t.Run(fixture, func(t *testing.T) {
 			env := newCloudScanEnv(t, filepath.Join("testdata", "cloudscan", fixture))
 			first := env.upsert(t)
@@ -367,6 +375,43 @@ func TestObjectSuppliedRole(t *testing.T) {
 	}
 }
 
+// checkTokens checks an Azure Gitea's <name>-backup-token Secret holds a
+// backup and a restore token exactly when wanted, and that the backup
+// bucket's container has the stored access policies they're bound to.
+func (e *cloudScanEnv) checkTokens(t *testing.T, backup, restore bool) {
+	t.Helper()
+	bucket := backupBucketName(e.gitea)
+	scrt := &corev1.Secret{}
+	err := e.r.Get(context.Background(), types.NamespacedName{Name: backupTokenSecret(e.gitea), Namespace: e.gitea.Namespace}, scrt)
+	if !backup && !restore {
+		if !apierrors.IsNotFound(err) {
+			t.Errorf("token Secret kept with nothing to hold: %v", err)
+		}
+	} else if err != nil {
+		t.Fatalf("token Secret: %v", err)
+	}
+	policies := e.rec.AzureAccessPolicies(hclient.AzureAccountName(bucket))
+	for _, c := range []struct {
+		want                   bool
+		key, bucketKey, policy string
+	}{
+		{backup, backupTokenKey, backupTokenBucketKey, "<Id>backup</Id>"},
+		{restore, restoreTokenKey, restoreTokenBucketKey, "<Id>restore-"},
+	} {
+		token := string(scrt.Data[c.key])
+		if c.want != (token != "") {
+			t.Errorf("%s token present = %v, want %v", c.key, token != "", c.want)
+		}
+		// A token bound to a stored access policy names it, as si=.
+		if c.want && (string(scrt.Data[c.bucketKey]) != bucket || !strings.Contains(token, "si=")) {
+			t.Errorf("%s token %q for bucket %q", c.key, token, scrt.Data[c.bucketKey])
+		}
+		if c.want != strings.Contains(policies, c.policy) {
+			t.Errorf("container policies %s: %s present = %v", policies, c.policy, !c.want)
+		}
+	}
+}
+
 // TestCloudScanRestore grants and revokes read access to a backup bucket for
 // each credentials mode, against the fake clouds, so every cloud call a
 // restore makes is one the recorder knows.
@@ -378,21 +423,67 @@ func TestCloudScanRestore(t *testing.T) {
 	for _, fixture := range fixtures {
 		t.Run(strings.TrimSuffix(filepath.Base(fixture), ".yaml"), func(t *testing.T) {
 			env := newCloudScanEnv(t, fixture)
+			azure := env.gitea.Spec.ObjectStorage.Type == Azure
+			bucket := backupBucketName(env.gitea)
 			env.upsert(t)
+			if azure {
+				env.checkTokens(t, true, false)
+			}
 			// Restore from the instance's own backup bucket, which exists in
 			// the fake cloud.
 			env.gitea.Spec.Restore = &hyperv1.GiteaRestoreSpec{Source: &hyperv1.BackupDestination{
-				Type: env.gitea.Spec.ObjectStorage.Type, Bucket: backupBucketName(env.gitea), Path: "nightly/",
+				Type: env.gitea.Spec.ObjectStorage.Type, Bucket: bucket, Path: "nightly/",
 			}}
 			env.upsert(t)
-			if got := env.sa(t).Annotations[restoreBucketAnnotation]; got != backupBucketName(env.gitea) {
+			if got := env.sa(t).Annotations[restoreBucketAnnotation]; got != bucket {
 				t.Fatalf("restore bucket annotation = %q", got)
+			}
+			if azure {
+				env.checkTokens(t, true, true)
 			}
 			env.r.markRestored(env.gitea)
 			env.upsert(t)
 			if _, ok := env.sa(t).Annotations[restoreBucketAnnotation]; ok {
 				t.Error("restore access not revoked")
 			}
+			if azure {
+				env.checkTokens(t, true, false)
+				env.gitea.Spec.Backup = nil
+				env.upsert(t)
+				env.checkTokens(t, false, false)
+			}
 		})
 	}
+}
+
+// TestBackupTokenRenewal grants an Azure Gitea's backup access again once
+// hclient.AzureTokenRenewal has passed, extending its token, and leaves it
+// alone before.
+func TestBackupTokenRenewal(t *testing.T) {
+	env := newCloudScanEnv(t, filepath.Join("testdata", "cloudscan", "azure.yaml"))
+	env.upsert(t)
+	renewed := func() string {
+		t.Helper()
+		scrt := &corev1.Secret{}
+		if err := env.r.Get(context.Background(), types.NamespacedName{
+			Name: backupTokenSecret(env.gitea), Namespace: env.gitea.Namespace,
+		}, scrt); err != nil {
+			t.Fatal(err)
+		}
+		return string(scrt.Data[tokenRenewedKey])
+	}
+	first := renewed()
+
+	env.clock.Step(hclient.AzureTokenRenewal - time.Hour)
+	env.upsert(t)
+	if got := renewed(); got != first {
+		t.Fatalf("renewed early: %s, then %s", first, got)
+	}
+
+	env.clock.Step(time.Hour)
+	env.upsert(t)
+	if got := renewed(); got == first {
+		t.Fatalf("not renewed after %s", hclient.AzureTokenRenewal)
+	}
+	env.checkTokens(t, true, false)
 }
