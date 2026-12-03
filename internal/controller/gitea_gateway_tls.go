@@ -89,9 +89,16 @@ func publicCertificateSpec(gitea *hyperv1.Gitea, c *hyperv1.CertificateIssuerSpe
 // namespace read the listener certificate's Secret. ok is false when every
 // Gateway is in Gitea's namespace and no grant is needed.
 func giteaReferenceGrantSpec(gitea *hyperv1.Gitea) (spec gwv1.ReferenceGrantSpec, ok bool) {
-	for _, ref := range gitea.Spec.Gateway.ParentRefs {
+	return secretReferenceGrantSpec(gitea.Spec.Gateway.ParentRefs, gitea.Namespace, gatewayCertName(gitea))
+}
+
+// secretReferenceGrantSpec lets the Gateways in parentRefs outside
+// namespace read the Secret secret there. ok is false when every Gateway is
+// in namespace and no grant is needed.
+func secretReferenceGrantSpec(parentRefs []gwv1.ParentReference, namespace, secret string) (spec gwv1.ReferenceGrantSpec, ok bool) {
+	for _, ref := range parentRefs {
 		ref = withParentDefaults(ref)
-		if ref.Namespace == nil || string(*ref.Namespace) == gitea.Namespace {
+		if ref.Namespace == nil || string(*ref.Namespace) == namespace {
 			continue
 		}
 		from := gwv1.ReferenceGrantFrom{Group: *ref.Group, Kind: *ref.Kind, Namespace: *ref.Namespace}
@@ -102,7 +109,7 @@ func giteaReferenceGrantSpec(gitea *hyperv1.Gitea) (spec gwv1.ReferenceGrantSpec
 	if len(spec.From) == 0 {
 		return spec, false
 	}
-	name := gwv1.ObjectName(gatewayCertName(gitea))
+	name := gwv1.ObjectName(secret)
 	spec.To = []gwv1.ReferenceGrantTo{{Group: "", Kind: "Secret", Name: &name}}
 	return spec, true
 }

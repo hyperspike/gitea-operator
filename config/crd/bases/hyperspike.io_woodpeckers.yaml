@@ -67,6 +67,240 @@ spec:
                 maxItems: 64
                 type: array
                 x-kubernetes-list-type: set
+              grpc:
+                description: |-
+                  grpc exposes the server's gRPC port, which agents connect to, outside
+                  the cluster at host, port 443, over TLS, for agents in other
+                  clusters. The server speaks plain gRPC, so TLS terminates on the
+                  Ingress or the Gateway. Unset, agents reach it only in the cluster.
+                properties:
+                  certificate:
+                    description: |-
+                      certificate requests a cert-manager Certificate for host into the
+                      Secret <name>-grpc-tls, which the Ingress serves; with gateway,
+                      reference it from the listener (certificateRefs), and for Gateways in
+                      other namespaces the operator creates a ReferenceGrant allowing it.
+                      Unset, the Ingress's Secret, or the listener's certificate, is yours
+                      to provide. The issuer defaults to the Gitea's; when it is a private
+                      CA, give agents its ca.crt through their caSecretRef.
+                    properties:
+                      issuer:
+                        description: |-
+                          issuer is the name of the cert-manager Issuer or ClusterIssuer.
+                          Defaults to spec.certIssuer.
+                        type: string
+                      issuerKind:
+                        description: issuerKind is ClusterIssuer or Issuer. Defaults
+                          to spec.certIssuerType.
+                        enum:
+                        - ClusterIssuer
+                        - Issuer
+                        type: string
+                    type: object
+                  gateway:
+                    description: |-
+                      gateway serves host through a GRPCRoute attached to Gateways that
+                      already exist, on an HTTPS listener.
+                    properties:
+                      annotations:
+                        additionalProperties:
+                          type: string
+                        description: annotations added to the GRPCRoute.
+                        type: object
+                      parentRefs:
+                        description: |-
+                          parentRefs are the Gateways, or their HTTPS listeners
+                          (sectionName), the GRPCRoute attaches to. A Gateway in another
+                          namespace must allow routes from this one.
+                        items:
+                          description: |-
+                            ParentReference identifies an API object (usually a Gateway) that can be considered
+                            a parent of this resource (usually a route). There are two kinds of parent resources
+                            with "Core" support:
+
+                            * Gateway (Gateway conformance profile)
+                            * Service (Mesh conformance profile, ClusterIP Services only)
+
+                            This API may be extended in the future to support additional kinds of parent
+                            resources.
+
+                            The API object must be valid in the cluster; the Group and Kind must
+                            be registered in the cluster for this reference to be valid.
+                          properties:
+                            group:
+                              default: gateway.networking.k8s.io
+                              description: |-
+                                Group is the group of the referent.
+                                When unspecified, "gateway.networking.k8s.io" is inferred.
+                                To set the core API group (such as for a "Service" kind referent),
+                                Group must be explicitly set to "" (empty string).
+
+                                Support: Core
+                              maxLength: 253
+                              pattern: ^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                              type: string
+                            kind:
+                              default: Gateway
+                              description: |-
+                                Kind is kind of the referent.
+
+                                There are two kinds of parent resources with "Core" support:
+
+                                * Gateway (Gateway conformance profile)
+                                * Service (Mesh conformance profile, ClusterIP Services only)
+
+                                Support for other resources is Implementation-Specific.
+                              maxLength: 63
+                              minLength: 1
+                              pattern: ^[a-zA-Z]([-a-zA-Z0-9]*[a-zA-Z0-9])?$
+                              type: string
+                            name:
+                              description: |-
+                                Name is the name of the referent.
+
+                                Support: Core
+                              maxLength: 253
+                              minLength: 1
+                              type: string
+                            namespace:
+                              description: |-
+                                Namespace is the namespace of the referent. When unspecified, this refers
+                                to the local namespace of the Route.
+
+                                Note that there are specific rules for ParentRefs which cross namespace
+                                boundaries. Cross-namespace references are only valid if they are explicitly
+                                allowed by something in the namespace they are referring to. For example:
+                                Gateway has the AllowedRoutes field, and ReferenceGrant provides a
+                                generic way to enable any other kind of cross-namespace reference.
+
+                                <gateway:experimental:description>
+                                ParentRefs from a Route to a Service in the same namespace are "producer"
+                                routes, which apply default routing rules to inbound connections from
+                                any namespace to the Service.
+
+                                ParentRefs from a Route to a Service in a different namespace are
+                                "consumer" routes, and these routing rules are only applied to outbound
+                                connections originating from the same namespace as the Route, for which
+                                the intended destination of the connections are a Service targeted as a
+                                ParentRef of the Route.
+                                </gateway:experimental:description>
+
+                                Support: Core
+                              maxLength: 63
+                              minLength: 1
+                              pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                              type: string
+                            port:
+                              description: |-
+                                Port is the network port this Route targets. It can be interpreted
+                                differently based on the type of parent resource.
+
+                                When the parent resource is a Gateway, this targets all listeners
+                                listening on the specified port that also support this kind of Route(and
+                                select this Route). It's not recommended to set `Port` unless the
+                                networking behaviors specified in a Route must apply to a specific port
+                                as opposed to a listener(s) whose port(s) may be changed. When both Port
+                                and SectionName are specified, the name and port of the selected listener
+                                must match both specified values.
+
+                                <gateway:experimental:description>
+                                When the parent resource is a Service, this targets a specific port in the
+                                Service spec. When both Port (experimental) and SectionName are specified,
+                                the name and port of the selected port must match both specified values.
+                                </gateway:experimental:description>
+
+                                Implementations MAY choose to support other parent resources.
+                                Implementations supporting other types of parent resources MUST clearly
+                                document how/if Port is interpreted.
+
+                                For the purpose of status, an attachment is considered successful as
+                                long as the parent resource accepts it partially. For example, Gateway
+                                listeners can restrict which Routes can attach to them by Route kind,
+                                namespace, or hostname. If 1 of 2 Gateway listeners accept attachment
+                                from the referencing Route, the Route MUST be considered successfully
+                                attached. If no Gateway listeners accept attachment from this Route,
+                                the Route MUST be considered detached from the Gateway.
+
+                                Support: Extended
+                              format: int32
+                              maximum: 65535
+                              minimum: 1
+                              type: integer
+                            sectionName:
+                              description: |-
+                                SectionName is the name of a section within the target resource. In the
+                                following resources, SectionName is interpreted as the following:
+
+                                * Gateway: Listener name. When both Port (experimental) and SectionName
+                                are specified, the name and port of the selected listener must match
+                                both specified values.
+                                * Service: Port name. When both Port (experimental) and SectionName
+                                are specified, the name and port of the selected listener must match
+                                both specified values.
+
+                                Implementations MAY choose to support attaching Routes to other resources.
+                                If that is the case, they MUST clearly document how SectionName is
+                                interpreted.
+
+                                When unspecified (empty string), this will reference the entire resource.
+                                For the purpose of status, an attachment is considered successful if at
+                                least one section in the parent resource accepts it. For example, Gateway
+                                listeners can restrict which Routes can attach to them by Route kind,
+                                namespace, or hostname. If 1 of 2 Gateway listeners accept attachment from
+                                the referencing Route, the Route MUST be considered successfully
+                                attached. If no Gateway listeners accept attachment from this Route, the
+                                Route MUST be considered detached from the Gateway.
+
+                                Support: Core
+                              maxLength: 253
+                              minLength: 1
+                              pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                              type: string
+                          required:
+                          - name
+                          type: object
+                        maxItems: 32
+                        minItems: 1
+                        type: array
+                        x-kubernetes-list-type: atomic
+                    required:
+                    - parentRefs
+                    type: object
+                  host:
+                    description: |-
+                      host is the name agents dial, on port 443 with TLS: set it as their
+                      server address, host:443. It must differ from url's host, since gRPC
+                      and the web UI are separate backends.
+                    example: grpc.ci.example.com
+                    maxLength: 253
+                    minLength: 1
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                    type: string
+                  ingress:
+                    description: |-
+                      ingress serves host through an Ingress with a gRPC backend. With the
+                      nginx class (the default) the operator sets ingress-nginx's
+                      backend-protocol annotation; other controllers need their own
+                      annotations.
+                    properties:
+                      annotations:
+                        additionalProperties:
+                          type: string
+                        description: annotations added to the Ingress.
+                        type: object
+                      className:
+                        description: |-
+                          className is the IngressClass that serves the Ingress. Defaults to
+                          "nginx".
+                        maxLength: 253
+                        type: string
+                    type: object
+                required:
+                - host
+                type: object
+                x-kubernetes-validations:
+                - message: set exactly one of ingress and gateway
+                  rule: has(self.ingress) != has(self.gateway)
               image:
                 description: |-
                   image of the Woodpecker server. Defaults to the release the operator
@@ -317,6 +551,8 @@ spec:
             x-kubernetes-validations:
             - message: set exactly one of instance and org
               rule: has(self.instance) != has(self.org)
+            - message: grpc.host must differ from url's host
+              rule: '!has(self.grpc) || self.url.split(''/'')[2] != self.grpc.host'
           status:
             description: status is the observed state of the Woodpecker server.
             properties:
@@ -330,7 +566,9 @@ spec:
                 description: |-
                   conditions report the server's state. "Ready" is True once its
                   OAuth2 application, database and Deployment are in place and the
-                  server is available.
+                  server is available. With spec.grpc, "GRPCReady" is True once the
+                  Ingress is in place, or the Gateways accepted the GRPCRoute, and the
+                  certificate, if requested, is issued.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -394,6 +632,12 @@ spec:
                   database is the Postgres database Woodpecker uses on the Gitea's
                   CloudNativePG cluster.
                 maxLength: 63
+                type: string
+              externalGRPCAddress:
+                description: |-
+                  externalGRPCAddress is the host:port agents outside the cluster
+                  connect to, over TLS, when spec.grpc is set.
+                maxLength: 512
                 type: string
               grpcAddress:
                 description: grpcAddress is the in-cluster host:port agents connect

@@ -40,6 +40,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	certv1 "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
 	hyperv1 "hyperspike.io/gitea-operator/api/v1"
@@ -108,12 +109,14 @@ type WoodpeckerReconciler struct {
 // +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;delete
 // +kubebuilder:rbac:groups=networking.k8s.io,resources=ingresses,verbs=get;list;watch;create;update;delete
 // +kubebuilder:rbac:groups=cert-manager.io,resources=certificates,verbs=get;list;watch;create;update;delete
+// +kubebuilder:rbac:groups=gateway.networking.k8s.io,resources=grpcroutes;referencegrants,verbs=create;delete;get;list;watch;update
 
 // Reconcile deploys a Woodpecker server for its Gitea: an OAuth2
 // application in the forge, a database and role on the Gitea's
 // CloudNativePG cluster, the shared agent secret, and the server's
-// Deployment, Service and Ingress. The status is built in memory and
-// written once, at the end.
+// Deployment, Service and Ingress, and with spec.grpc an Ingress or
+// GRPCRoute for its gRPC port. The status is built in memory and written
+// once, at the end.
 func (r *WoodpeckerReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	wp := &hyperv1.Woodpecker{}
 	if err := r.Get(ctx, req.NamespacedName, wp); err != nil {
@@ -624,7 +627,10 @@ func (r *WoodpeckerReconciler) upsertWoodpeckerServer(ctx context.Context, wp *h
 	}
 	wp.Status.GRPCAddress = fmt.Sprintf("%s.%s.svc:%d", wp.Name, wp.Namespace, woodpeckerGRPCPort)
 
-	return r.upsertWoodpeckerIngress(ctx, wp, f.git)
+	if err := r.upsertWoodpeckerIngress(ctx, wp, f.git); err != nil {
+		return err
+	}
+	return r.upsertWoodpeckerGRPC(ctx, wp, f.git)
 }
 
 func woodpeckerIngressCertName(wp *hyperv1.Woodpecker) string {
@@ -639,7 +645,7 @@ func woodpeckerIngress(wp *hyperv1.Woodpecker) (*netv1.Ingress, error) {
 	}
 	className := wp.Spec.Ingress.ClassName
 	if className == "" {
-		className = "nginx"
+		className = defaultIngressClass
 	}
 	prefix := netv1.PathTypePrefix
 	ing := &netv1.Ingress{
@@ -786,6 +792,14 @@ func (r *WoodpeckerReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&hyperv1.Gitea{}, woodpeckersOnGitea(mgr.GetClient()), readinessChanged).
 		Watches(&hyperv1.Org{}, woodpeckersForOrg(mgr.GetClient()), readinessChanged)
 	mapper := mgr.GetRESTMapper()
+	// The gRPC route and certificate are watched when their CRDs were
+	// there at start, so GRPCReady follows the Gateways and cert-manager.
+	if kindServed(mapper, gatewayV1.WithKind("GRPCRoute")) {
+		b = b.Owns(&gwv1.GRPCRoute{})
+	}
+	if kindServed(mapper, certManagerV1.WithKind("Certificate")) {
+		b = b.Owns(&certv1.Certificate{})
+	}
 	if kindServed(mapper, cnpgDatabaseGVK) && kindServed(mapper, cnpgDatabaseRoleGVK) {
 		r.watchesDatabases = true
 		b = b.Watches(&cnpgv1.Database{}, woodpeckerForDatabaseObject()).

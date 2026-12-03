@@ -23,11 +23,13 @@ import (
 	"time"
 
 	g "code.gitea.io/sdk/gitea"
+	certv1 "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
 	cnpgv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	netv1 "k8s.io/api/networking/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -37,6 +39,7 @@ import (
 	"k8s.io/client-go/tools/events"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	hyperspikeiov1 "hyperspike.io/gitea-operator/api/v1"
 	hclient "hyperspike.io/gitea-operator/internal/client"
@@ -252,6 +255,93 @@ var _ = Describe("Woodpecker", func() {
 		ing, err = woodpeckerIngress(wp)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(ing.Spec.TLS).To(BeEmpty())
+	})
+
+	It("rejects a grpc spec without exactly one of ingress and gateway, or on url's host", func() {
+		for grpc, msg := range map[*hyperspikeiov1.WoodpeckerGRPC]string{
+			{Host: "grpc.example.com"}: "exactly one of ingress and gateway",
+			{Host: "grpc.example.com", Ingress: &hyperspikeiov1.WoodpeckerGRPCIngress{},
+				Gateway: &hyperspikeiov1.WoodpeckerGRPCGateway{ParentRefs: []gwv1.ParentReference{{Name: "gw"}}}}: "exactly one of ingress and gateway",
+			{Host: "ci.example.com", Ingress: &hyperspikeiov1.WoodpeckerGRPCIngress{}}: "must differ from url's host",
+		} {
+			err := k8sClient.Create(ctx, newWoodpecker(hyperspikeiov1.WoodpeckerSpec{URL: testWoodpeckerURL, Instance: instance, GRPC: grpc}))
+			Expect(err).To(MatchError(ContainSubstring(msg)))
+		}
+	})
+
+	It("exposes gRPC through an Ingress or a GRPCRoute, and removes them when dropped", func() {
+		const host = "grpc.ci.example.com"
+		wp := newWoodpecker(hyperspikeiov1.WoodpeckerSpec{URL: testWoodpeckerURL, Instance: instance,
+			GRPC: &hyperspikeiov1.WoodpeckerGRPC{Host: host, Ingress: &hyperspikeiov1.WoodpeckerGRPCIngress{
+				Annotations: map[string]string{"example.com/a": "b"}},
+				Certificate: &hyperspikeiov1.CertificateIssuerSpec{Issuer: "acme"}}})
+		Expect(k8sClient.Create(ctx, wp)).To(Succeed())
+		git := &hyperspikeiov1.Gitea{Spec: hyperspikeiov1.GiteaSpec{CertIssuer: "selfsigned"}}
+		r := reconciler()
+		grpcKey := types.NamespacedName{Name: key.Name + "-grpc", Namespace: DEFAULT}
+		certKey := types.NamespacedName{Name: key.Name + "-grpc-tls", Namespace: DEFAULT}
+		DeferCleanup(func() {
+			cleanup(ctx, &netv1.Ingress{ObjectMeta: metav1.ObjectMeta{Name: grpcKey.Name, Namespace: DEFAULT}})
+			cleanup(ctx, &gwv1.GRPCRoute{ObjectMeta: metav1.ObjectMeta{Name: grpcKey.Name, Namespace: DEFAULT}})
+			cleanup(ctx, &certv1.Certificate{ObjectMeta: metav1.ObjectMeta{Name: certKey.Name, Namespace: DEFAULT}})
+			cleanup(ctx, &gwv1.ReferenceGrant{ObjectMeta: metav1.ObjectMeta{Name: certKey.Name, Namespace: DEFAULT}})
+		})
+
+		Expect(r.upsertWoodpeckerGRPC(ctx, wp, git)).To(Succeed())
+		Expect(wp.Status.ExternalGRPCAddress).To(Equal(host + ":443"))
+		ing := &netv1.Ingress{}
+		Expect(k8sClient.Get(ctx, grpcKey, ing)).To(Succeed())
+		Expect(ing.Annotations).To(HaveKeyWithValue(nginxBackendProtocol, "GRPC"))
+		Expect(ing.Annotations).To(HaveKeyWithValue("example.com/a", "b"))
+		Expect(ing.Spec.Rules[0].Host).To(Equal(host))
+		Expect(ing.Spec.Rules[0].HTTP.Paths[0].Backend.Service.Port.Name).To(Equal("grpc"))
+		Expect(ing.Spec.TLS).To(ConsistOf(netv1.IngressTLS{Hosts: []string{host}, SecretName: certKey.Name}))
+		cert := &certv1.Certificate{}
+		Expect(k8sClient.Get(ctx, certKey, cert)).To(Succeed())
+		Expect(cert.Spec.DNSNames).To(ConsistOf(host))
+		Expect(cert.Spec.IssuerRef.Name).To(Equal("acme"))
+		// The Certificate isn't issued in envtest.
+		c := meta.FindStatusCondition(wp.Status.Conditions, conditionGRPCReady)
+		Expect(c).NotTo(BeNil())
+		Expect(c.Reason).To(Equal("CertificatePending"))
+
+		// To a Gateway in another namespace: the Ingress goes, and the
+		// Gateway may read the certificate.
+		Expect(k8sClient.Get(ctx, key, wp)).To(Succeed())
+		ns := gwv1.Namespace("gateways")
+		wp.Spec.GRPC.Ingress = nil
+		wp.Spec.GRPC.Gateway = &hyperspikeiov1.WoodpeckerGRPCGateway{
+			ParentRefs: []gwv1.ParentReference{{Name: "public", Namespace: &ns, SectionName: new(gwv1.SectionName("https"))}}}
+		Expect(k8sClient.Update(ctx, wp)).To(Succeed())
+		Expect(r.upsertWoodpeckerGRPC(ctx, wp, git)).To(Succeed())
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, grpcKey, &netv1.Ingress{}))).To(BeTrue())
+		route := &gwv1.GRPCRoute{}
+		Expect(k8sClient.Get(ctx, grpcKey, route)).To(Succeed())
+		Expect(route.Spec.Hostnames).To(ConsistOf(gwv1.Hostname(host)))
+		Expect(route.Spec.Rules[0].BackendRefs[0].Name).To(BeEquivalentTo(key.Name))
+		Expect(*route.Spec.Rules[0].BackendRefs[0].Port).To(BeEquivalentTo(woodpeckerGRPCPort))
+		grant := &gwv1.ReferenceGrant{}
+		Expect(k8sClient.Get(ctx, certKey, grant)).To(Succeed())
+		Expect(grant.Spec.From).To(ConsistOf(HaveField("Namespace", ns)))
+		Expect(*grant.Spec.To[0].Name).To(BeEquivalentTo(certKey.Name))
+		// Reconciling again changes nothing: the route compares equal
+		// once the API server has defaulted it.
+		rv := route.ResourceVersion
+		Expect(r.upsertWoodpeckerGRPC(ctx, wp, git)).To(Succeed())
+		Expect(k8sClient.Get(ctx, grpcKey, route)).To(Succeed())
+		Expect(route.ResourceVersion).To(Equal(rv))
+
+		Expect(k8sClient.Get(ctx, key, wp)).To(Succeed())
+		wp.Spec.GRPC = nil
+		Expect(k8sClient.Update(ctx, wp)).To(Succeed())
+		Expect(r.upsertWoodpeckerGRPC(ctx, wp, git)).To(Succeed())
+		for _, obj := range []client.Object{&gwv1.GRPCRoute{ObjectMeta: metav1.ObjectMeta{Name: grpcKey.Name, Namespace: DEFAULT}},
+			&certv1.Certificate{ObjectMeta: metav1.ObjectMeta{Name: certKey.Name, Namespace: DEFAULT}},
+			&gwv1.ReferenceGrant{ObjectMeta: metav1.ObjectMeta{Name: certKey.Name, Namespace: DEFAULT}}} {
+			Expect(apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(obj), obj))).To(BeTrue(), "%T is deleted", obj)
+		}
+		Expect(meta.FindStatusCondition(wp.Status.Conditions, conditionGRPCReady)).To(BeNil())
+		Expect(wp.Status.ExternalGRPCAddress).To(BeEmpty())
 	})
 })
 

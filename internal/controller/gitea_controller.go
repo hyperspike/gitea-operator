@@ -2311,7 +2311,7 @@ func giteaIngress(gitea *hyperv1.Gitea) *netv1.Ingress {
 	}
 	className := gitea.Spec.Ingress.ClassName
 	if className == "" {
-		className = "nginx"
+		className = defaultIngressClass
 	}
 	// Copy, so the Gitea resource's own map is never modified.
 	annotations := maps.Clone(gitea.Spec.Ingress.Annotations)
@@ -2319,7 +2319,7 @@ func giteaIngress(gitea *hyperv1.Gitea) *netv1.Ingress {
 		annotations = map[string]string{}
 	}
 	if gitea.Spec.TLS {
-		annotations["nginx.ingress.kubernetes.io/backend-protocol"] = "HTTPS"
+		annotations[nginxBackendProtocol] = "HTTPS"
 	}
 	ingressTLS := []netv1.IngressTLS{{Hosts: []string{hostname}, SecretName: ingressCertName(gitea)}}
 	if className == openShiftIngressClass {

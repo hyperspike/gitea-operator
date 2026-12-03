@@ -370,6 +370,7 @@ in-cluster certificate.
 _Appears in:_
 - [GatewaySpec](#gatewayspec)
 - [IngressSpec](#ingressspec)
+- [WoodpeckerGRPC](#woodpeckergrpc)
 - [WoodpeckerIngress](#woodpeckeringress)
 
 | Field | Description | Default | Validation |
@@ -1580,6 +1581,61 @@ _Appears in:_
 | `server` _string_ | server is the gRPC address the agents connect to. |  | MaxLength: 512 <br />Optional: \{\} <br /> |
 
 
+#### WoodpeckerGRPC
+
+
+
+WoodpeckerGRPC exposes a Woodpecker server's gRPC port through an Ingress
+or a Gateway API GRPCRoute.
+
+
+
+_Appears in:_
+- [WoodpeckerSpec](#woodpeckerspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `host` _string_ | host is the name agents dial, on port 443 with TLS: set it as their<br />server address, host:443. It must differ from url's host, since gRPC<br />and the web UI are separate backends. |  | MaxLength: 253 <br />MinLength: 1 <br />Pattern: `^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$` <br />Required: \{\} <br /> |
+| `ingress` _[WoodpeckerGRPCIngress](#woodpeckergrpcingress)_ | ingress serves host through an Ingress with a gRPC backend. With the<br />nginx class (the default) the operator sets ingress-nginx's<br />backend-protocol annotation; other controllers need their own<br />annotations. |  | Optional: \{\} <br /> |
+| `gateway` _[WoodpeckerGRPCGateway](#woodpeckergrpcgateway)_ | gateway serves host through a GRPCRoute attached to Gateways that<br />already exist, on an HTTPS listener. |  | Optional: \{\} <br /> |
+| `certificate` _[CertificateIssuerSpec](#certificateissuerspec)_ | certificate requests a cert-manager Certificate for host into the<br />Secret <name>-grpc-tls, which the Ingress serves; with gateway,<br />reference it from the listener (certificateRefs), and for Gateways in<br />other namespaces the operator creates a ReferenceGrant allowing it.<br />Unset, the Ingress's Secret, or the listener's certificate, is yours<br />to provide. The issuer defaults to the Gitea's; when it is a private<br />CA, give agents its ca.crt through their caSecretRef. |  | Optional: \{\} <br /> |
+
+
+#### WoodpeckerGRPCGateway
+
+
+
+WoodpeckerGRPCGateway is the GRPCRoute for a Woodpecker server's gRPC
+port.
+
+
+
+_Appears in:_
+- [WoodpeckerGRPC](#woodpeckergrpc)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `parentRefs` _ParentReference array_ | parentRefs are the Gateways, or their HTTPS listeners<br />(sectionName), the GRPCRoute attaches to. A Gateway in another<br />namespace must allow routes from this one. |  | MaxItems: 32 <br />MinItems: 1 <br />Required: \{\} <br /> |
+| `annotations` _object (keys:string, values:string)_ | annotations added to the GRPCRoute. |  | Optional: \{\} <br /> |
+
+
+#### WoodpeckerGRPCIngress
+
+
+
+WoodpeckerGRPCIngress is the Ingress for a Woodpecker server's gRPC port.
+
+
+
+_Appears in:_
+- [WoodpeckerGRPC](#woodpeckergrpc)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `className` _string_ | className is the IngressClass that serves the Ingress. Defaults to<br />"nginx". |  | MaxLength: 253 <br />Optional: \{\} <br /> |
+| `annotations` _object (keys:string, values:string)_ | annotations added to the Ingress. |  | Optional: \{\} <br /> |
+
+
 #### WoodpeckerIngress
 
 
@@ -1675,6 +1731,7 @@ _Appears in:_
 | `open` _boolean_ | open lets any forge user sign in and register, or with org, any of<br />its members. Closed, only users who already signed in and admins can. |  | Optional: \{\} <br /> |
 | `ingress` _[WoodpeckerIngress](#woodpeckeringress)_ | ingress exposes the server's web UI and API at url's host. Unset, no<br />Ingress is created; expose the <name> Service's http port yourself. |  | Optional: \{\} <br /> |
 | `resources` _[ResourceRequirements](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#resourcerequirements-v1-core)_ | resources for the server container. |  | Optional: \{\} <br /> |
+| `grpc` _[WoodpeckerGRPC](#woodpeckergrpc)_ | grpc exposes the server's gRPC port, which agents connect to, outside<br />the cluster at host, port 443, over TLS, for agents in other<br />clusters. The server speaks plain gRPC, so TLS terminates on the<br />Ingress or the Gateway. Unset, agents reach it only in the cluster. |  | Optional: \{\} <br /> |
 
 
 #### WoodpeckerStatus
@@ -1690,9 +1747,10 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#condition-v1-meta) array_ | conditions report the server's state. "Ready" is True once its<br />OAuth2 application, database and Deployment are in place and the<br />server is available. |  | Optional: \{\} <br /> |
+| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#condition-v1-meta) array_ | conditions report the server's state. "Ready" is True once its<br />OAuth2 application, database and Deployment are in place and the<br />server is available. With spec.grpc, "GRPCReady" is True once the<br />Ingress is in place, or the Gateways accepted the GRPCRoute, and the<br />certificate, if requested, is issued. |  | Optional: \{\} <br /> |
 | `url` _string_ | url is the server's public URL. |  | MaxLength: 2048 <br />Optional: \{\} <br /> |
 | `grpcAddress` _string_ | grpcAddress is the in-cluster host:port agents connect to. |  | MaxLength: 512 <br />Optional: \{\} <br /> |
+| `externalGRPCAddress` _string_ | externalGRPCAddress is the host:port agents outside the cluster<br />connect to, over TLS, when spec.grpc is set. |  | MaxLength: 512 <br />Optional: \{\} <br /> |
 | `agentSecretName` _string_ | agentSecretName is the Secret, in the Woodpecker's namespace, whose<br />"secret" key holds the shared secret its agents register with. |  | MaxLength: 253 <br />Optional: \{\} <br /> |
 | `oauthApplicationID` _integer_ | oauthApplicationID is the id of the forge's OAuth2 application the<br />operator created for Woodpecker, which it deletes with it. |  | Optional: \{\} <br /> |
 | `database` _string_ | database is the Postgres database Woodpecker uses on the Gitea's<br />CloudNativePG cluster. |  | MaxLength: 63 <br />Optional: \{\} <br /> |

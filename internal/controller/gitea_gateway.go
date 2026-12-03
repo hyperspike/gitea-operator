@@ -54,6 +54,8 @@ var (
 type gatewayAPI struct {
 	// HTTPRoute is set when HTTPRoute v1 is served.
 	HTTPRoute bool
+	// GRPCRoute is set when GRPCRoute v1 is served.
+	GRPCRoute bool
 	// TCPRoute is the served TCPRoute version: gatewayV1,
 	// gatewayV1alpha2 (Gateway API before v1.5, experimental channel),
 	// or empty when TCPRoute isn't installed.
@@ -78,6 +80,7 @@ func detectGatewayAPI(mapper meta.RESTMapper) gatewayAPI {
 	}
 	api := gatewayAPI{
 		HTTPRoute:        served(gatewayV1, "HTTPRoute"),
+		GRPCRoute:        served(gatewayV1, "GRPCRoute"),
 		BackendTLSPolicy: served(gatewayV1, "BackendTLSPolicy"),
 		Certificate:      served(certManagerV1, "Certificate"),
 	}

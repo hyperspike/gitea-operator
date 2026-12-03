@@ -87,7 +87,7 @@ func ingressPeers(gitea *hyperv1.Gitea) (peers []netv1.NetworkPolicyPeer, ok boo
 		return nil, false
 	}
 	switch gitea.Spec.Ingress.ClassName {
-	case "", "nginx":
+	case "", defaultIngressClass:
 		return []netv1.NetworkPolicyPeer{namespacePeer(nginxNamespace)}, true
 	case openShiftIngressClass:
 		return []netv1.NetworkPolicyPeer{{NamespaceSelector: &metav1.LabelSelector{
