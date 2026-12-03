@@ -168,10 +168,14 @@ var _ = Describe("Gitea Gateway API TLS", func() {
 			cleanup(ctx, &hyperspikeiov1.Gitea{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT}})
 		})
 
+		// update changes the spec, keeping the status built in memory, as a
+		// reconcile would.
 		update := func(mutate func(g *hyperspikeiov1.Gitea)) {
+			status := gitea.Status.DeepCopy()
 			Expect(k8sClient.Get(ctx, key, gitea)).To(Succeed())
 			mutate(gitea)
 			Expect(k8sClient.Update(ctx, gitea)).To(Succeed())
+			gitea.Status = *status
 		}
 		condition := func() *metav1.Condition {
 			return meta.FindStatusCondition(gitea.Status.Conditions, conditionGatewayReady)

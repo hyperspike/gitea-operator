@@ -88,7 +88,14 @@ module through `replace` directives, so after changing the root `go.mod` run
   (config hash). Credential changes apply immediately because referenced
   Secrets are watched (`secret_refs.go`) — new Secret references need the same.
 - Controllers report state through `metav1.Condition`s and Kubernetes events;
-  follow the existing helpers in `conditions.go`.
+  follow the existing helpers in `conditions.go`. The Gitea reconciler
+  builds its status in memory (`markGitea`, `markReady` in `gitea_status.go`)
+  and `Reconcile` writes it once at the end; don't write Gitea status
+  mid-reconcile, and emit events only on transitions.
+- The manager's cache keeps Secrets and ConfigMaps without their data, and
+  reads of Secrets, ConfigMaps and Pods go to the API server
+  (`internal/controller/cache.go`). Compare Secret data in predicates with
+  `secretDataHash`, not `.Data`.
 - Object storage on S3/GCS (`gitea_object.go`, `internal/client/object_*.go`):
   buckets are created hardened and tagged with `BucketConfigVersion`; raise
   it when that configuration changes. Access keys rotate weekly; IRSA and

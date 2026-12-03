@@ -17,9 +17,7 @@ limitations under the License.
 package controller
 
 import (
-	"bytes"
 	"context"
-	"maps"
 	"slices"
 
 	corev1 "k8s.io/api/core/v1"
@@ -124,7 +122,8 @@ func secretReferrers(c client.Reader, list client.ObjectList) handler.MapFunc {
 
 // secretDataChanged passes Secret creates and deletes, which make referenced
 // credentials appear or disappear, and updates only when the data changed,
-// ignoring metadata-only writes such as label or annotation edits.
+// ignoring metadata-only writes such as label or annotation edits. The cache
+// keeps a hash of each Secret's data in place of the data (see CacheOptions).
 var secretDataChanged = predicate.Funcs{
 	UpdateFunc: func(e event.UpdateEvent) bool {
 		oldSecret, okOld := e.ObjectOld.(*corev1.Secret)
@@ -132,6 +131,6 @@ var secretDataChanged = predicate.Funcs{
 		if !okOld || !okNew {
 			return true
 		}
-		return !maps.EqualFunc(oldSecret.Data, newSecret.Data, bytes.Equal)
+		return secretDataHash(oldSecret) != secretDataHash(newSecret)
 	},
 }

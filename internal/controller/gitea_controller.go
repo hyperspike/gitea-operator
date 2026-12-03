@@ -39,15 +39,12 @@ import (
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
-	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/tools/events"
 	"k8s.io/utils/clock"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/client/config"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -159,15 +156,10 @@ type GiteaReconciler struct {
 // +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=rolebindings;roles,verbs=create;delete;get;list;watch;update
 // +kubebuilder:rbac:groups=apiextensions.k8s.io,resources=customresourcedefinitions,verbs=get;list;watch;patch;update;create;delete
 
-// Reconcile is part of the main kubernetes reconciliation loop which aims to
-// move the current state of the cluster closer to the desired state.
-// TODO(user): Modify the Reconcile function to compare the state specified by
-// the Gitea object against the actual cluster state, and then
-// perform operations to make the cluster state reflect the state specified by
-// the user.
-//
-// For more details, check Reconcile and its Result here:
-// - https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.18.2/pkg/reconcile
+// Reconcile brings a Gitea's objects in line with its spec. The status is
+// built in memory as the reconcile goes and written once, at the end, so
+// every reconcile reports the instance as it found it, including errors part
+// way through.
 func (r *GiteaReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
 
@@ -179,31 +171,41 @@ func (r *GiteaReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		logger.Error(err, "failed to get Gitea")
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
-	return r.reconcileGitea(ctx, &gitea)
-}
-
-//nolint:unparam
-func (r *GiteaReconciler) setCondition(ctx context.Context, gitea *hyperv1.Gitea,
-	typeName string, status metav1.ConditionStatus, reason string, message string) error {
-	logger := log.FromContext(ctx)
-
-	condition := metav1.Condition{Type: typeName, Status: status, Reason: reason, Message: message}
-	meta.SetStatusCondition(&gitea.Status.Conditions, condition)
-
-	if err := r.Client.Status().Update(ctx, gitea); err != nil {
-		logger.Error(err, "Gitea status update failed.")
+	// Deletion is handled before anything is provisioned: a Gitea being
+	// deleted mustn't recreate its database or bucket, and its cleanup
+	// mustn't wait for a database that may be down or already deleted.
+	if gitea.GetDeletionTimestamp() != nil {
+		return ctrl.Result{}, r.finalizeGitea(ctx, &gitea)
 	}
-	return nil
+	before := gitea.Status.DeepCopy()
+	res, err := r.reconcileGitea(ctx, &gitea)
+	if serr := r.writeGiteaStatus(ctx, &gitea, before); serr != nil {
+		if err != nil {
+			logger.Error(serr, "failed to write Gitea status")
+			return res, err
+		}
+		if errors.IsConflict(serr) {
+			// Read from a stale cache; the next reconcile reads the newer
+			// object and builds its status again.
+			return ctrl.Result{RequeueAfter: time.Second}, nil
+		}
+		return res, serr
+	}
+	return res, err
 }
 
 //nolint:unparam,gocyclo
 func (r *GiteaReconciler) reconcileGitea(ctx context.Context, gitea *hyperv1.Gitea) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
-	// Deletion is handled before anything is provisioned: a Gitea being
-	// deleted mustn't recreate its database or bucket, and its cleanup
-	// mustn't wait for a database that may be down or already deleted.
-	if gitea.GetDeletionTimestamp() != nil {
-		return ctrl.Result{}, r.finalizeGitea(ctx, gitea)
+	if !r.postgresServed(gitea) {
+		msg := fmt.Sprintf("spec.postgres.provider is %q, but its operator's CRD isn't installed", postgresProvider(gitea))
+		if c := meta.FindStatusCondition(gitea.Status.Conditions, conditionDatabaseReady); c == nil || c.Reason != reasonPostgresOperatorMissing {
+			r.Recorder.Eventf(gitea, nil, corev1.EventTypeWarning, reasonPostgresOperatorMissing, "Database", "%s", msg)
+		}
+		markGitea(gitea, conditionDatabaseReady, metav1.ConditionFalse, reasonPostgresOperatorMissing, msg)
+		markReady(gitea, false, reasonPostgresOperatorMissing, msg)
+		// Without the CRD there's nothing to watch; look again later.
+		return ctrl.Result{RequeueAfter: time.Minute}, nil
 	}
 	if gitea.Spec.Postgres.Provider == Cnpg {
 		if err := r.upsertCNPG(ctx, gitea); err != nil {
@@ -222,50 +224,46 @@ func (r *GiteaReconciler) reconcileGitea(ctx context.Context, gitea *hyperv1.Git
 			return ctrl.Result{}, err
 		}
 	}
-	if !gitea.Status.Ready {
-		if err := r.setCondition(ctx, gitea, "DatabaseReady", "False", "DatabaseReady", "database still provisioning"); err != nil {
-			return ctrl.Result{}, err
-		}
-		if gitea.Spec.Valkey {
-			if err := r.setCondition(ctx, gitea, "CacheReady", "False", "CacheReady", "valkey still provisioning"); err != nil {
-				return ctrl.Result{}, err
-			}
-		}
-	}
 	if gitea.Spec.Valkey {
 		if err := r.upsertValkey(ctx, gitea); err != nil {
 			return ctrl.Result{}, err
 		}
-		vkUp, _ := r.valkeyRunning(ctx, gitea)
+		vkUp, err := r.valkeyRunning(ctx, gitea)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
 		if !vkUp {
+			markGitea(gitea, conditionCacheReady, metav1.ConditionFalse, "Provisioning", "valkey still provisioning")
+			markReady(gitea, false, reasonCacheNotReady, "waiting for Valkey")
 			return ctrl.Result{RequeueAfter: time.Second * 5}, nil
 		}
+		if !meta.IsStatusConditionTrue(gitea.Status.Conditions, conditionCacheReady) {
+			r.Recorder.Eventf(gitea, nil, corev1.EventTypeNormal, "Running",
+				"CacheUp", "Valkey %s is running", gitea.Name+"-valkey")
+		}
+		markGitea(gitea, conditionCacheReady, metav1.ConditionTrue, "Running", "valkey ready")
+	} else {
+		meta.RemoveStatusCondition(&gitea.Status.Conditions, conditionCacheReady)
 	}
 	// spool up valkey and postgres in parallel
-	pgUp, _ := r.pgRunning(ctx, gitea)
+	pgUp, err := r.pgRunning(ctx, gitea)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
 	if !pgUp {
+		markGitea(gitea, conditionDatabaseReady, metav1.ConditionFalse, "Provisioning", "database still provisioning")
+		markReady(gitea, false, reasonDatabaseNotReady, "waiting for Postgres")
 		return ctrl.Result{RequeueAfter: time.Second * 5}, nil
 	}
+	if !meta.IsStatusConditionTrue(gitea.Status.Conditions, conditionDatabaseReady) {
+		r.Recorder.Eventf(gitea, nil, corev1.EventTypeNormal, "Running",
+			"DatabaseUp", "Postgres %s is running", postgresName(gitea))
+	}
+	markGitea(gitea, conditionDatabaseReady, metav1.ConditionTrue, "Running", "database ready")
 	if gitea.Spec.TLS {
 		if err := r.upsertCertificate(ctx, gitea); err != nil {
 			return ctrl.Result{}, err
 		}
-	}
-	if !gitea.Status.Ready {
-		if err := r.setCondition(ctx, gitea, "DatabaseReady", "True", "DatabaseReady", "database ready"); err != nil {
-			return ctrl.Result{}, err
-		}
-		if gitea.Spec.Valkey {
-			if err := r.setCondition(ctx, gitea, "CacheReady", "True", "CacheReady", "valkey ready"); err != nil {
-				return ctrl.Result{}, err
-			}
-		}
-	}
-	r.Recorder.Eventf(gitea, nil, corev1.EventTypeNormal, "Running",
-		"DatabaseUp", "Postgres  %s-%s is running", gitea.Name, gitea.Name)
-	if gitea.Spec.Valkey {
-		r.Recorder.Eventf(gitea, nil, corev1.EventTypeNormal, "Running",
-			"CacheUp", "Valkey %s is running", gitea.Name+"-valkey")
 	}
 	// The ServiceAccount comes first: workload identity annotates it.
 	if err := r.upsertGiteaSa(ctx, gitea); err != nil {
@@ -569,19 +567,24 @@ fi`,
 		return ctrl.Result{}, err
 	}
 
-	up, _ := r.podUP(ctx, gitea)
-	if !up {
-		return ctrl.Result{RequeueAfter: time.Second * 5}, nil
-	}
-	logger.Info("pod up", "sts", gitea.Name)
-	// The pod is up, so its init containers, including the restore, ran.
-	if err := r.markRestored(ctx, gitea); err != nil {
+	up, err := r.instanceUp(ctx, gitea)
+	if err != nil {
 		return ctrl.Result{}, err
 	}
-	if !r.apiUP(ctx, gitea) {
+	if !up {
+		markGitea(gitea, conditionInstanceReady, metav1.ConditionFalse, "PodNotReady", "waiting for the Gitea pod")
+		markReady(gitea, false, reasonInstanceNotReady, "waiting for the Gitea pod")
 		return ctrl.Result{RequeueAfter: time.Second * 5}, nil
 	}
-	logger.Info("api is up", "sts", gitea.Name)
+	markGitea(gitea, conditionInstanceReady, metav1.ConditionTrue, "PodReady", "pod up")
+	// The pod is up, so its init containers, including the restore, ran.
+	r.markRestored(gitea)
+	if err := r.apiUp(ctx, gitea); err != nil {
+		logger.Info("Gitea's API isn't answering yet", "error", err.Error())
+		markReady(gitea, false, reasonAPIUnavailable, "Gitea's API isn't answering: "+err.Error())
+		return ctrl.Result{RequeueAfter: time.Second * 5}, nil
+	}
+	markReady(gitea, true, "Available", "Gitea's API is up")
 	if err := r.adminToken(ctx, gitea); err != nil {
 		return ctrl.Result{RequeueAfter: time.Second * 5}, nil
 	}
@@ -798,7 +801,7 @@ func (r *GiteaReconciler) pgRunning(ctx context.Context, gitea *hyperv1.Gitea) (
 	if gitea.Spec.Postgres.Provider == Cnpg {
 		cnpg := &cnpgv1.Cluster{}
 		if err := r.Get(ctx, types.NamespacedName{Name: gitea.Name + "-db", Namespace: gitea.Namespace}, cnpg); err != nil {
-			return false, err
+			return false, client.IgnoreNotFound(err)
 		}
 		if cnpg.Status.Phase == cnpgv1.PhaseHealthy {
 			return true, nil
@@ -815,7 +818,7 @@ func (r *GiteaReconciler) pgRunning(ctx context.Context, gitea *hyperv1.Gitea) (
 		},
 	}
 	if err := r.Get(ctx, types.NamespacedName{Name: gitea.Name + "-" + gitea.Name, Namespace: gitea.Namespace}, pg); err != nil {
-		return false, err
+		return false, client.IgnoreNotFound(err)
 	}
 	if pg.Status.PostgresClusterStatus == "Running" {
 		return true, nil
@@ -879,7 +882,7 @@ func (r *GiteaReconciler) valkeyRunning(ctx context.Context, gitea *hyperv1.Gite
 		},
 	}
 	if err := r.Get(ctx, types.NamespacedName{Name: gitea.Name + "-valkey", Namespace: gitea.Namespace}, vk); err != nil {
-		return false, err
+		return false, client.IgnoreNotFound(err)
 	}
 	if vk.Status.Ready {
 		return true, nil
@@ -1728,38 +1731,6 @@ func volumes(in map[string]string) []corev1.VolumeMount {
 	return ret
 }
 
-func (r *GiteaReconciler) podUP(ctx context.Context, gitea *hyperv1.Gitea) (bool, error) {
-	logger := log.FromContext(ctx)
-	if gitea.Status.Ready {
-		return true, nil
-	}
-	pods := &corev1.PodList{}
-	err := r.List(ctx, pods, client.InNamespace(gitea.Namespace))
-	if err != nil {
-		logger.Error(err, "failed to fetch pods")
-		return false, err
-	}
-	for _, pod := range pods.Items {
-		if pod.Labels["app.kubernetes.io/name"] != Gitea {
-			continue
-		}
-		if pod.Labels["app.kubernetes.io/component"] == "deployment" && pod.Labels["app.kubernetes.io/instance"] == gitea.Name {
-			for _, cond := range pod.Status.Conditions {
-				if cond.Type == "Ready" && cond.Status == "True" {
-					if err := r.setCondition(ctx, gitea, "InstanceReady", "True", "InstanceReady", "Pod Up"); err != nil {
-						return true, err
-					}
-					return true, nil
-				}
-			}
-		}
-	}
-	if err := r.setCondition(ctx, gitea, "InstanceReady", "False", "InstanceReady", "Pod Down"); err != nil {
-		return false, err
-	}
-	return false, nil
-}
-
 func (r *GiteaReconciler) httpClient(ctx context.Context, gitea *hyperv1.Gitea) (*http.Client, error) {
 	logger := log.FromContext(ctx)
 	httpClient := http.Client{
@@ -1787,39 +1758,22 @@ func (r *GiteaReconciler) httpClient(ctx context.Context, gitea *hyperv1.Gitea) 
 	return &httpClient, nil
 }
 
-func (r *GiteaReconciler) apiUP(ctx context.Context, gitea *hyperv1.Gitea) bool {
-	logger := log.FromContext(ctx)
+// apiUp reports why Gitea's HTTP endpoint can't be reached, or nil when it
+// answers.
+func (r *GiteaReconciler) apiUp(ctx context.Context, gitea *hyperv1.Gitea) error {
 	httpClient, err := r.httpClient(ctx, gitea)
 	if err != nil {
-		logger.Error(err, "failed to get http client")
-		return false
+		return err
 	}
 	url := "http://" + gitea.Name + "." + gitea.Namespace + ".svc"
 	if gitea.Spec.TLS {
 		url = "https://" + gitea.Name + "." + gitea.Namespace + ".svc"
 	}
-	_, err = httpClient.Get(url)
+	resp, err := httpClient.Get(url)
 	if err != nil {
-		logger.Error(err, "failed to get url "+url)
-		if err := r.setCondition(ctx, gitea, "Ready", "False", "Ready", "Api Down"); err != nil {
-			logger.Error(err, "Gitea status update failed.")
-			return false
-		}
-		return false
+		return err
 	}
-	if !gitea.Status.Ready {
-		if err := r.setCondition(ctx, gitea, "Ready", "True", "Ready", "Api Up"); err != nil {
-			logger.Error(err, "Gitea status update failed.")
-			return false
-		}
-		gitea.Status.Ready = true
-		if err := r.Client.Status().Update(ctx, gitea); err != nil {
-			logger.Error(err, "Gitea status update failed.")
-			return false
-		}
-	}
-
-	return true
+	return resp.Body.Close()
 }
 
 func (r *GiteaReconciler) adminToken(ctx context.Context, gitea *hyperv1.Gitea) error {
@@ -1894,10 +1848,7 @@ func (r *GiteaReconciler) adminToken(ctx context.Context, gitea *hyperv1.Gitea) 
 	}
 	r.Recorder.Eventf(gitea, secret, corev1.EventTypeNormal, "Creating",
 		"AdminTokenCreate", "Admin token created and added to %s secret", gitea.Name+"-admin")
-	if err := r.setCondition(ctx, gitea, "ApiToken", "True", "ApiToken", "Api Token Provisioned"); err != nil {
-		logger.Error(err, "Gitea status update failed.")
-		return err
-	}
+	markGitea(gitea, conditionAPIToken, metav1.ConditionTrue, "Provisioned", "API token provisioned")
 
 	return nil
 }
@@ -2516,10 +2467,15 @@ func (r *GiteaReconciler) deleteGiteaIngress(ctx context.Context, gitea *hyperv1
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *GiteaReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	cnpgEnabled := checkCRDExists(cnpgv1.SchemeGroupVersion.WithKind("Cluster"))
-	zalandoEnabled := checkCRDExists(zalandov1.SchemeGroupVersion.WithKind("Postgresql"))
+	// Watches need the Postgres operators' CRDs. Without either the
+	// operator still runs, so Users, Orgs and the rest keep working, and a
+	// Gitea reports PostgresOperatorMissing until its provider's CRD is
+	// installed.
+	cnpgEnabled := kindServed(mgr.GetRESTMapper(), cnpgClusterGVK)
+	zalandoEnabled := kindServed(mgr.GetRESTMapper(), zalandoGVK)
 	if !cnpgEnabled && !zalandoEnabled {
-		return fmt.Errorf("no supported Postgres CRD detected")
+		mgr.GetLogger().Info("no supported Postgres operator CRD (CloudNativePG or Zalando) is installed; " +
+			"Gitea instances will report PostgresOperatorMissing")
 	}
 
 	b := ctrl.NewControllerManagedBy(mgr).
@@ -2569,25 +2525,4 @@ func (r *GiteaReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&netv1.NetworkPolicy{}).
 		For(&hyperv1.Gitea{}).
 		Complete(r)
-}
-
-func checkCRDExists(gvk schema.GroupVersionKind) bool {
-	cfg, err := config.GetConfig()
-	if err != nil {
-		return false
-	}
-	dc, err := discovery.NewDiscoveryClientForConfig(cfg)
-	if err != nil {
-		return false
-	}
-	apiResourceLists, err := dc.ServerResourcesForGroupVersion(gvk.GroupVersion().String())
-	if err != nil {
-		return false
-	}
-	for _, apiResource := range apiResourceLists.APIResources {
-		if apiResource.Kind == gvk.Kind {
-			return true
-		}
-	}
-	return false
 }

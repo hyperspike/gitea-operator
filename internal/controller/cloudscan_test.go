@@ -359,9 +359,7 @@ func TestCloudScanRestore(t *testing.T) {
 			if got := env.sa(t).Annotations[restoreBucketAnnotation]; got != backupBucketName(env.gitea) {
 				t.Fatalf("restore bucket annotation = %q", got)
 			}
-			if err := env.r.markRestored(context.Background(), env.gitea); err != nil {
-				t.Fatal(err)
-			}
+			env.r.markRestored(env.gitea)
 			env.upsert(t)
 			if _, ok := env.sa(t).Annotations[restoreBucketAnnotation]; ok {
 				t.Error("restore access not revoked")

@@ -130,10 +130,10 @@ func (r *GiteaReconciler) upsertRestoreAccess(ctx context.Context, gitea *hyperv
 
 	src, err := r.restoreSource(ctx, gitea)
 	if err != nil {
-		return r.restoreBlocked(ctx, gitea, err)
+		return r.restoreBlocked(gitea, err)
 	}
 	if src.Type != objectStorageType(gitea) {
-		return r.restoreBlocked(ctx, gitea, &restoreError{"SourceMismatch",
+		return r.restoreBlocked(gitea, &restoreError{"SourceMismatch",
 			fmt.Sprintf("the backup is in %s object storage, and the instance uses %s", src.Type, objectStorageType(gitea))})
 	}
 	if granted == src.Bucket {
@@ -156,39 +156,36 @@ func (r *GiteaReconciler) upsertRestoreAccess(ctx context.Context, gitea *hyperv
 		return err
 	}
 	if c := apimeta.FindStatusCondition(gitea.Status.Conditions, conditionRestored); c == nil || c.Reason != "Restoring" {
-		return r.setCondition(ctx, gitea, conditionRestored, metav1.ConditionFalse, "Restoring",
-			"restoring "+src.Bucket+"/"+src.Path)
+		markGitea(gitea, conditionRestored, metav1.ConditionFalse, "Restoring", "restoring "+src.Bucket+"/"+src.Path)
 	}
 	return nil
 }
 
 // restoreBlocked reports a restore that can't start, and returns err so the
 // reconcile retries.
-func (r *GiteaReconciler) restoreBlocked(ctx context.Context, gitea *hyperv1.Gitea, err error) error {
+func (r *GiteaReconciler) restoreBlocked(gitea *hyperv1.Gitea, err error) error {
 	reason := "RestoreFailed"
 	if re, ok := err.(*restoreError); ok {
 		reason = re.reason
 	}
 	r.Recorder.Eventf(gitea, nil, corev1.EventTypeWarning, reason, "Restore", "%v", err)
-	if cerr := r.setCondition(ctx, gitea, conditionRestored, metav1.ConditionFalse, reason, err.Error()); cerr != nil {
-		return cerr
-	}
+	markGitea(gitea, conditionRestored, metav1.ConditionFalse, reason, err.Error())
 	return err
 }
 
 // markRestored records that the restore init container succeeded: the pod
 // it ran in is up. The next reconcile revokes the read access and drops the
 // init container, rolling the pod once.
-func (r *GiteaReconciler) markRestored(ctx context.Context, gitea *hyperv1.Gitea) error {
+func (r *GiteaReconciler) markRestored(gitea *hyperv1.Gitea) {
 	if !restoring(gitea) {
-		return nil
+		return
 	}
 	from := gitea.Spec.Restore.Backup
 	if from == "" {
 		from = gitea.Spec.Restore.Source.Bucket + "/" + gitea.Spec.Restore.Source.Path
 	}
 	r.Recorder.Eventf(gitea, nil, corev1.EventTypeNormal, "Restored", "Restore", "Restored from %s", from)
-	return r.setCondition(ctx, gitea, conditionRestored, metav1.ConditionTrue, "Restored", "restored from "+from)
+	markGitea(gitea, conditionRestored, metav1.ConditionTrue, "Restored", "restored from "+from)
 }
 
 // addRestoreContainer puts the anvil init container that restores the backup

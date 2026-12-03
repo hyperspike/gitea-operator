@@ -19,11 +19,14 @@ package controller
 import (
 	"context"
 	"errors"
+	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	zalandov1 "github.com/zalando/postgres-operator/pkg/apis/acid.zalan.do/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
@@ -62,6 +65,97 @@ var _ = Describe("Gitea Controller", func() {
 
 		g := mustGetGitea(ctx, key)
 		Expect(g.Status.Ready).To(BeFalse())
+		ready := meta.FindStatusCondition(g.Status.Conditions, conditionReady)
+		Expect(ready).NotTo(BeNil())
+		Expect(ready.Status).To(Equal(metav1.ConditionFalse))
+		Expect(ready.Reason).To(Equal(reasonDatabaseNotReady))
+		Expect(ready.ObservedGeneration).To(Equal(g.Generation))
+		db := meta.FindStatusCondition(g.Status.Conditions, conditionDatabaseReady)
+		Expect(db).NotTo(BeNil())
+		Expect(db.Status).To(Equal(metav1.ConditionFalse))
+	})
+
+	It("reports an instance that was ready as not ready when its database goes down", func() {
+		newGitea(ctx, key.Name)
+		g := mustGetGitea(ctx, key)
+		g.Status.Ready = true
+		meta.SetStatusCondition(&g.Status.Conditions, metav1.Condition{
+			Type: conditionReady, Status: metav1.ConditionTrue, Reason: "Available", Message: "up",
+		})
+		meta.SetStatusCondition(&g.Status.Conditions, metav1.Condition{
+			Type: conditionDatabaseReady, Status: metav1.ConditionTrue, Reason: "Running", Message: "up",
+		})
+		Expect(k8sClient.Status().Update(ctx, g)).To(Succeed())
+
+		r := &GiteaReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(100)}
+		_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		Expect(err).NotTo(HaveOccurred())
+
+		g = mustGetGitea(ctx, key)
+		Expect(g.Status.Ready).To(BeFalse())
+		Expect(meta.IsStatusConditionFalse(g.Status.Conditions, conditionReady)).To(BeTrue())
+		Expect(meta.IsStatusConditionFalse(g.Status.Conditions, conditionDatabaseReady)).To(BeTrue())
+	})
+
+	It("emits DatabaseUp once, when the database comes up", func() {
+		newGitea(ctx, key.Name)
+		recorder := events.NewFakeRecorder(100)
+		r := &GiteaReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: recorder}
+		_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		Expect(err).NotTo(HaveOccurred())
+
+		pg := &zalandov1.Postgresql{}
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: key.Name + "-" + key.Name, Namespace: DEFAULT}, pg)).To(Succeed())
+		pg.Status.PostgresClusterStatus = "Running"
+		Expect(k8sClient.Status().Update(ctx, pg)).To(Succeed())
+
+		databaseUp := func() int {
+			n := 0
+			for {
+				select {
+				case e := <-recorder.Events:
+					if strings.Contains(e, "Postgres "+key.Name+"-"+key.Name+" is running") {
+						n++
+					}
+				default:
+					return n
+				}
+			}
+		}
+		_, err = r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(databaseUp()).To(Equal(1))
+		_, err = r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(databaseUp()).To(BeZero(), "a database that stays up isn't announced again")
+
+		g := mustGetGitea(ctx, key)
+		Expect(meta.IsStatusConditionTrue(g.Status.Conditions, conditionDatabaseReady)).To(BeTrue())
+		Expect(meta.FindStatusCondition(g.Status.Conditions, conditionReady).Reason).To(Equal(reasonInstanceNotReady))
+	})
+
+	It("reports a Postgres provider whose operator isn't installed instead of failing", func() {
+		// envtest installs the Zalando CRD but not CloudNativePG's.
+		g := &hyperspikeiov1.Gitea{
+			ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: DEFAULT},
+			Spec:       hyperspikeiov1.GiteaSpec{Postgres: hyperspikeiov1.PostgresSpec{Provider: Cnpg}},
+		}
+		Expect(k8sClient.Create(ctx, g)).To(Succeed())
+
+		recorder := events.NewFakeRecorder(10)
+		r := &GiteaReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: recorder}
+		res, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.RequeueAfter).To(Equal(time.Minute))
+		Expect(recorder.Events).To(Receive(ContainSubstring(reasonPostgresOperatorMissing)))
+
+		g = mustGetGitea(ctx, key)
+		Expect(g.Status.Ready).To(BeFalse())
+		for _, t := range []string{conditionReady, conditionDatabaseReady} {
+			c := meta.FindStatusCondition(g.Status.Conditions, t)
+			Expect(c).NotTo(BeNil(), t)
+			Expect(c.Reason).To(Equal(reasonPostgresOperatorMissing), t)
+		}
 	})
 
 	// A Gitea being deleted is cleaned up without waiting on, or
