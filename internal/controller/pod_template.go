@@ -20,9 +20,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"strconv"
 
 	corev1 "k8s.io/api/core/v1"
+
+	hyperv1 "hyperspike.io/gitea-operator/api/v1"
 )
 
 // templateHashKey is a pod template annotation holding a hash of the template
@@ -107,6 +110,34 @@ func applyRestricted(pod *corev1.PodSpec, openShift bool) {
 				AllowPrivilegeEscalation: new(false),
 				ReadOnlyRootFilesystem:   new(true),
 				Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{dropAll}},
+			}
+		}
+	}
+}
+
+// applyPodOptions copies the Gitea spec's pod metadata, image pull Secrets and
+// container resources onto the forge pod template. selector is the labels the
+// StatefulSet selects the pod by; they win over spec.podLabels. It runs
+// before the config and template hashes are recorded, so those win over
+// spec.podAnnotations.
+func applyPodOptions(gitea *hyperv1.Gitea, t *corev1.PodTemplateSpec, selector map[string]string) {
+	t.Labels = maps.Clone(gitea.Spec.PodLabels)
+	if t.Labels == nil {
+		t.Labels = map[string]string{}
+	}
+	maps.Copy(t.Labels, selector)
+	t.Annotations = maps.Clone(gitea.Spec.PodAnnotations)
+	t.Spec.ImagePullSecrets = gitea.Spec.ImagePullSecrets
+	for _, list := range [][]corev1.Container{t.Spec.InitContainers, t.Spec.Containers} {
+		for i := range list {
+			// The forge's binary runs in the forge container and migrate;
+			// every other container runs anvil's image.
+			res := gitea.Spec.AnvilResources
+			if list[i].Name == Gitea || list[i].Name == migrateContainer {
+				res = gitea.Spec.Resources
+			}
+			if res != nil {
+				list[i].Resources = *res.DeepCopy()
 			}
 		}
 	}

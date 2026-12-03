@@ -80,6 +80,56 @@ type GiteaSpec struct {
 	// +optional
 	Affinity *corev1.Affinity `json:"affinity,omitempty"`
 
+	// topologySpreadConstraints for the Gitea pod. Its labelSelector can
+	// match app.kubernetes.io/instance=<name>, which every Gitea pod has.
+	// +listType=atomic
+	// +optional
+	TopologySpreadConstraints []corev1.TopologySpreadConstraint `json:"topologySpreadConstraints,omitempty"`
+
+	// priorityClassName is the PriorityClass of the Gitea pod.
+	// +kubebuilder:validation:MaxLength=253
+	// +optional
+	PriorityClassName string `json:"priorityClassName,omitempty"`
+
+	// resources for the forge container, and for the migrate init container
+	// that runs the forge's binary. Unset, the containers have no requests
+	// or limits.
+	// +kubebuilder:validation:XValidation:rule="!has(self.claims)",message="resource claims are not supported"
+	// +optional
+	Resources *corev1.ResourceRequirements `json:"resources,omitempty"`
+
+	// anvilResources for the anvil sidecar and the init containers that run
+	// anvil's image. Unset, they have no requests or limits.
+	// +kubebuilder:validation:XValidation:rule="!has(self.claims)",message="resource claims are not supported"
+	// +optional
+	AnvilResources *corev1.ResourceRequirements `json:"anvilResources,omitempty"`
+
+	// podAnnotations are added to the Gitea pod. The operator's own
+	// annotations, such as hyperspike.io/config-hash, take precedence.
+	// Changing them rolls the pod.
+	// +optional
+	PodAnnotations map[string]string `json:"podAnnotations,omitempty"`
+
+	// podLabels are added to the Gitea pod. The operator's
+	// app.kubernetes.io labels, which select the pod, take precedence.
+	// Changing them rolls the pod.
+	// +optional
+	PodLabels map[string]string `json:"podLabels,omitempty"`
+
+	// imagePullSecrets name Secrets in the Gitea's namespace with
+	// credentials for pulling the forge and anvil images, e.g. from a
+	// private or mirrored registry.
+	// +listType=atomic
+	// +optional
+	ImagePullSecrets []corev1.LocalObjectReference `json:"imagePullSecrets,omitempty"`
+
+	// serviceAccountAnnotations are added to Gitea's ServiceAccount, e.g. to
+	// bind a workload identity on GKE or AKS. Keys under hyperspike.io/ are
+	// ignored, as is eks.amazonaws.com/role-arn while objectStorage uses irsa
+	// or podIdentity; the operator sets those.
+	// +optional
+	ServiceAccountAnnotations map[string]string `json:"serviceAccountAnnotations,omitempty"`
+
 	// rootless runs Gitea from the rootless image variant (spec.image with a
 	// "-rootless" tag suffix) with every container as UID 1000, no added
 	// capabilities and a read-only root filesystem, so the pod meets the
@@ -277,6 +327,14 @@ type PostgresSpec struct {
 	// +kubebuilder:validation:Enum=zalando;cnpg
 	// +optional
 	Provider string `json:"provider,omitempty"`
+
+	// resources for each Postgres instance. Unset, an instance requests 10m
+	// CPU and 128Mi memory and is limited to 1500m CPU and 1280Mi memory.
+	// The zalando provider takes cpu, memory and hugepages only. Changing
+	// them rolls the database's pods.
+	// +kubebuilder:validation:XValidation:rule="!has(self.claims)",message="resource claims are not supported"
+	// +optional
+	Resources *corev1.ResourceRequirements `json:"resources,omitempty"`
 }
 
 // +kubebuilder:validation:XValidation:rule="!has(self.credentials) || self.credentials == 'accessKey' || self.type == 's3'",message="irsa and podIdentity need type s3"

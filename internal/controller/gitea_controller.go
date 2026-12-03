@@ -63,7 +63,6 @@ import (
 	netv1 "k8s.io/api/networking/v1"
 	policyv1 "k8s.io/api/policy/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
-	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 	gwv1a2 "sigs.k8s.io/gateway-api/apis/v1alpha2"
@@ -468,16 +467,7 @@ func (r *GiteaReconciler) upsertCNPG(ctx context.Context, gitea *hyperv1.Gitea) 
 					Owner:    gitea.Name,
 				},
 			},
-			Resources: corev1.ResourceRequirements{
-				Requests: corev1.ResourceList{
-					corev1.ResourceCPU:    resource.MustParse("10m"),
-					corev1.ResourceMemory: resource.MustParse("128Mi"),
-				},
-				Limits: corev1.ResourceList{
-					corev1.ResourceCPU:    resource.MustParse("1500m"),
-					corev1.ResourceMemory: resource.MustParse("1280Mi"),
-				},
-			},
+			Resources: postgresResources(gitea),
 		},
 	}
 
@@ -497,14 +487,24 @@ func (r *GiteaReconciler) upsertCNPG(ctx context.Context, gitea *hyperv1.Gitea) 
 	} else if err != nil {
 		return err
 	}
+	changed := false
 	// CNPG grows its PVCs when storage.size grows and the StorageClass allows
 	// expansion.
 	if size, grow := growSize(r.Recorder, gitea, "database", existing.Spec.StorageConfiguration.Size, databaseSize(gitea)); grow {
 		existing.Spec.StorageConfiguration.Size = size
-		if err := r.Update(ctx, existing); err != nil {
-			logger.Error(err, "failed to grow CNPG cluster storage")
-			return err
-		}
+		changed = true
+	}
+	// CNPG rolls the instances onto new resources, replicas first.
+	if !equality.Semantic.DeepEqual(existing.Spec.Resources, cnpg.Spec.Resources) {
+		existing.Spec.Resources = cnpg.Spec.Resources
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	if err := r.Update(ctx, existing); err != nil {
+		logger.Error(err, "failed to update CNPG cluster")
+		return err
 	}
 	return nil
 }
@@ -531,16 +531,7 @@ func (r *GiteaReconciler) upsertPG(ctx context.Context, gitea *hyperv1.Gitea) er
 				Size: sizeString(databaseSize(gitea)),
 			},
 			NumberOfInstances: int32(2),
-			Resources: &zalandov1.Resources{
-				ResourceRequests: zalandov1.ResourceDescription{
-					CPU:    new("10m"),
-					Memory: new("128Mi"),
-				},
-				ResourceLimits: zalandov1.ResourceDescription{
-					CPU:    new("1500m"),
-					Memory: new("1280Mi"),
-				},
-			},
+			Resources:         zalandoResources(postgresResources(gitea)),
 			Users: map[string]zalandov1.UserFlags{
 				gitea.Name: {
 					"superuser",
@@ -618,14 +609,24 @@ func (r *GiteaReconciler) upsertPG(ctx context.Context, gitea *hyperv1.Gitea) er
 	} else if err != nil {
 		return err
 	}
+	changed := false
 	// The Zalando operator grows its PVCs when volume.size grows and the
 	// StorageClass allows expansion.
 	if size, grow := growSize(r.Recorder, gitea, "database", existing.Spec.Size, databaseSize(gitea)); grow {
 		existing.Spec.Size = size
-		if err := r.Update(ctx, existing); err != nil {
-			logger.Error(err, "failed to grow postgres volume")
-			return err
-		}
+		changed = true
+	}
+	// The Zalando operator rolls the instances onto new resources.
+	if !equality.Semantic.DeepEqual(existing.Spec.Resources, pg.Spec.Resources) {
+		existing.Spec.Resources = pg.Spec.Resources
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	if err := r.Update(ctx, existing); err != nil {
+		logger.Error(err, "failed to update postgres")
+		return err
 	}
 	return nil
 }
@@ -977,28 +978,55 @@ func (r *GiteaReconciler) upsertCertificate(ctx context.Context, gitea *hyperv1.
 
 func (r *GiteaReconciler) upsertGiteaSa(ctx context.Context, gitea *hyperv1.Gitea) error {
 	logger := log.FromContext(ctx)
-	sa := &corev1.ServiceAccount{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      gitea.Name,
-			Namespace: gitea.Namespace,
-			Labels:    labels(gitea.Name),
-		},
-	}
-	if err := controllerutil.SetControllerReference(gitea, sa, r.Scheme); err != nil {
-		return err
-	}
+	sa := &corev1.ServiceAccount{}
 	err := r.Get(ctx, types.NamespacedName{Name: gitea.Name, Namespace: gitea.Namespace}, sa)
-	if err != nil && errors.IsNotFound(err) {
+	if errors.IsNotFound(err) {
+		sa = &corev1.ServiceAccount{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      gitea.Name,
+				Namespace: gitea.Namespace,
+				Labels:    labels(gitea.Name),
+			},
+		}
+		applyManagedAnnotations(sa, saAnnotations(gitea))
+		if err := controllerutil.SetControllerReference(gitea, sa, r.Scheme); err != nil {
+			return err
+		}
 		r.Recorder.Eventf(gitea, nil, corev1.EventTypeNormal, "Creating",
 			"ServiceAccountCreate", "ServiceAccount %s is being created", gitea.Name)
 		if err := r.Create(ctx, sa); err != nil {
 			logger.Error(err, "failed to create serviceaccount")
 			return err
 		}
-	} else {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
-	return nil
+	before := maps.Clone(sa.Annotations)
+	applyManagedAnnotations(sa, saAnnotations(gitea))
+	if maps.Equal(before, sa.Annotations) {
+		return nil
+	}
+	return r.Update(ctx, sa)
+}
+
+// saAnnotations are the spec.serviceAccountAnnotations the operator puts on
+// Gitea's ServiceAccount: those under hyperspike.io/ are the operator's, as
+// is the IRSA role annotation while object storage binds a role.
+func saAnnotations(gitea *hyperv1.Gitea) map[string]string {
+	want := map[string]string{}
+	for k, v := range gitea.Spec.ServiceAccountAnnotations {
+		if strings.HasPrefix(k, "hyperspike.io/") {
+			continue
+		}
+		if k == irsaRoleAnnotation && gitea.Spec.ObjectStorage != nil &&
+			objectCredentials(gitea) != credentialsAccessKey {
+			continue
+		}
+		want[k] = v
+	}
+	return want
 }
 
 // giteaRoleRules are the permissions the anvil sidecar needs: it reads Auths
@@ -2022,11 +2050,15 @@ func (r *GiteaReconciler) upsertGiteaSts(ctx context.Context, gitea *hyperv1.Git
 		}
 		addRestoreContainer(gitea, &sts.Spec.Template.Spec, src)
 	}
+	applyPodOptions(gitea, &sts.Spec.Template, labels(gitea.Name))
 	if gitea.Spec.Rootless {
 		applyRestricted(&sts.Spec.Template.Spec, r.OpenShift)
 	}
 	if cfgHash != "" {
-		sts.Spec.Template.Annotations = map[string]string{configHashKey: cfgHash}
+		if sts.Spec.Template.Annotations == nil {
+			sts.Spec.Template.Annotations = map[string]string{}
+		}
+		sts.Spec.Template.Annotations[configHashKey] = cfgHash
 	}
 	if err := setTemplateHash(&sts.Spec.Template); err != nil {
 		return err

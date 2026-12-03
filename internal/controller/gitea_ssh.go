@@ -236,4 +236,6 @@ func applyScheduling(gitea *hyperv1.Gitea, pod *corev1.PodSpec) {
 	pod.NodeSelector = gitea.Spec.NodeSelector
 	pod.Tolerations = gitea.Spec.Tolerations
 	pod.Affinity = gitea.Spec.Affinity
+	pod.TopologySpreadConstraints = gitea.Spec.TopologySpreadConstraints
+	pod.PriorityClassName = gitea.Spec.PriorityClassName
 }

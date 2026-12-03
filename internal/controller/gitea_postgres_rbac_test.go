@@ -22,8 +22,10 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	zalandov1 "github.com/zalando/postgres-operator/pkg/apis/acid.zalan.do/v1"
+	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
@@ -100,5 +102,41 @@ var _ = Describe("Postgres pod RBAC", func() {
 		cleanup(ctx, &zalandov1.Postgresql{ObjectMeta: metav1.ObjectMeta{Name: pgKey.Name, Namespace: DEFAULT}})
 		Expect(r.upsertPG(ctx, gitea)).To(Succeed())
 		Expect(k8sClient.Get(ctx, pgKey, &zalandov1.Postgresql{})).To(Succeed())
+	})
+
+	It("keeps the default resources until spec.postgres.resources is set, then applies them", func() {
+		Expect(r.upsertPG(ctx, gitea)).To(Succeed())
+		pg := &zalandov1.Postgresql{}
+		Expect(k8sClient.Get(ctx, pgKey, pg)).To(Succeed())
+		Expect(pg.Spec.Resources.ResourceLimits.Memory).To(HaveValue(Equal("1280Mi")))
+		rv := pg.ResourceVersion
+		Expect(r.upsertPG(ctx, gitea)).To(Succeed())
+		Expect(k8sClient.Get(ctx, pgKey, pg)).To(Succeed())
+		Expect(pg.ResourceVersion).To(Equal(rv), "a second reconcile should not update")
+
+		gitea.Spec.Postgres.Resources = &corev1.ResourceRequirements{
+			Requests: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("1Gi")},
+			Limits:   corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("4Gi")},
+		}
+		Expect(r.upsertPG(ctx, gitea)).To(Succeed())
+		Expect(k8sClient.Get(ctx, pgKey, pg)).To(Succeed())
+		Expect(pg.Spec.Resources.ResourceRequests.Memory).To(HaveValue(Equal("1Gi")))
+		Expect(pg.Spec.Resources.ResourceLimits.Memory).To(HaveValue(Equal("4Gi")))
+		Expect(pg.Spec.Resources.ResourceLimits.CPU).To(BeNil())
+		rv = pg.ResourceVersion
+		Expect(r.upsertPG(ctx, gitea)).To(Succeed())
+		Expect(k8sClient.Get(ctx, pgKey, pg)).To(Succeed())
+		Expect(pg.ResourceVersion).To(Equal(rv), "a second reconcile should not update")
+	})
+
+	It("gives CNPG spec.postgres.resources, or the defaults", func() {
+		def := postgresResources(gitea)
+		Expect(def.Limits.Memory().String()).To(Equal("1280Mi"))
+		gitea.Spec.Postgres.Resources = &corev1.ResourceRequirements{
+			Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("4Gi")},
+		}
+		got := postgresResources(gitea)
+		Expect(got.Limits.Memory().String()).To(Equal("4Gi"))
+		Expect(got.Requests).To(BeEmpty())
 	})
 })
