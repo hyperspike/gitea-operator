@@ -56,10 +56,11 @@ func (backend) ApplyConfig(path string, settings []string) error {
 }
 
 func (backend) EnsureAdmin(ctx context.Context, username, password string) error {
-	// CreateUser reads the [service] settings (default visibility, allowed
-	// email domains), and SetPassword reads [security] PASSWORD_HASH_ALGO:
-	// without it the password would get the legacy default hash. Load them
-	// as "forgejo admin user create" and "change-password" do.
+	// SetPassword hashes with [security] PASSWORD_HASH_ALGO, which only
+	// LoadCommonSettings reads, and CreateUser reads the [service] settings
+	// (default visibility, allowed email domains) LoadSettings reads. Load
+	// both, as "forgejo admin user create" and "change-password" do.
+	setting.LoadCommonSettings()
 	setting.LoadSettings()
 	u := &user.User{}
 	// Only the columns the password reset needs, rather than the whole

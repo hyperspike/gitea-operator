@@ -49,6 +49,19 @@ jobs:
     - name: Test
       run: make test
 
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions/setup-go@v7
+      with:
+        go-version: 1.27
+    # testcontainers-go starts Postgres and each forge's rootless image on
+    # the runner's Docker daemon; the forge migrates the database and the
+    # backend runs against it.
+    - name: Run integration tests
+      run: make test-integration
+
   lint:
     name: lint (${{ matrix.module }})
     runs-on: ubuntu-latest

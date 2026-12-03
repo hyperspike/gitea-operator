@@ -81,7 +81,9 @@ Controller tests are Ginkgo/Gomega specs run against envtest from a single
 on demand by the Makefile.
 
 For anvil: `cd anvil && make test`, `make build` (both backends), `make
-lint`. The Forgejo backend needs `make forgejo-src` (a clone of Forgejo at
+lint`. `make test-integration` (needs Docker) runs each backend against
+Postgres migrated by its forge's rootless image; `GITEA_IMAGE` and
+`FORGEJO_IMAGE` pick another release to check schema compatibility. The Forgejo backend needs `make forgejo-src` (a clone of Forgejo at
 `FORGEJO_VERSION` that `backends/forgejo/go.mod` replaces `forgejo.org` with);
 the vet/lint targets fetch it themselves. `make check-forgejo` checks it
 matches the Forgejo image in `../gitea.yaml`. The anvil modules use the root
