@@ -31,7 +31,9 @@ spec:
     name: v1
     schema:
       openAPIV3Schema:
-        description: Org is the Schema for the orgs API
+        description: |-
+          Org is an organization in a Gitea instance, with its teams, webhooks and
+          Actions settings. Deleting it deletes the organization.
         properties:
           apiVersion:
             description: |-

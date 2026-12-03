@@ -27,8 +27,11 @@ jobs:
       # envtest specs and unit tests; excludes test/e2e and test/integration.
       - name: Run unit tests
         run: make test
+      - name: Regenerate the API reference
+        run: make api-docs
       # make test regenerates CRDs, RBAC and deepcopy code and formats the
-      # tree; fail if that changed anything that wasn't committed.
+      # tree, and make api-docs docs/reference/api.md; fail if that changed
+      # anything that wasn't committed.
       - name: Check generated files are committed
         run: git diff --exit-code
 

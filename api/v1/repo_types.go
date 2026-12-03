@@ -21,7 +21,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// RepoSpec defines the desired state of Repo
+// RepoSpec is the desired state of a repository and its settings.
 type RepoSpec struct {
 	// name is the repository's name in Gitea. It defaults to metadata.name,
 	// so metadata.name can be unique in the namespace (for example
@@ -55,22 +55,30 @@ type RepoSpec struct {
 	// template makes the repository a template.
 	// +optional
 	Template bool `json:"template,omitempty"`
-	// gitignores to use
+	// gitignores are the .gitignore templates to create the repository with,
+	// comma-separated, such as Go. Only read when the repository is created
+	// with auto_init.
 	// +optional
 	Gitignores string `json:"gitignores,omitempty"`
-	// license to use
+	// license is the license template to create the repository with, such
+	// as Apache-2.0. Only read when the repository is created with
+	// auto_init.
 	// +optional
 	License string `json:"license,omitempty"`
-	// readme of the repository to create
+	// readme is the README template to create the repository with, such as
+	// Default. Only read when the repository is created with auto_init.
 	// +optional
 	Readme string `json:"readme,omitempty"`
-	// default_branch of the repository (used when initializes and in template)
+	// default_branch is the branch the repository is created with. Only read
+	// when the repository is created.
 	// +optional
 	DefaultBranch string `json:"default_branch,omitempty"`
-	// trust_model of the repository
+	// trust_model decides which signed commits the forge shows as verified:
+	// default, collaborator, committer or collaboratorcommitter. Only read
+	// when the repository is created.
 	// +optional
 	TrustModel string `json:"trust_model,omitempty"`
-	// push_mirror settings
+	// push_mirror pushes the repository to another remote.
 	// +optional
 	Mirror *MirrorSpec `json:"push_mirror,omitempty"`
 
@@ -153,19 +161,20 @@ type MirrorSpec struct {
 	// enable is not read: a push mirror is set up whenever remote_url is set.
 	// +optional
 	Enable bool `json:"enable,omitempty"`
-	// interval for mirroring the repository
+	// interval between pushes, as a duration such as 8h0m0s.
 	// +optional
 	Interval string `json:"interval,omitempty"`
 	// remote_url the mirror pushes to.
 	// +optional
 	RemoteURL string `json:"remote_url,omitempty"`
-	// sync_on_commit indicates whether to sync on every commit
+	// sync_on_commit also pushes after every commit.
 	// +optional
 	SyncOnCommit bool `json:"sync_on_commit,omitempty"`
-	// user_name for authentication
+	// user_name to authenticate to remote_url with.
 	// +optional
 	UserName string `json:"user_name,omitempty"`
-	// password for authentication
+	// password, or token, to authenticate to remote_url with. It is stored
+	// in the Repo.
 	// +optional
 	Password string `json:"password,omitempty"`
 }
@@ -352,7 +361,7 @@ type RepoManagedStatus struct {
 	Labels []string `json:"labels,omitempty"`
 }
 
-// RepoStatus defines the observed state of Repo
+// RepoStatus is the observed state of a Repo.
 type RepoStatus struct {
 	// provisioned is true once the repository exists in the forge.
 	// It is deprecated in favour of the Ready condition: it is still set,
@@ -383,7 +392,8 @@ type RepoStatus struct {
 // +kubebuilder:subresource:status
 // +kubebuilder:validation:XValidation:rule="(has(self.spec) && has(self.spec.name) && self.spec.name != '' ? self.spec.name : self.metadata.name) == (has(oldSelf.spec) && has(oldSelf.spec.name) && oldSelf.spec.name != '' ? oldSelf.spec.name : oldSelf.metadata.name)",message="the Gitea name (spec.name, or metadata.name when unset) is immutable"
 
-// Repo is the Schema for the repoes API
+// Repo is a repository owned by a User or Org. Deleting it deletes the
+// repository.
 // +kubebuilder:printcolumn:name="Ready",type="string",JSONPath=`.status.conditions[?(@.type=="Ready")].status`
 // +kubebuilder:printcolumn:name="Reason",type="string",priority=1,JSONPath=`.status.conditions[?(@.type=="Ready")].reason`
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp"
@@ -403,7 +413,7 @@ type Repo struct {
 
 // +kubebuilder:object:root=true
 
-// RepoList contains a list of Repo
+// RepoList is a list of Repos.
 type RepoList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`

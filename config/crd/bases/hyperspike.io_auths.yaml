@@ -28,7 +28,10 @@ spec:
     name: v1
     schema:
       openAPIV3Schema:
-        description: Auth is the Schema for the auths API
+        description: |-
+          Auth is an OpenID Connect login source in a Gitea instance. The anvil
+          sidecar in the instance's pod writes it into the forge's database, so it
+          must be in the Gitea's namespace. Deleting it deletes the login source.
         properties:
           apiVersion:
             description: |-
@@ -149,7 +152,9 @@ spec:
                   Auth with an empty provider is ignored.
                 type: string
               scopes:
-                description: scopes to request from the OIDC provider
+                description: |-
+                  scopes requested from the provider, e.g. openid, email, profile and
+                  the scope that adds the group claim. A change restarts the forge.
                 items:
                   type: string
                 type: array

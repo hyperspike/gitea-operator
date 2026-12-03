@@ -21,7 +21,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// UserSpec defines the desired state of User
+// UserSpec is the desired state of a forge account.
 // +kubebuilder:validation:XValidation:rule="!has(self.tokens) || size(self.tokens) == 0 || !has(self.sourceId) || self.sourceId == 0",message="tokens need the forge's own password, which a user with a sourceId doesn't sign in with"
 type UserSpec struct {
 	// email is the user's email address.
@@ -148,7 +148,7 @@ type AccessTokenStatus struct {
 	Scopes []string `json:"scopes,omitempty"`
 }
 
-// UserStatus defines the observed state of User
+// UserStatus is the observed state of a User.
 type UserStatus struct {
 	// provisioned is true once the user exists in the forge.
 	// It is deprecated in favour of the Ready condition: it is still set,
@@ -180,7 +180,8 @@ type UserStatus struct {
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 
-// User is the Schema for the users API
+// User is an account in a Gitea instance, named after the User. Deleting it
+// deletes the account.
 // +kubebuilder:printcolumn:name="Ready",type="string",JSONPath=`.status.conditions[?(@.type=="Ready")].status`
 // +kubebuilder:printcolumn:name="Reason",type="string",priority=1,JSONPath=`.status.conditions[?(@.type=="Ready")].reason`
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp"
@@ -200,7 +201,7 @@ type User struct {
 
 // +kubebuilder:object:root=true
 
-// UserList contains a list of User
+// UserList is a list of Users.
 type UserList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`

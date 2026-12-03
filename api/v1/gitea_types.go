@@ -24,7 +24,7 @@ import (
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 )
 
-// GiteaSpec defines the desired state of Gitea
+// GiteaSpec is the desired state of a Gitea or Forgejo instance.
 // +kubebuilder:validation:XValidation:rule="!has(self.gateway) || !has(self.ingress) || (!has(self.ingress.host) && !has(self.ingress.className) && !has(self.ingress.annotations))",message="ingress and gateway are mutually exclusive"
 // +kubebuilder:validation:XValidation:rule="!has(self.gateway) || !has(self.gateway.certificate) || has(self.gateway.certificate.issuer) || has(self.certIssuer)",message="gateway.certificate needs an issuer, or spec.certIssuer to default to"
 // +kubebuilder:validation:XValidation:rule="!has(self.backup) || (has(self.objectStorage) && has(self.objectStorage.type) && self.objectStorage.type in ['s3', 'gcs', 'azure'])",message="backup needs objectStorage of type s3, gcs or azure"
@@ -702,7 +702,7 @@ type IngressSpec struct {
 	ClassName string `json:"className,omitempty"`
 }
 
-// GiteaStatus defines the observed state of Gitea
+// GiteaStatus is the observed state of a Gitea instance.
 type GiteaStatus struct {
 	// conditions report the instance's state. "Ready" is True once Gitea's
 	// API answers; DatabaseReady, CacheReady and InstanceReady report the
@@ -745,7 +745,9 @@ type GiteaBackupStatus struct {
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 
-// Gitea is the Schema for the gitea API
+// Gitea is a Gitea or Forgejo instance (spec.image picks which), with its
+// database, cache, configuration, ingress or Gateway routes, TLS, object
+// storage and backups.
 // +kubebuilder:printcolumn:name="Ready",type="string",JSONPath=`.status.conditions[?(@.type=="Ready")].status`
 // +kubebuilder:printcolumn:name="Reason",type="string",priority=1,JSONPath=`.status.conditions[?(@.type=="Ready")].reason`
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp"
@@ -768,7 +770,7 @@ type Gitea struct {
 
 // +kubebuilder:object:root=true
 
-// GiteaList contains a list of Gitea
+// GiteaList is a list of Gitea instances.
 type GiteaList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`

@@ -1,0 +1,101 @@
+# Troubleshooting
+
+## Where to look
+
+1. **Conditions.** `kubectl get <kind> -o wide` shows `Ready` and its
+   reason; `kubectl describe` shows every condition. The
+   [conditions reference](reference/conditions.md) explains each reason.
+2. **Events.** Controllers emit events on transitions, so they read as a
+   history: `kubectl get events --field-selector involvedObject.name=<name>`.
+3. **The manager's log.**
+   `kubectl -n gitea-operator-system logs deploy/gitea-operator-controller-manager -c manager`.
+   With two replicas, only the leader reconciles; its log is the busy one.
+4. **The forge pod.** `kubectl logs <name>-0 -c gitea`, and anvil's with
+   `-c anvil`; init containers with `-c migrate` and the others listed by
+   `kubectl get pod <name>-0 -o jsonpath='{.spec.initContainers[*].name}'`.
+
+## The Gitea never becomes Ready
+
+Follow `Ready`'s reason:
+
+| Reason | Check |
+|--------|-------|
+| `PostgresOperatorMissing` | Install the operator for `spec.postgres.provider` (Zalando by default). |
+| `DatabaseNotReady` | `kubectl get postgresql,cluster.postgresql.cnpg.io`, and the Postgres operator's log. Pending pods usually mean no default StorageClass. |
+| `CacheNotReady` | `kubectl get valkey`, and the Valkey operator. |
+| `ConfigInvalid` | `ConfigReady`'s message names the missing Secret or key. |
+| `InstanceNotReady` | `kubectl describe pod <name>-0`: image pulls, scheduling, a failing init container. |
+| `APIUnavailable` | The forge's log. With `spec.tls`, check the Certificate `<name>` is `Ready`. |
+
+## Common problems
+
+**Pod stuck in `Init` after changing `spec.image`.** The `migrate` init
+container runs the forge's database migrations. Its log says why it fails.
+To go back, set the old image; if the migration had partly run, restore the
+backup you took before the upgrade.
+
+**`ForgeVersionSupported` is False.** The image's release is older than
+Gitea 1.20 or Forgejo 11, whose databases anvil can't drive.
+
+**`spec.config` is rejected when applied.** The message names the key and
+the field that owns it; see [keys the operator owns](gitea/configuration.md#keys-the-operator-owns).
+
+**The admin password changed back.** anvil keeps the site administrator's
+password matching `<name>-admin`. Change the Secret, not the web UI.
+
+**SSH keys or teams disappear.** `User.spec.sshkeys` and `Org.spec.teams`
+are exact: keys and teams added in the web UI that aren't in the spec are
+removed. Collaborators and topics on a `Repo` are exact while their lists
+are non-empty.
+
+**A `User`, `Org` or `Repo` won't delete.** Its finalizer deletes it in the
+forge first, and the forge refused; a Warning event says why (a user who
+owns repositories, an org that still has some). Resolve it in the forge, or
+delete the dependent `Repo`s first. If the operator isn't running,
+finalizers can't run either.
+
+**Team members missing: `MemberNotFound`.** The user doesn't exist in the
+forge yet. `User`s are applied as they're created; SSO users appear after
+their first sign-in.
+
+**`Auth` changes don't take effect.** Check `RestartPending`: the forge
+restarts to load new provider settings. If the `Auth` has no status at all,
+it's in a different namespace from the `Gitea`, or `spec.instance.name`
+doesn't match; anvil only takes `Auth`s for its own instance and namespace.
+
+**Ingress returns 502 with `spec.tls`.** Gitea serves HTTPS; the ingress
+must talk HTTPS to it. ingress-nginx is configured automatically; other
+controllers need their annotation in `spec.ingress.annotations`.
+
+**Ingress has no certificate.** The operator doesn't issue the public
+certificate for an Ingress. Add `cert-manager.io/cluster-issuer` to
+`spec.ingress.annotations`, or create the Secret `<name>-ingress-tls`.
+
+**`GatewayAPIMissing`.** Install the Gateway API CRDs; for `ssh`, the
+TCPRoute CRD too (experimental channel before v1.5).
+
+**NetworkPolicies block the ingress.** Set `spec.networkPolicy.ingressFrom`
+for any ingress class other than `nginx` or `openshift-default`, and for
+Gateways.
+
+**Volume didn't grow.** Look for `StorageNotExpandable` or
+`StorageShrinkUnsupported` events on the `Gitea`.
+
+**Runner pods fail to start.** They need privileges; check the namespace's
+Pod Security level. `userNamespaces` needs node support (Kubernetes 1.33+,
+Linux 6.3+, containerd 2.0+).
+
+**`MigrateRepo` fails on an in-cluster or private URL.** Set
+`[migrations] ALLOW_LOCALNETWORKS` (and, on Forgejo, `ALLOW_UNENCRYPTED`
+for `http://`) through `spec.config`.
+
+**Object storage or backups failing.** The operator's cloud identity is
+missing a permission, or the cloud flags are unset. Compare with the
+[object storage](object-storage/README.md) page for your cloud; the
+`Gitea`'s events carry the cloud's error.
+
+## Reporting a bug
+
+Open an [issue](https://github.com/hyperspike/gitea-operator/issues) with the
+operator version, the forge image, the resource's YAML (without Secrets),
+its `kubectl describe` output, and the manager's log around the failure.

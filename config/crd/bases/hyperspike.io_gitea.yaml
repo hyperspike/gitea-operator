@@ -40,7 +40,10 @@ spec:
     name: v1
     schema:
       openAPIV3Schema:
-        description: Gitea is the Schema for the gitea API
+        description: |-
+          Gitea is a Gitea or Forgejo instance (spec.image picks which), with its
+          database, cache, configuration, ingress or Gateway routes, TLS, object
+          storage and backups.
         properties:
           apiVersion:
             description: |-

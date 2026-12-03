@@ -1,0 +1,100 @@
+# Monitoring
+
+## Instance metrics
+
+```yaml
+spec:
+  prometheus: true
+  prometheusLabels:
+    release: kube-prometheus-stack   # whatever your Prometheus selects on
+```
+
+With the [Prometheus operator](https://prometheus-operator.dev) installed,
+`prometheus: true`:
+
+- turns on Gitea's `/metrics` endpoint (`[metrics] ENABLED`, with issue
+  counts by repository), and adds the Service `<name>-metrics` and a
+  ServiceMonitor `<name>` for it, scraping over HTTPS when `spec.tls` is set;
+- with the `zalando` provider, adds a
+  [postgres-exporter](https://github.com/prometheus-community/postgres_exporter)
+  sidecar to the database pods, the Service `<name>-db-metrics` and a
+  ServiceMonitor `<name>-db`. CloudNativePG databases aren't scraped yet;
+- with `valkey`, turns on the Valkey operator's metrics for the cache.
+
+`prometheusLabels` are added to every ServiceMonitor, so your Prometheus's
+`serviceMonitorSelector` picks them up.
+
+Gitea serves `/metrics` on its HTTP port without a token, so the endpoint is
+reachable wherever Gitea is. Block `/metrics` at your ingress or Gateway if
+the instance is public, and use `spec.networkPolicy.metricsFrom` to limit
+in-cluster scrapers. With `prometheus` set, the operator owns
+`[metrics] ENABLED` and `TOKEN`, so they can't be set through `spec.config`.
+
+## Health
+
+Each kind's `Ready` condition is the quickest signal:
+
+```sh
+kubectl get gitea,users,orgs,repoes,runners,auths -A
+kubectl get gitea -A -o wide        # adds the reason
+```
+
+[kube-state-metrics](https://github.com/kubernetes/kube-state-metrics) can
+export the conditions of custom resources with a
+[custom resource state](https://github.com/kubernetes/kube-state-metrics/blob/main/docs/metrics/extend/customresourcestate-metrics.md)
+config, for example:
+
+```yaml
+kind: CustomResourceStateMetrics
+spec:
+  resources:
+  - groupVersionKind: {group: hyperspike.io, version: v1, kind: Gitea}
+    metrics:
+    - name: gitea_condition
+      help: Gitea instance conditions
+      each:
+        type: Gauge
+        gauge:
+          path: [status, conditions]
+          labelsFromPath:
+            type: [type]
+            reason: [reason]
+          valueFrom: [status]
+```
+
+An alert on `gitea_condition{type="Ready"} == 0` for more than a few minutes
+catches an instance that's down or stuck. Backups can be watched the same
+way through `Backup` `status.phase`, or the `Gitea`'s
+`status.backup.lastSuccessfulTime`.
+
+## The operator's metrics
+
+The manager serves controller-runtime metrics (reconcile counts, errors and
+durations, work queue depth) over HTTPS on port 8443 of the Service
+`gitea-operator-controller-manager-metrics-service`. Only callers the API
+server allows to `get` the `/metrics` URL can read them: bind the
+`gitea-operator-metrics-reader` ClusterRole to your Prometheus's
+ServiceAccount.
+
+With Helm, `prometheus.enabled: true` adds a ServiceMonitor for it, and
+`certManager.enabled: true` serves the endpoint with a cert-manager
+certificate that the ServiceMonitor verifies; otherwise the manager uses a
+self-signed certificate.
+
+With the bundle, the `[PROMETHEUS]` and `[CERTMANAGER]` sections of
+[`config/default/kustomization.yaml`](../../config/default/kustomization.yaml)
+do the same, and `[NETWORK-POLICY]` adds a NetworkPolicy that lets only
+namespaces labelled `metrics=enabled` reach the manager. Label Prometheus's
+namespace before turning it on, or its scrapes stop:
+
+```sh
+kubectl label namespace monitoring metrics=enabled
+```
+
+Useful series:
+
+| Metric | |
+|--------|---|
+| `controller_runtime_reconcile_errors_total{controller="gitea"}` | Failed reconciles, per controller. |
+| `controller_runtime_reconcile_time_seconds` | Reconcile duration. |
+| `workqueue_depth` | Work waiting, per controller. |

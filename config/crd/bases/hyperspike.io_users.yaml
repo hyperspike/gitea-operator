@@ -28,7 +28,9 @@ spec:
     name: v1
     schema:
       openAPIV3Schema:
-        description: User is the Schema for the users API
+        description: |-
+          User is an account in a Gitea instance, named after the User. Deleting it
+          deletes the account.
         properties:
           apiVersion:
             description: |-
