@@ -1,0 +1,26 @@
+# The manager serves nothing but metrics (no webhooks), so it accepts
+# traffic only to the metrics port, and only from namespaces labelled
+# metrics=enabled: label the namespace Prometheus runs in. Kubelet health
+# probes come from the node and aren't affected.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  labels:
+    app.kubernetes.io/name: gitea-operator
+    app.kubernetes.io/managed-by: kustomize
+  name: allow-metrics-traffic
+  namespace: system
+spec:
+  podSelector:
+    matchLabels:
+      control-plane: controller-manager
+  policyTypes:
+  - Ingress
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          metrics: enabled
+    ports:
+    - port: 8443
+      protocol: TCP

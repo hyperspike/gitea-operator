@@ -276,6 +276,26 @@ When the watch is restricted, the `cert-manager` namespace is always included,
 since the operator reads cert-manager's pods from there. The flag takes
 precedence over the environment variable.
 
+### Operator metrics
+
+The manager serves its metrics over HTTPS on port 8443 of the
+`gitea-operator-controller-manager-metrics-service` Service. Only callers
+that the API server lets `get` the `/metrics` URL can read them: bind the
+`gitea-operator-metrics-reader` ClusterRole to your Prometheus's ServiceAccount.
+A NetworkPolicy lets only namespaces labelled `metrics=enabled` reach the
+manager, so label the namespace Prometheus runs in:
+
+```sh
+kubectl label namespace monitoring metrics=enabled
+```
+
+By default the endpoint uses a self-signed certificate. To use one from
+cert-manager instead, pass `--metrics-cert-path` with a directory holding
+`tls.crt` and `tls.key` (for example a mounted Certificate Secret). The
+`[CERTMANAGER]` and `[PROMETHEUS]` sections of
+[`config/default/kustomization.yaml`](config/default/kustomization.yaml) set
+this up, along with a ServiceMonitor that verifies the certificate.
+
 ### Verifying images
 
 Release images are signed with cosign:

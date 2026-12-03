@@ -1,2 +1,9 @@
 resources:
 - monitor.yaml
+
+# [CERTMANAGER] With config/certmanager enabled, verify the metrics endpoint's
+# certificate instead of skipping verification.
+#patches:
+#- path: monitor_tls_patch.yaml
+#  target:
+#    kind: ServiceMonitor

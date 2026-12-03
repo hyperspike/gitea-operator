@@ -17,7 +17,8 @@ spec:
       # metrics-reader ClusterRole to Prometheus's ServiceAccount.
       bearerTokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
       tlsConfig:
-        # The manager serves a self-signed certificate.
+        # The manager serves a self-signed certificate unless config/certmanager
+        # is enabled; see monitor_tls_patch.yaml.
         insecureSkipVerify: true
   selector:
     matchLabels:

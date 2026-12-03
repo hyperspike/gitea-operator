@@ -1,0 +1,12 @@
+# A self-signed issuer for the operator's own certificates. Replace it with
+# your CA's Issuer to have scrapers trust that CA instead.
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  labels:
+    app.kubernetes.io/name: gitea-operator
+    app.kubernetes.io/managed-by: kustomize
+  name: selfsigned-issuer
+  namespace: system
+spec:
+  selfSigned: {}
