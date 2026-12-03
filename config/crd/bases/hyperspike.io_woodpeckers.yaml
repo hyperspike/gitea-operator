@@ -1,0 +1,418 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: woodpeckers.hyperspike.io
+spec:
+  group: hyperspike.io
+  names:
+    kind: Woodpecker
+    listKind: WoodpeckerList
+    plural: woodpeckers
+    singular: woodpecker
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    - jsonPath: .status.url
+      name: URL
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Ready")].reason
+      name: Reason
+      priority: 1
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          Woodpecker is a Woodpecker CI server signed in to and building a Gitea,
+          or one of its Orgs, with its database on the Gitea's Postgres cluster.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: spec is the desired state of the Woodpecker server.
+            properties:
+              admins:
+                description: |-
+                  admins are forge logins that are made Woodpecker admins when they
+                  sign in. Woodpecker only grants admin this way; removing a login
+                  doesn't take it away.
+                items:
+                  maxLength: 255
+                  minLength: 1
+                  type: string
+                maxItems: 64
+                type: array
+                x-kubernetes-list-type: set
+              image:
+                description: |-
+                  image of the Woodpecker server. Defaults to the release the operator
+                  is tested with.
+                maxLength: 1024
+                type: string
+              ingress:
+                description: |-
+                  ingress exposes the server's web UI and API at url's host. Unset, no
+                  Ingress is created; expose the <name> Service's http port yourself.
+                properties:
+                  annotations:
+                    additionalProperties:
+                      type: string
+                    description: annotations added to the Ingress.
+                    type: object
+                  certificate:
+                    description: |-
+                      certificate requests a cert-manager Certificate for url's host into
+                      the Secret <name>-ingress-tls, which the Ingress serves when url is
+                      https. Unset, that Secret is yours to provide, for example through
+                      cert-manager's ingress-shim annotations. The issuer defaults to the
+                      Gitea's.
+                    properties:
+                      issuer:
+                        description: |-
+                          issuer is the name of the cert-manager Issuer or ClusterIssuer.
+                          Defaults to spec.certIssuer.
+                        type: string
+                      issuerKind:
+                        description: issuerKind is ClusterIssuer or Issuer. Defaults
+                          to spec.certIssuerType.
+                        enum:
+                        - ClusterIssuer
+                        - Issuer
+                        type: string
+                    type: object
+                  className:
+                    description: |-
+                      className is the IngressClass that serves the Ingress. Defaults to
+                      "nginx".
+                    maxLength: 253
+                    type: string
+                type: object
+              instance:
+                description: |-
+                  instance is the Gitea whose users sign in to Woodpecker and whose
+                  repositories it builds. It must be one the operator deploys, with the
+                  cnpg Postgres provider: Woodpecker's database lives on its cluster.
+                properties:
+                  connection:
+                    description: |-
+                      connection reaches a Gitea or Forgejo the operator doesn't deploy,
+                      such as one outside the cluster, through its API with an admin
+                      token. The operator manages users, orgs, repositories and runners in
+                      it as in its own; features that run inside the forge's pod, such as
+                      Auth login sources and backups, aren't available.
+                    properties:
+                      caSecretRef:
+                        description: |-
+                          caSecretRef is the key of a Secret holding the PEM CA certificates
+                          that signed the forge's certificate, when they aren't publicly
+                          trusted.
+                        properties:
+                          key:
+                            description: The key of the secret to select from.  Must
+                              be a valid secret key.
+                            type: string
+                          name:
+                            default: ""
+                            description: |-
+                              Name of the referent.
+                              This field is effectively required, but due to backwards compatibility is
+                              allowed to be empty. Instances of this type with an empty value here are
+                              almost certainly wrong.
+                              More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                            type: string
+                          optional:
+                            description: Specify whether the Secret or its key must
+                              be defined
+                            type: boolean
+                        required:
+                        - key
+                        type: object
+                        x-kubernetes-map-type: atomic
+                      tokenSecretRef:
+                        description: |-
+                          tokenSecretRef is the key of a Secret holding an access token of a
+                          site administrator, with the write:admin, write:organization,
+                          write:repository and write:user scopes (all, to manage everything the
+                          operator can). A change applies on the next reconcile, so it can be
+                          rotated in place.
+                        properties:
+                          key:
+                            description: The key of the secret to select from.  Must
+                              be a valid secret key.
+                            type: string
+                          name:
+                            default: ""
+                            description: |-
+                              Name of the referent.
+                              This field is effectively required, but due to backwards compatibility is
+                              allowed to be empty. Instances of this type with an empty value here are
+                              almost certainly wrong.
+                              More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                            type: string
+                          optional:
+                            description: Specify whether the Secret or its key must
+                              be defined
+                            type: boolean
+                        required:
+                        - key
+                        type: object
+                        x-kubernetes-map-type: atomic
+                      url:
+                        description: |-
+                          url of the forge's web root, such as https://git.example.com, as the
+                          operator reaches it.
+                        maxLength: 2048
+                        minLength: 1
+                        pattern: ^https?://
+                        type: string
+                    required:
+                    - tokenSecretRef
+                    - url
+                    type: object
+                  labels:
+                    additionalProperties:
+                      type: string
+                    description: labels is not read.
+                    type: object
+                  name:
+                    description: name of the Gitea. Required unless connection is
+                      set.
+                    maxLength: 253
+                    type: string
+                  namespace:
+                    description: namespace of the Gitea. Defaults to the referring
+                      object's namespace.
+                    maxLength: 63
+                    type: string
+                type: object
+                x-kubernetes-validations:
+                - message: Woodpecker needs a Gitea the operator deploys
+                  rule: '!has(self.connection)'
+                - message: instance needs a name
+                  rule: has(self.name) && size(self.name) > 0
+                - message: set either name and namespace, or connection
+                  rule: '!has(self.connection) || ((!has(self.name) || size(self.name)
+                    == 0) && !has(self.namespace))'
+              open:
+                description: |-
+                  open lets any forge user sign in and register, or with org, any of
+                  its members. Closed, only users who already signed in and admins can.
+                type: boolean
+              org:
+                description: |-
+                  org limits Woodpecker to one Org: only its members can sign in, and
+                  only its repositories can be activated. Woodpecker runs on the org's
+                  Gitea, which must meet instance's requirements.
+                properties:
+                  labels:
+                    additionalProperties:
+                      type: string
+                    description: labels is not read.
+                    type: object
+                  name:
+                    description: name of the Org.
+                    type: string
+                  namespace:
+                    description: namespace of the Org. Defaults to the referring object's
+                      namespace.
+                    type: string
+                required:
+                - name
+                type: object
+              resources:
+                description: resources for the server container.
+                properties:
+                  claims:
+                    description: |-
+                      Claims lists the names of resources, defined in spec.resourceClaims,
+                      that are used by this container.
+
+                      This field depends on the
+                      DynamicResourceAllocation feature gate.
+
+                      This field is immutable. It can only be set for containers.
+                    items:
+                      description: ResourceClaim references one entry in PodSpec.ResourceClaims.
+                      properties:
+                        name:
+                          description: |-
+                            Name must match the name of one entry in pod.spec.resourceClaims of
+                            the Pod where this field is used. It makes that resource available
+                            inside a container.
+                          type: string
+                        request:
+                          description: |-
+                            Request is the name chosen for a request in the referenced claim.
+                            If empty, everything from the claim is made available, otherwise
+                            only the result of this request.
+                          type: string
+                      required:
+                      - name
+                      type: object
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
+                  limits:
+                    additionalProperties:
+                      anyOf:
+                      - type: integer
+                      - type: string
+                      pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                      x-kubernetes-int-or-string: true
+                    description: |-
+                      Limits describes the maximum amount of compute resources allowed.
+                      More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+                    type: object
+                  requests:
+                    additionalProperties:
+                      anyOf:
+                      - type: integer
+                      - type: string
+                      pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                      x-kubernetes-int-or-string: true
+                    description: |-
+                      Requests describes the minimum amount of compute resources required.
+                      If Requests is omitted for a container, it defaults to Limits if that is explicitly specified,
+                      otherwise to an implementation-defined value. Requests cannot exceed Limits.
+                      More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+                    type: object
+                type: object
+              url:
+                description: |-
+                  url is Woodpecker's public URL, which users and the forge's webhooks
+                  reach it at, such as https://ci.example.com. The forge's OAuth2
+                  application redirects to <url>/authorize.
+                maxLength: 2048
+                minLength: 1
+                pattern: ^https?://[^/]+/?$
+                type: string
+            required:
+            - url
+            type: object
+            x-kubernetes-validations:
+            - message: set exactly one of instance and org
+              rule: has(self.instance) != has(self.org)
+          status:
+            description: status is the observed state of the Woodpecker server.
+            properties:
+              agentSecretName:
+                description: |-
+                  agentSecretName is the Secret, in the Woodpecker's namespace, whose
+                  "secret" key holds the shared secret its agents register with.
+                maxLength: 253
+                type: string
+              conditions:
+                description: |-
+                  conditions report the server's state. "Ready" is True once its
+                  OAuth2 application, database and Deployment are in place and the
+                  server is available.
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              database:
+                description: |-
+                  database is the Postgres database Woodpecker uses on the Gitea's
+                  CloudNativePG cluster.
+                maxLength: 63
+                type: string
+              grpcAddress:
+                description: grpcAddress is the in-cluster host:port agents connect
+                  to.
+                maxLength: 512
+                type: string
+              oauthApplicationID:
+                description: |-
+                  oauthApplicationID is the id of the forge's OAuth2 application the
+                  operator created for Woodpecker, which it deletes with it.
+                format: int64
+                type: integer
+              url:
+                description: url is the server's public URL.
+                maxLength: 2048
+                type: string
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

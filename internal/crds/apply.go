@@ -23,7 +23,7 @@ import (
 // every CRD in config/crd/bases; TestRBACCoversEmbeddedCRDs checks it does.
 //
 // +kubebuilder:rbac:groups=apiextensions.k8s.io,resources=customresourcedefinitions,verbs=create
-// +kubebuilder:rbac:groups=apiextensions.k8s.io,resources=customresourcedefinitions,verbs=get;patch,resourceNames=auths.hyperspike.io;backups.hyperspike.io;gitea.hyperspike.io;migraterepoes.hyperspike.io;orgs.hyperspike.io;repoes.hyperspike.io;runners.hyperspike.io;users.hyperspike.io
+// +kubebuilder:rbac:groups=apiextensions.k8s.io,resources=customresourcedefinitions,verbs=get;patch,resourceNames=auths.hyperspike.io;backups.hyperspike.io;gitea.hyperspike.io;migraterepoes.hyperspike.io;orgs.hyperspike.io;repoes.hyperspike.io;runners.hyperspike.io;users.hyperspike.io;woodpeckeragents.hyperspike.io;woodpeckers.hyperspike.io
 
 // VersionAnnotation records the operator release that last applied a CRD.
 const VersionAnnotation = "hyperspike.io/operator-version"

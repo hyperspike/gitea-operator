@@ -55,8 +55,10 @@ func CacheOptions(opts cache.Options) cache.Options {
 // ServiceAccounts, which one Gitea reconcile reads and updates several times
 // (annotations, object storage role, backup and restore grants), so a cached
 // read could return the version before the previous update and conflict.
+// Namespaces are read only for a WoodpeckerAgent's pipeline namespace, so
+// the operator needs no right to list and watch them all.
 func UncachedObjects() []client.Object {
-	return []client.Object{&corev1.Secret{}, &corev1.ConfigMap{}, &corev1.Pod{}, &corev1.ServiceAccount{}}
+	return []client.Object{&corev1.Secret{}, &corev1.ConfigMap{}, &corev1.Pod{}, &corev1.ServiceAccount{}, &corev1.Namespace{}}
 }
 
 // stripSecret replaces a Secret's data with its hash.

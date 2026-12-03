@@ -22,6 +22,10 @@ resources:
 - auth_viewer_role.yaml
 - runner_editor_role.yaml
 - runner_viewer_role.yaml
+- woodpecker_editor_role.yaml
+- woodpecker_viewer_role.yaml
+- woodpeckeragent_editor_role.yaml
+- woodpeckeragent_viewer_role.yaml
 - repo_editor_role.yaml
 - repo_viewer_role.yaml
 - org_editor_role.yaml

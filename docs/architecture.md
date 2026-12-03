@@ -16,6 +16,11 @@ operator. It has one controller per kind:
   controllers work through the forge's HTTP API, as the instance's site
   administrator, with the token the Gitea controller keeps in the
   `<name>-admin` Secret.
+- The **Woodpecker** controller deploys a Woodpecker CI server for a
+  Gitea: an OAuth2 application in the forge, a database and role on the
+  Gitea's CloudNativePG cluster, and the server's Deployment, Service and
+  Ingress. The **WoodpeckerAgent** controller runs its agents, or agents
+  for a server elsewhere.
 - The **Backup** controller picks a `Backup`'s destination and deletes the
   files of deleted ones.
 
@@ -80,7 +85,8 @@ A `Runner` creates a StatefulSet and ServiceAccount named after it, a
 ConfigMap `<runner>-config` with act_runner's configuration, and, on an
 instance the operator manages, a registration-token Secret named after it
 and, with TLS, a ConfigMap `<runner>-ca` with the instance's CA. A `User` creates `<user>-password` when the
-password Secret it names doesn't exist, and a Secret per access token.
+password Secret it names doesn't exist, and a Secret per access token. A
+`Woodpecker`'s objects are listed in [its guide](resources/woodpecker.md#what-the-operator-creates).
 
 ## Reconciling
 

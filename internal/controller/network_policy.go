@@ -133,7 +133,7 @@ func giteaNetworkPolicy(gitea *hyperv1.Gitea, operatorNamespace string) *netv1.N
 	ingress, _ := ingressPeers(gitea)
 
 	httpFrom := append([]netv1.NetworkPolicyPeer{}, ingress...)
-	httpFrom = append(httpFrom, runners)
+	httpFrom = append(httpFrom, runners, woodpeckerPeer())
 	if operatorNamespace != "" {
 		httpFrom = append(httpFrom, namespacePeer(operatorNamespace))
 	}
@@ -165,19 +165,29 @@ func giteaNetworkPolicy(gitea *hyperv1.Gitea, operatorNamespace string) *netv1.N
 	}
 }
 
+// woodpeckerPeer is the Woodpecker servers, in any namespace, which call
+// Gitea's API and keep their database on its Postgres cluster.
+func woodpeckerPeer() netv1.NetworkPolicyPeer {
+	return netv1.NetworkPolicyPeer{
+		NamespaceSelector: &metav1.LabelSelector{},
+		PodSelector:       &metav1.LabelSelector{MatchLabels: map[string]string{roleLabel: roleWoodpecker}},
+	}
+}
+
 // backendNetworkPolicy admits Gitea, the backend's own pods (replication)
 // and the operator managing it to a database or cache, plus Prometheus on
-// its metrics port.
+// its metrics port. extra are further clients.
 func backendNetworkPolicy(gitea *hyperv1.Gitea, name string, pods map[string]string,
-	operatorNamespace string, metricsPort int) *netv1.NetworkPolicy {
+	operatorNamespace string, metricsPort int, extra ...netv1.NetworkPolicyPeer) *netv1.NetworkPolicy {
 	gp := giteaPodSelector(gitea)
 	operators := operatorPeers(gitea, operatorNamespace)
-	from := make([]netv1.NetworkPolicyPeer, 0, 2+len(operators))
+	from := make([]netv1.NetworkPolicyPeer, 0, 2+len(operators)+len(extra))
 	from = append(from,
 		netv1.NetworkPolicyPeer{PodSelector: &gp},
 		netv1.NetworkPolicyPeer{PodSelector: &metav1.LabelSelector{MatchLabels: pods}},
 	)
 	from = append(from, operators...)
+	from = append(from, extra...)
 	rules := []netv1.NetworkPolicyIngressRule{{From: from}}
 	if gitea.Spec.Prometheus {
 		rules = append(rules, netv1.NetworkPolicyIngressRule{Ports: numberedPort(metricsPort), From: metricsPeers(gitea)})
@@ -210,7 +220,7 @@ func desiredNetworkPolicies(gitea *hyperv1.Gitea, operatorNamespace string) map[
 	add := func(p *netv1.NetworkPolicy) { out[p.Name] = p }
 	add(giteaNetworkPolicy(gitea, operatorNamespace))
 	pods, opNS := databasePods(gitea)
-	add(backendNetworkPolicy(gitea, gitea.Name+"-db", pods, opNS, postgresMetricsPort))
+	add(backendNetworkPolicy(gitea, gitea.Name+"-db", pods, opNS, postgresMetricsPort, woodpeckerPeer()))
 	if gitea.Spec.Valkey {
 		add(backendNetworkPolicy(gitea, gitea.Name+"-valkey", map[string]string{
 			"app.kubernetes.io/name":     "valkey",

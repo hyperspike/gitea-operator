@@ -10,6 +10,8 @@ resources:
 - bases/hyperspike.io_auths.yaml
 - bases/hyperspike.io_migraterepoes.yaml
 - bases/hyperspike.io_backups.yaml
+- bases/hyperspike.io_woodpeckers.yaml
+- bases/hyperspike.io_woodpeckeragents.yaml
 # +kubebuilder:scaffold:crdkustomizeresource
 
 patches:

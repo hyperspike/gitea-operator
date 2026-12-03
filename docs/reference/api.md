@@ -14,8 +14,8 @@ together; on a cluster, `kubectl explain gitea.spec` shows the same text.
 ## hyperspike.io/v1
 
 Package v1 contains the hyperspike.io/v1 API: Gitea and Forgejo instances,
-their backups, and the users, orgs, repositories, runners and login sources
-in them.
+their backups, the users, orgs, repositories, runners and login sources
+in them, and Woodpecker CI servers and agents for them.
 
 ### Resource Types
 - [Auth](#auth)
@@ -26,6 +26,8 @@ in them.
 - [Repo](#repo)
 - [Runner](#runner)
 - [User](#user)
+- [Woodpecker](#woodpecker)
+- [WoodpeckerAgent](#woodpeckeragent)
 
 
 
@@ -368,6 +370,7 @@ in-cluster certificate.
 _Appears in:_
 - [GatewaySpec](#gatewayspec)
 - [IngressSpec](#ingressspec)
+- [WoodpeckerIngress](#woodpeckeringress)
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
@@ -722,6 +725,7 @@ _Appears in:_
 - [OrgSpec](#orgspec)
 - [RunnerSpec](#runnerspec)
 - [UserSpec](#userspec)
+- [WoodpeckerSpec](#woodpeckerspec)
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
@@ -920,6 +924,7 @@ _Appears in:_
 - [MigrateRepoSpec](#migraterepospec)
 - [RepoSpec](#repospec)
 - [RunnerSpec](#runnerspec)
+- [WoodpeckerSpec](#woodpeckerspec)
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
@@ -1493,5 +1498,203 @@ _Appears in:_
 | `url` _string_ | url of the webhook, as in the spec. |  | MaxLength: 2048 <br />Required: \{\} <br /> |
 | `id` _integer_ | id of the hook in the forge. |  | Required: \{\} <br /> |
 | `applied` _string_ | applied identifies the spec and secret version last written to the<br />hook. It holds nothing derived from the secret. |  | MaxLength: 512 <br />Optional: \{\} <br /> |
+
+
+#### Woodpecker
+
+
+
+Woodpecker is a Woodpecker CI server signed in to and building a Gitea,
+or one of its Orgs, with its database on the Gitea's Postgres cluster.
+
+
+
+
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `apiVersion` _string_ | `hyperspike.io/v1` | | |
+| `kind` _string_ | `Woodpecker` | | |
+| `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  | Optional: \{\} <br /> |
+| `spec` _[WoodpeckerSpec](#woodpeckerspec)_ | spec is the desired state of the Woodpecker server. |  | Optional: \{\} <br /> |
+| `status` _[WoodpeckerStatus](#woodpeckerstatus)_ | status is the observed state of the Woodpecker server. |  | Optional: \{\} <br /> |
+
+
+#### WoodpeckerAgent
+
+
+
+WoodpeckerAgent is a set of Woodpecker agents that run workflows as
+Kubernetes pods, registered with a Woodpecker server.
+
+
+
+
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `apiVersion` _string_ | `hyperspike.io/v1` | | |
+| `kind` _string_ | `WoodpeckerAgent` | | |
+| `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  | Optional: \{\} <br /> |
+| `spec` _[WoodpeckerAgentSpec](#woodpeckeragentspec)_ | spec is the desired state of the agents. |  | Optional: \{\} <br /> |
+| `status` _[WoodpeckerAgentStatus](#woodpeckeragentstatus)_ | status is the observed state of the agents. |  | Optional: \{\} <br /> |
+
+
+#### WoodpeckerAgentSpec
+
+
+
+WoodpeckerAgentSpec is the desired state of a set of Woodpecker agents.
+
+
+
+_Appears in:_
+- [WoodpeckerAgent](#woodpeckeragent)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `woodpecker` _[WoodpeckerRef](#woodpeckerref)_ | woodpecker is the server, managed by the operator, to register with,<br />using its shared agent secret. |  | Optional: \{\} <br /> |
+| `server` _[WoodpeckerServer](#woodpeckerserver)_ | server is a Woodpecker server the operator doesn't manage, or one in<br />another cluster, to register with using an agent token created in its<br />admin settings. The agents only connect out to it. |  | Optional: \{\} <br /> |
+| `replicas` _integer_ | replicas is the number of agents. Defaults to 1. | 1 | Minimum: 0 <br />Optional: \{\} <br /> |
+| `image` _string_ | image of the Woodpecker agent. Defaults to the release the operator is<br />tested with. |  | MaxLength: 1024 <br />Optional: \{\} <br /> |
+| `labels` _object (keys:string, values:string)_ | labels the agents offer to workflows, which pick agents with their<br />labels section, such as cluster: b. They are added to Woodpecker's<br />defaults (platform, hostname, backend and repo). |  | MaxProperties: 64 <br />Optional: \{\} <br /> |
+| `maxWorkflows` _integer_ | maxWorkflows is the number of workflows each agent runs at once.<br />Woodpecker defaults to 1. |  | Maximum: 100 <br />Minimum: 1 <br />Optional: \{\} <br /> |
+| `pipelines` _[WoodpeckerPipelines](#woodpeckerpipelines)_ | pipelines configures the pods the agents run workflow steps in. |  | Optional: \{\} <br /> |
+| `resources` _[ResourceRequirements](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#resourcerequirements-v1-core)_ | resources for the agent container. The steps' pods are separate. |  | Optional: \{\} <br /> |
+
+
+#### WoodpeckerAgentStatus
+
+
+
+WoodpeckerAgentStatus is the observed state of Woodpecker agents.
+
+
+
+_Appears in:_
+- [WoodpeckerAgent](#woodpeckeragent)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#condition-v1-meta) array_ | conditions report the agents' state. "Ready" is True once their<br />secret, RBAC and StatefulSet are in place. |  | Optional: \{\} <br /> |
+| `server` _string_ | server is the gRPC address the agents connect to. |  | MaxLength: 512 <br />Optional: \{\} <br /> |
+
+
+#### WoodpeckerIngress
+
+
+
+WoodpeckerIngress is the Ingress for a Woodpecker server.
+
+
+
+_Appears in:_
+- [WoodpeckerSpec](#woodpeckerspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `className` _string_ | className is the IngressClass that serves the Ingress. Defaults to<br />"nginx". |  | MaxLength: 253 <br />Optional: \{\} <br /> |
+| `annotations` _object (keys:string, values:string)_ | annotations added to the Ingress. |  | Optional: \{\} <br /> |
+| `certificate` _[CertificateIssuerSpec](#certificateissuerspec)_ | certificate requests a cert-manager Certificate for url's host into<br />the Secret <name>-ingress-tls, which the Ingress serves when url is<br />https. Unset, that Secret is yours to provide, for example through<br />cert-manager's ingress-shim annotations. The issuer defaults to the<br />Gitea's. |  | Optional: \{\} <br /> |
+
+
+#### WoodpeckerPipelines
+
+
+
+WoodpeckerPipelines configures the pods workflow steps run in.
+
+
+
+_Appears in:_
+- [WoodpeckerAgentSpec](#woodpeckeragentspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `namespace` _string_ | namespace the steps' pods run in. Defaults to the agent's namespace.<br />The operator grants the agents the rights to manage pods, services,<br />claims and Secrets there. |  | MaxLength: 63 <br />Optional: \{\} <br /> |
+| `storageClassName` _string_ | storageClassName of the volume each workflow shares between its<br />steps. Empty uses the cluster's default. |  | MaxLength: 253 <br />Optional: \{\} <br /> |
+| `volumeSize` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#quantity-resource-api)_ | volumeSize of the workflow volume. Woodpecker defaults to 10G. |  | Optional: \{\} <br /> |
+| `readWriteMany` _boolean_ | readWriteMany requests ReadWriteMany workflow volumes, so steps on<br />different nodes can share them. Woodpecker defaults to true; set it to<br />false for StorageClasses that only offer ReadWriteOnce. |  | Optional: \{\} <br /> |
+
+
+#### WoodpeckerRef
+
+
+
+WoodpeckerRef refers to a Woodpecker.
+
+
+
+_Appears in:_
+- [WoodpeckerAgentSpec](#woodpeckeragentspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `name` _string_ | name of the Woodpecker. |  | MaxLength: 253 <br />MinLength: 1 <br />Required: \{\} <br /> |
+| `namespace` _string_ | namespace of the Woodpecker. Defaults to the agent's namespace. |  | MaxLength: 63 <br />Optional: \{\} <br /> |
+
+
+#### WoodpeckerServer
+
+
+
+WoodpeckerServer is a Woodpecker server's gRPC endpoint and an agent
+token for it.
+
+
+
+_Appears in:_
+- [WoodpeckerAgentSpec](#woodpeckeragentspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `address` _string_ | address is the server's gRPC host:port, such as<br />grpc.ci.example.com:443. |  | MaxLength: 512 <br />MinLength: 1 <br />Required: \{\} <br /> |
+| `tokenSecretRef` _[SecretKeySelector](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#secretkeyselector-v1-core)_ | tokenSecretRef is the key of a Secret, in the agent's namespace,<br />holding an agent token from the server's admin settings. |  | Required: \{\} <br /> |
+| `secure` _boolean_ | secure connects over TLS and verifies the server's certificate<br />against the public CAs and caSecretRef. |  | Optional: \{\} <br /> |
+| `caSecretRef` _[SecretKeySelector](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#secretkeyselector-v1-core)_ | caSecretRef is the key of a Secret, in the agent's namespace, holding<br />the PEM CA certificates that signed the server's certificate, when<br />they aren't publicly trusted. Needs secure. |  | Optional: \{\} <br /> |
+
+
+#### WoodpeckerSpec
+
+
+
+WoodpeckerSpec is the desired state of a Woodpecker CI server.
+
+
+
+_Appears in:_
+- [Woodpecker](#woodpecker)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `instance` _[InstanceType](#instancetype)_ | instance is the Gitea whose users sign in to Woodpecker and whose<br />repositories it builds. It must be one the operator deploys, with the<br />cnpg Postgres provider: Woodpecker's database lives on its cluster. |  | Optional: \{\} <br /> |
+| `org` _[OrgRef](#orgref)_ | org limits Woodpecker to one Org: only its members can sign in, and<br />only its repositories can be activated. Woodpecker runs on the org's<br />Gitea, which must meet instance's requirements. |  | Optional: \{\} <br /> |
+| `url` _string_ | url is Woodpecker's public URL, which users and the forge's webhooks<br />reach it at, such as https://ci.example.com. The forge's OAuth2<br />application redirects to <url>/authorize. |  | MaxLength: 2048 <br />MinLength: 1 <br />Pattern: `^https?://[^/]+/?$` <br />Required: \{\} <br /> |
+| `image` _string_ | image of the Woodpecker server. Defaults to the release the operator<br />is tested with. |  | MaxLength: 1024 <br />Optional: \{\} <br /> |
+| `admins` _string array_ | admins are forge logins that are made Woodpecker admins when they<br />sign in. Woodpecker only grants admin this way; removing a login<br />doesn't take it away. |  | MaxItems: 64 <br />items:MaxLength: 255 <br />items:MinLength: 1 <br />Optional: \{\} <br /> |
+| `open` _boolean_ | open lets any forge user sign in and register, or with org, any of<br />its members. Closed, only users who already signed in and admins can. |  | Optional: \{\} <br /> |
+| `ingress` _[WoodpeckerIngress](#woodpeckeringress)_ | ingress exposes the server's web UI and API at url's host. Unset, no<br />Ingress is created; expose the <name> Service's http port yourself. |  | Optional: \{\} <br /> |
+| `resources` _[ResourceRequirements](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#resourcerequirements-v1-core)_ | resources for the server container. |  | Optional: \{\} <br /> |
+
+
+#### WoodpeckerStatus
+
+
+
+WoodpeckerStatus is the observed state of a Woodpecker server.
+
+
+
+_Appears in:_
+- [Woodpecker](#woodpecker)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#condition-v1-meta) array_ | conditions report the server's state. "Ready" is True once its<br />OAuth2 application, database and Deployment are in place and the<br />server is available. |  | Optional: \{\} <br /> |
+| `url` _string_ | url is the server's public URL. |  | MaxLength: 2048 <br />Optional: \{\} <br /> |
+| `grpcAddress` _string_ | grpcAddress is the in-cluster host:port agents connect to. |  | MaxLength: 512 <br />Optional: \{\} <br /> |
+| `agentSecretName` _string_ | agentSecretName is the Secret, in the Woodpecker's namespace, whose<br />"secret" key holds the shared secret its agents register with. |  | MaxLength: 253 <br />Optional: \{\} <br /> |
+| `oauthApplicationID` _integer_ | oauthApplicationID is the id of the forge's OAuth2 application the<br />operator created for Woodpecker, which it deletes with it. |  | Optional: \{\} <br /> |
+| `database` _string_ | database is the Postgres database Woodpecker uses on the Gitea's<br />CloudNativePG cluster. |  | MaxLength: 63 <br />Optional: \{\} <br /> |
 
 
