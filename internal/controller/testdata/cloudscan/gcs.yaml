@@ -10,3 +10,4 @@ spec:
     host: git.example.com
   objectStorage:
     type: gcs
+  backup: {}

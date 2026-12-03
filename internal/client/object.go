@@ -84,6 +84,32 @@ type WorkloadIdentity interface {
 	DeleteRole(opts *RoleOpts) error
 }
 
+// BackupAccess is implemented by clients that can give Gitea a backup bucket
+// beside its own. Gitea may write and read the backup bucket but not delete
+// from it, so a compromised instance can't destroy its backups; the operator
+// deletes expired ones with DeletePrefix.
+type BackupAccess interface {
+	// GrantBackup lets who write and read bucket, and use its key.
+	GrantBackup(who Principal, bucket string) error
+	// RevokeBackup removes what GrantBackup granted. It tolerates missing
+	// pieces, including a bucket that no longer exists.
+	RevokeBackup(who Principal, bucket string) error
+	// DeletePrefix deletes the objects under prefix in bucket. The bucket
+	// keeps their versions for its noncurrent expiry, so a deleted backup
+	// stays recoverable for that long.
+	DeletePrefix(bucket, prefix string) error
+}
+
+// Principal is the identity Gitea reaches object storage as: the cloud user
+// its access key belongs to, or the IAM role its ServiceAccount assumes.
+// Exactly one is set.
+type Principal struct {
+	// User is the IAM user, or GCP service account (by display name).
+	User string
+	// Role is the name of an IAM role the operator created.
+	Role string
+}
+
 // RoleOpts describes the role Gitea's ServiceAccount assumes.
 type RoleOpts struct {
 	// Name of the role the operator creates, unless RoleARN is set.

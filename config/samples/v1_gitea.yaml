@@ -51,3 +51,11 @@ spec:
   #   password:
   #     name: gitea-smtp
   #     key: password
+  # Nightly backups to a separate bucket, which needs S3 or GCS object
+  # storage. See v1_backup.yaml for an on-demand one:
+  # objectStorage:
+  #   type: s3
+  #   region: us-east-2
+  # backup:
+  #   schedule: "0 3 * * *"
+  #   keep: 7

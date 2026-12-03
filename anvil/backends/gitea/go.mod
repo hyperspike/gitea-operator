@@ -5,6 +5,7 @@ go 1.27.4
 require (
 	gitea.dev v1.27.3
 	hyperspike.io/gitea-operator/anvil v0.0.0
+	xorm.io/xorm v1.3.11
 )
 
 require (
@@ -275,7 +276,6 @@ require (
 	sigs.k8s.io/yaml v1.6.0 // indirect
 	strk.kbt.io/projects/go/libravatar v0.0.0-20260301104140-add494e31dab // indirect
 	xorm.io/builder v0.3.13 // indirect
-	xorm.io/xorm v1.3.11 // indirect
 )
 
 replace github.com/nektos/act v0.2.63 => gitea.com/gitea/act v0.262.0

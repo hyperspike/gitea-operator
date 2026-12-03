@@ -493,6 +493,11 @@ func (a *AWSObjectClient) DeleteKey(userName, accessID string) error {
 }
 
 func (a *AWSObjectClient) DeleteUser(userName string) error {
+	// IAM won't delete a user with policies attached, including the backup
+	// bucket's.
+	if err := a.deleteUserPolicy(userName, backupPolicyName(userName)); err != nil {
+		return err
+	}
 	policy, err := a.localPolicy(userName)
 	if err != nil {
 		return err

@@ -41,6 +41,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
 	"hyperspike.io/gitea-operator/anvil/internal/backend"
+	"hyperspike.io/gitea-operator/anvil/internal/backup"
 	"hyperspike.io/gitea-operator/anvil/internal/controller"
 	"hyperspike.io/gitea-operator/anvil/internal/local"
 	"hyperspike.io/gitea-operator/anvil/internal/restart"
@@ -215,6 +216,16 @@ func Run(b backend.Backend) {
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "Auth")
 		os.Exit(1)
+	}
+	if forge, ok := b.(backup.Forge); ok {
+		if err = (&controller.BackupReconciler{
+			Client:   mgr.GetClient(),
+			Forge:    forge,
+			Instance: instance,
+		}).SetupWithManager(mgr); err != nil {
+			setupLog.Error(err, "unable to create controller", "controller", "Backup")
+			os.Exit(1)
+		}
 	}
 	// +kubebuilder:scaffold:builder
 

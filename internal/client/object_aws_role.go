@@ -200,10 +200,14 @@ func (a *AWSObjectClient) DeleteRole(opts *RoleOpts) error {
 		return nil
 	}
 	var missing *iamtypes.NoSuchEntityException
-	if _, err := a.iam.DeleteRolePolicy(a.ctx, &iam.DeleteRolePolicyInput{
-		RoleName: &opts.Name, PolicyName: aws.String(rolePolicyName),
-	}); err != nil && !errors.As(err, &missing) {
-		return err
+	// IAM won't delete a role with inline policies, including the backup
+	// bucket's.
+	for _, policy := range []string{rolePolicyName, roleBackupPolicyName} {
+		if _, err := a.iam.DeleteRolePolicy(a.ctx, &iam.DeleteRolePolicyInput{
+			RoleName: &opts.Name, PolicyName: aws.String(policy),
+		}); err != nil && !errors.As(err, &missing) {
+			return err
+		}
 	}
 	if _, err := a.iam.DeleteRole(a.ctx, &iam.DeleteRoleInput{RoleName: &opts.Name}); err != nil && !errors.As(err, &missing) {
 		return err

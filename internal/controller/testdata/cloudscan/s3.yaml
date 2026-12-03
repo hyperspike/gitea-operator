@@ -11,3 +11,4 @@ spec:
   objectStorage:
     type: s3
     region: us-east-2
+  backup: {}

@@ -970,6 +970,32 @@ spec:
                         x-kubernetes-list-type: atomic
                     type: object
                 type: object
+              backup:
+                description: |-
+                  Backup enables backups: the operator creates a backup bucket next to
+                  the instance's bucket, lets Gitea write to it, and creates a Backup on
+                  schedule. Needs objectStorage of type s3 or gcs.
+                properties:
+                  keep:
+                    default: 7
+                    description: |-
+                      Keep is how many scheduled backups to keep, counting completed ones:
+                      older scheduled Backups, and their files, are deleted. Backups you
+                      create yourself aren't counted or deleted.
+                    format: int32
+                    minimum: 1
+                    type: integer
+                  schedule:
+                    description: |-
+                      Schedule is a cron expression for when to take backups, in UTC unless
+                      it starts with CRON_TZ=<zone>, e.g. "0 3 * * *". Empty means backups
+                      are only taken when you create a Backup.
+                    type: string
+                  suspend:
+                    description: Suspend stops scheduling backups, leaving existing
+                      ones in place.
+                    type: boolean
+                type: object
               certIssuer:
                 description: TLS Cert-manager Issuer
                 type: string
@@ -2122,9 +2148,32 @@ spec:
                 default to
               rule: '!has(self.gateway) || !has(self.gateway.certificate) || has(self.gateway.certificate.issuer)
                 || has(self.certIssuer)'
+            - message: backup needs objectStorage of type s3 or gcs
+              rule: '!has(self.backup) || (has(self.objectStorage) && has(self.objectStorage.type)
+                && self.objectStorage.type in [''s3'', ''gcs''])'
           status:
             description: GiteaStatus defines the observed state of Gitea
             properties:
+              backup:
+                description: Backup reports the instance's backups.
+                properties:
+                  bucket:
+                    description: Bucket is the bucket backups are written to.
+                    type: string
+                  lastScheduleTime:
+                    description: LastScheduleTime is when the schedule last created
+                      a Backup.
+                    format: date-time
+                    type: string
+                  lastSuccessfulBackup:
+                    description: LastSuccessfulBackup is the most recent Backup that
+                      completed.
+                    type: string
+                  lastSuccessfulTime:
+                    description: LastSuccessfulTime is when it completed.
+                    format: date-time
+                    type: string
+                type: object
               conditions:
                 description: |-
                   INSERT ADDITIONAL STATUS FIELD - define observed state of cluster
