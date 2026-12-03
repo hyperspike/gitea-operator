@@ -26,8 +26,11 @@ import (
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/ptr"
 
 	hyperv1 "hyperspike.io/gitea-operator/api/v1"
 )
@@ -67,21 +70,25 @@ var (
 	// secrets, and the backends it provisions or spec.indexer picks.
 	ownedKeys = map[string][]string{
 		rootConfigSection: {"RUN_USER", "WORK_PATH"},
-		"server": {"APP_DATA_PATH", "DOMAIN", "ROOT_URL", "HTTP_PORT", "PROTOCOL",
-			"SSH_DOMAIN", "SSH_PORT", "SSH_LISTEN_PORT", "START_SSH_SERVER", "CERT_FILE", "KEY_FILE",
-			"LFS_JWT_SECRET", "LFS_JWT_SECRET_URI"},
+		"server": {"APP_DATA_PATH", "DOMAIN", "ROOT_URL", "LOCAL_ROOT_URL", "HTTP_ADDR", "HTTP_PORT",
+			"PROTOCOL", "REDIRECT_OTHER_PORT", "SSH_DOMAIN", "SSH_PORT", "SSH_LISTEN_HOST", "SSH_LISTEN_PORT",
+			"START_SSH_SERVER", "DISABLE_SSH", "CERT_FILE", "KEY_FILE", "LFS_JWT_SECRET", "LFS_JWT_SECRET_URI"},
 		"security":   {"INSTALL_LOCK", "SECRET_KEY", "SECRET_KEY_URI", "INTERNAL_TOKEN", "INTERNAL_TOKEN_URI"},
 		"oauth2":     {"JWT_SECRET", "JWT_SECRET_URI"},
 		"repository": {"ROOT"},
 		"cache":      {"ADAPTER", "HOST"},
 		"session":    {"PROVIDER", "PROVIDER_CONFIG"},
-		"queue":      {"TYPE", "CONN_STR"},
+		// [queue.*] sections override the queue backend per queue.
+		"queue": {"TYPE", "CONN_STR"},
 		// Forgejo builds the connection string from the HOST, PROTOCOL,
 		// USER and PASSWD keys when CONN_STR is absent.
 		"indexer": {"ISSUE_INDEXER_TYPE", "ISSUE_INDEXER_CONN_STR", "ISSUE_INDEXER_HOST",
 			"ISSUE_INDEXER_PROTOCOL", "ISSUE_INDEXER_USER", "ISSUE_INDEXER_PASSWD", "ISSUE_INDEXER_PASSWD_URI",
 			"REPO_INDEXER_ENABLED", "REPO_INDEXER_TYPE", "REPO_INDEXER_CONN_STR"},
 	}
+	// ownedQueuePrefix covers the per-queue sections, which own the same
+	// keys as [queue].
+	ownedQueuePrefix = "queue."
 )
 
 // ownedKey reports why the operator owns section's key for this Gitea, or ""
@@ -92,19 +99,28 @@ func ownedKey(gitea *hyperv1.Gitea, section, key string) string {
 		return fmt.Sprintf("the operator owns [%s]", section)
 	case slices.Contains(ownedAnyKeys, key) || strings.HasPrefix(key, ownedAnyKeyPrefix):
 		return fmt.Sprintf("the operator owns %s; use spec.objectStorage", key)
-	case slices.Contains(ownedKeys[section], key):
+	case slices.Contains(ownedKeys[section], key),
+		strings.HasPrefix(section, ownedQueuePrefix) && slices.Contains(ownedKeys["queue"], key):
 		return fmt.Sprintf("the operator owns [%s] %s", section, key)
 	case gitea.Spec.SMTP != nil && (section == "mailer" || section == "service" && key == "ENABLE_NOTIFY_MAIL"):
 		return fmt.Sprintf("spec.smtp sets [%s] %s", section, key)
-	case gitea.Spec.Prometheus && section == "metrics" && key == "ENABLED":
-		return "spec.prometheus sets [metrics] ENABLED"
+	case gitea.Spec.Prometheus && section == "metrics" && (key == "ENABLED" || key == "TOKEN"):
+		// The ServiceMonitor scrapes without a token.
+		return fmt.Sprintf("spec.prometheus sets [metrics] %s", key)
 	}
 	return ""
 }
 
+// anvil passes each setting to the forge as GITEA__SECTION__KEY, which the
+// forge splits on "__" and in which it decodes _0X2E_-style escapes. So a
+// section or key with a leading or trailing underscore, "__" or an escape
+// would reach the forge as another name, perhaps one the operator owns, and
+// _generals_ is the root section's name in the inline config. The patterns
+// rule out the underscores, configEscapePattern the escapes.
 var (
-	configSectionPattern = regexp.MustCompile(`^[a-z0-9_]+([.-][a-z0-9_]+)*$`)
-	configKeyPattern     = regexp.MustCompile(`^[A-Z0-9_]+$`)
+	configSectionPattern = regexp.MustCompile(`^[a-z0-9]+(_[a-z0-9]+)*([.-][a-z0-9]+(_[a-z0-9]+)*)*$`)
+	configKeyPattern     = regexp.MustCompile(`^[A-Z0-9]+(_[A-Z0-9]+)*$`)
+	configEscapePattern  = regexp.MustCompile(`(?i)_0x[0-9a-f]+_`)
 )
 
 // configSetting is one user setting being applied, and where it came from
@@ -129,6 +145,11 @@ func (r *GiteaReconciler) userSettings(ctx context.Context, gitea *hyperv1.Gitea
 		src := &gitea.Spec.ConfigFrom[i]
 		from := fmt.Sprintf("spec.configFrom[%s][%s]", src.Section, src.Key)
 		v, err := r.secretValue(ctx, gitea.Namespace, &src.SecretKeyRef)
+		var missing *secretMissingError
+		if errors.As(err, &missing) && ptr.Deref(src.SecretKeyRef.Optional, false) {
+			// An optional value that isn't there leaves the forge's default.
+			continue
+		}
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", from, err)
 		}
@@ -138,10 +159,10 @@ func (r *GiteaReconciler) userSettings(ctx context.Context, gitea *hyperv1.Gitea
 	}
 	seen := map[[2]string]string{}
 	for _, s := range out {
-		if !configSectionPattern.MatchString(s.section) {
+		if !configSectionPattern.MatchString(s.section) || configEscapePattern.MatchString(s.section) {
 			return nil, fmt.Errorf("%w: %s: %q isn't an app.ini section name", errUserInput, s.from, s.section)
 		}
-		if !configKeyPattern.MatchString(s.key) {
+		if !configKeyPattern.MatchString(s.key) || configEscapePattern.MatchString(s.key) {
 			return nil, fmt.Errorf("%w: %s: %q isn't an app.ini key", errUserInput, s.from, s.key)
 		}
 		if why := ownedKey(gitea, s.section, s.key); why != "" {
@@ -256,11 +277,66 @@ func (r *GiteaReconciler) userConfig(ctx context.Context, gitea *hyperv1.Gitea, 
 	}
 	sections["indexer"] = indexer
 	mergeSettings(sections, settings)
-	if gitea.Spec.Indexer == nil && len(settings) == 0 {
+	if gitea.Spec.Indexer == nil && len(gitea.Spec.Config) == 0 && len(gitea.Spec.ConfigFrom) == 0 {
 		meta.RemoveStatusCondition(&gitea.Status.Conditions, conditionConfigReady)
 		return true, nil
 	}
-	markGitea(gitea, conditionConfigReady, metav1.ConditionTrue, "Applied",
-		fmt.Sprintf("%d setting(s) applied", len(settings)))
+	markGitea(gitea, conditionConfigReady, metav1.ConditionTrue, "Applied", appliedMessage(gitea.Spec.Indexer, len(settings)))
+	return true, nil
+}
+
+// appliedMessage is ConfigReady's message once the config is applied.
+func appliedMessage(spec *hyperv1.IndexerSpec, settings int) string {
+	msg := fmt.Sprintf("%d setting(s) applied", settings)
+	if spec == nil {
+		return msg
+	}
+	issues, code := "db", "off"
+	if spec.Issues != "" {
+		issues = spec.Issues
+	}
+	if spec.Code != "" {
+		code = spec.Code
+	}
+	return fmt.Sprintf("%s; issue search on %s, code search %s", msg, issues, code)
+}
+
+// heldUserConfig adds to sections the user's settings and [indexer] from
+// the running pod's inline config, for while the current ones can't be
+// applied. The operator's own sections are rendered fresh, so a rotated
+// object storage key still reaches the pod. Settings the operator owns are
+// taken from sections, not the old config; anything else in the old config
+// was the user's, or an operator default with the value it still has. It
+// returns false when there's no inline config yet.
+func (r *GiteaReconciler) heldUserConfig(ctx context.Context, gitea *hyperv1.Gitea, sections map[string]string) (bool, error) {
+	old := &corev1.Secret{}
+	err := r.Get(ctx, types.NamespacedName{Name: gitea.Name + "-inline-config", Namespace: gitea.Namespace}, old)
+	if apierrors.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var settings []configSetting
+	for _, name := range slices.Sorted(maps.Keys(old.Data)) {
+		body := string(old.Data[name])
+		if name == "indexer" {
+			sections[name] = body
+			continue
+		}
+		section := name
+		if section == rootSection {
+			section = rootConfigSection
+		}
+		for line := range strings.SplitSeq(body, "\n") {
+			k, v, found := strings.Cut(line, "=")
+			k = strings.TrimSpace(k)
+			if !found || k == "" || ownedKey(gitea, section, strings.ToUpper(k)) != "" {
+				continue
+			}
+			settings = append(settings, configSetting{section: section, key: k, value: v})
+		}
+	}
+	mergeSettings(sections, settings)
 	return true, nil
 }

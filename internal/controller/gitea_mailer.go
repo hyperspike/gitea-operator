@@ -40,6 +40,13 @@ const conditionMailerReady = "MailerReady"
 // opposed to transient API errors.
 var errUserInput = errors.New("invalid config")
 
+// secretMissingError is the errUserInput for a referenced Secret, or key in
+// it, that doesn't exist, which an optional reference allows.
+type secretMissingError struct{ msg string }
+
+func (e *secretMissingError) Error() string { return errUserInput.Error() + ": " + e.msg }
+func (e *secretMissingError) Unwrap() error { return errUserInput }
+
 func smtpPort(spec *hyperv1.SMTPSpec) int32 {
 	if spec.Port != 0 {
 		return spec.Port
@@ -101,13 +108,13 @@ func (r *GiteaReconciler) secretValue(ctx context.Context, ns string, ref *corev
 	secret := &corev1.Secret{}
 	if err := r.Get(ctx, types.NamespacedName{Name: ref.Name, Namespace: ns}, secret); err != nil {
 		if apierrors.IsNotFound(err) {
-			return "", fmt.Errorf("%w: secret %q not found", errUserInput, ref.Name)
+			return "", &secretMissingError{fmt.Sprintf("secret %q not found", ref.Name)}
 		}
 		return "", err
 	}
 	v, ok := secret.Data[ref.Key]
 	if !ok || len(v) == 0 {
-		return "", fmt.Errorf("%w: secret %q has no key %q", errUserInput, ref.Name, ref.Key)
+		return "", &secretMissingError{fmt.Sprintf("secret %q has no key %q", ref.Name, ref.Key)}
 	}
 	return string(v), nil
 }

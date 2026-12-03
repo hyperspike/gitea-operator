@@ -163,7 +163,10 @@ unchanged, so use the ones your Gitea or Forgejo version reads; `DEFAULT` is
 the root section. Settings the operator owns (the database, storage, server
 address and ports, generated secrets, cache, session and queue backends, and
 the indexer) are rejected when the `Gitea` is applied. Changes roll the pod,
-as do changes to the referenced Secrets.
+as do changes to the referenced Secrets. A `configFrom` reference marked
+`optional` is skipped while its Secret or key is missing; otherwise the pod
+keeps its current settings and the `Gitea` reports `ConfigReady` False until
+the reference resolves.
 
 ```yaml
 spec:

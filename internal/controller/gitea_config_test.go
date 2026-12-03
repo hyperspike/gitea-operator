@@ -38,6 +38,10 @@ const (
 	indexerBleve   = "bleve"
 	indexerElastic = "elasticsearch"
 	iniTrue        = "true"
+	iniToken       = "token"
+	keyPasswd      = "PASSWD"
+	sectionIndexer = "indexer"
+	sectionServer  = "server"
 )
 
 var _ = Describe("Gitea config", func() {
@@ -61,8 +65,8 @@ var _ = Describe("Gitea config", func() {
 	Describe("mergeSettings", func() {
 		It("replaces the operator's value, appends new keys and maps DEFAULT to the root", func() {
 			sections := map[string]string{
-				"_generals_": "",
-				Metrics:      "ENABLED=true\nENABLED_ISSUE_BY_LABEL=false",
+				rootSection: "",
+				Metrics:     "ENABLED=true\nENABLED_ISSUE_BY_LABEL=false",
 			}
 			mergeSettings(sections, []configSetting{
 				{section: Metrics, key: "ENABLED_ISSUE_BY_LABEL", value: iniTrue},
@@ -71,7 +75,7 @@ var _ = Describe("Gitea config", func() {
 				{section: "default", key: "APP_NAME", value: "Forge"},
 			})
 			Expect(sections).To(Equal(map[string]string{
-				"_generals_":   "APP_NAME=Forge",
+				rootSection:    "APP_NAME=Forge",
 				Metrics:        "ENABLED=true\nENABLED_ISSUE_BY_LABEL=true\nTOKEN=t=k",
 				sectionService: "DISABLE_REGISTRATION=true",
 			}))
@@ -87,25 +91,31 @@ var _ = Describe("Gitea config", func() {
 			Entry("storage.*", "storage.lfs", "PATH"),
 			Entry("minio anywhere", "attachment", "MINIO_BUCKET"),
 			Entry("storage type anywhere", "lfs", "STORAGE_TYPE"),
-			Entry("root url", "server", "ROOT_URL"),
+			Entry("root url", sectionServer, "ROOT_URL"),
+			Entry("listen address", sectionServer, "HTTP_ADDR"),
+			Entry("ssh switch", sectionServer, "DISABLE_SSH"),
+			Entry("per-queue backend", "queue.issue_indexer", "TYPE"),
 			Entry("install lock", "security", "INSTALL_LOCK"),
-			Entry("indexer type", "indexer", "ISSUE_INDEXER_TYPE"),
+			Entry("indexer type", sectionIndexer, "ISSUE_INDEXER_TYPE"),
 		)
 		DescribeTable("leaves the rest to the user",
 			func(section, key string) { Expect(ownedKey(plain, section, key)).To(BeEmpty()) },
 			Entry(sectionService, sectionService, "DISABLE_REGISTRATION"),
 			Entry("attachment size", "attachment", "MAX_SIZE"),
-			Entry("indexer name", "indexer", "ISSUE_INDEXER_NAME"),
-			Entry("mailer without smtp", sectionMailer, "PASSWD"),
+			Entry("indexer name", sectionIndexer, "ISSUE_INDEXER_NAME"),
+			Entry("mailer without smtp", sectionMailer, keyPasswd),
 			Entry("metrics without prometheus", Metrics, "ENABLED"),
 			Entry("root app name", "default", "APP_NAME"),
+			Entry("metrics token without prometheus", Metrics, "TOKEN"),
+			Entry("per-queue length", "queue.issue_indexer", "LENGTH"),
 		)
 		It("owns the mailer with spec.smtp and metrics with spec.prometheus", func() {
 			g := &hyperspikeiov1.Gitea{Spec: hyperspikeiov1.GiteaSpec{SMTP: &hyperspikeiov1.SMTPSpec{}, Prometheus: true}}
-			Expect(ownedKey(g, sectionMailer, "PASSWD")).To(ContainSubstring("spec.smtp"))
+			Expect(ownedKey(g, sectionMailer, keyPasswd)).To(ContainSubstring("spec.smtp"))
 			Expect(ownedKey(g, sectionService, "ENABLE_NOTIFY_MAIL")).To(ContainSubstring("spec.smtp"))
 			Expect(ownedKey(g, sectionService, "DISABLE_REGISTRATION")).To(BeEmpty())
 			Expect(ownedKey(g, Metrics, "ENABLED")).To(ContainSubstring("spec.prometheus"))
+			Expect(ownedKey(g, Metrics, "TOKEN")).To(ContainSubstring("spec.prometheus"))
 		})
 	})
 
@@ -146,6 +156,9 @@ var _ = Describe("Gitea config", func() {
 				out = append(out, [2]string{strings.ToUpper(s), "ANY"})
 			}
 			out = append(out, [2]string{ownedSectionPrefix + "lfs", "PATH"})
+			for _, k := range ownedKeys["queue"] {
+				out = append(out, [2]string{ownedQueuePrefix + "issue_indexer", k})
+			}
 			for _, k := range ownedAnyKeys {
 				out = append(out, [2]string{"attachment", k})
 			}
@@ -179,10 +192,34 @@ var _ = Describe("Gitea config", func() {
 				s.Prometheus = true
 				s.Config = []hyperspikeiov1.ConfigSection{{Section: Metrics, Settings: map[string]string{"enabled": "false"}}}
 			})
+			rejected(func(s *hyperspikeiov1.GiteaSpec) {
+				s.Prometheus = true
+				s.ConfigFrom = []hyperspikeiov1.ConfigFromSource{{Section: Metrics, Key: iniToken, SecretKeyRef: ref}}
+			})
 			Expect(update(func(s *hyperspikeiov1.GiteaSpec) {
 				s.Config = []hyperspikeiov1.ConfigSection{{Section: sectionMailer, Settings: map[string]string{"FROM": "x"}}, {Section: Metrics, Settings: map[string]string{"ENABLED": iniTrue}}, {Section: sectionService, Settings: map[string]string{"DISABLE_REGISTRATION": iniTrue}}, {Section: "DEFAULT", Settings: map[string]string{"APP_NAME": "Forge"}}}
-				s.ConfigFrom = []hyperspikeiov1.ConfigFromSource{{Section: sectionMailer, Key: "PASSWD", SecretKeyRef: ref}}
+				s.ConfigFrom = []hyperspikeiov1.ConfigFromSource{{Section: sectionMailer, Key: keyPasswd, SecretKeyRef: ref}}
 			})).To(Succeed())
+		})
+
+		It("rejects names the forge would decode into others", func() {
+			for _, c := range []hyperspikeiov1.ConfigSection{
+				{Section: "storage_0X2E_lfs", Settings: map[string]string{"PATH": "x"}},
+				{Section: "security", Settings: map[string]string{"INSTALL_0x5f_LOCK": "false"}},
+				{Section: rootSection, Settings: map[string]string{"RUN_USER": "root"}},
+				{Section: "a__b", Settings: map[string]string{"X": "y"}},
+				{Section: "ui", Settings: map[string]string{"A__B": "y"}},
+				{Section: "ui", Settings: map[string]string{"_A": "y"}},
+			} {
+				By(c.Section)
+				rejected(func(s *hyperspikeiov1.GiteaSpec) { s.Config = []hyperspikeiov1.ConfigSection{c} })
+			}
+			rejected(func(s *hyperspikeiov1.GiteaSpec) {
+				s.ConfigFrom = []hyperspikeiov1.ConfigFromSource{{Section: "security", Key: "INSTALL_0X5F_LOCK", SecretKeyRef: ref}}
+			})
+			rejected(func(s *hyperspikeiov1.GiteaSpec) {
+				s.ConfigFrom = []hyperspikeiov1.ConfigFromSource{{Section: "storage_0x2e_lfs", Key: "PATH", SecretKeyRef: ref}}
+			})
 		})
 
 		It("needs indexer.url exactly when a backend is a service", func() {
@@ -194,6 +231,11 @@ var _ = Describe("Gitea config", func() {
 			})
 			rejected(func(s *hyperspikeiov1.GiteaSpec) {
 				s.Indexer = &hyperspikeiov1.IndexerSpec{Issues: "meilisearch", Code: indexerElastic, URL: &ref}
+			})
+			rejected(func(s *hyperspikeiov1.GiteaSpec) {
+				optional := ref
+				optional.Optional = new(true)
+				s.Indexer = &hyperspikeiov1.IndexerSpec{Issues: indexerElastic, URL: &optional}
 			})
 			Expect(update(func(s *hyperspikeiov1.GiteaSpec) {
 				s.Indexer = &hyperspikeiov1.IndexerSpec{Issues: indexerBleve, Code: indexerElastic, URL: &ref}
@@ -245,15 +287,15 @@ var _ = Describe("Gitea config", func() {
 			ok, err := r.userConfig(ctx, gitea, sections)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(ok).To(BeTrue())
-			Expect(sections).To(Equal(map[string]string{"indexer": "ISSUE_INDEXER_TYPE=db"}))
+			Expect(sections).To(Equal(map[string]string{sectionIndexer: "ISSUE_INDEXER_TYPE=db"}))
 			Expect(condition()).To(BeNil())
 		})
 
 		It("merges config, configFrom and the indexer URL", func() {
 			createSecret(map[string]string{"passwd": "s3cr=t", "url": "http://elastic:pw@es:9200"})
 			withSpec(func(s *hyperspikeiov1.GiteaSpec) {
-				s.Config = []hyperspikeiov1.ConfigSection{{Section: sectionService, Settings: map[string]string{"disable_registration": iniTrue}}, {Section: "indexer", Settings: map[string]string{"ISSUE_INDEXER_NAME": "forge_issues"}}}
-				s.ConfigFrom = []hyperspikeiov1.ConfigFromSource{{Section: sectionMailer, Key: "PASSWD", SecretKeyRef: ref("passwd")}}
+				s.Config = []hyperspikeiov1.ConfigSection{{Section: sectionService, Settings: map[string]string{"disable_registration": iniTrue}}, {Section: sectionIndexer, Settings: map[string]string{"ISSUE_INDEXER_NAME": "forge_issues"}}}
+				s.ConfigFrom = []hyperspikeiov1.ConfigFromSource{{Section: sectionMailer, Key: keyPasswd, SecretKeyRef: ref("passwd")}}
 				url := ref("url")
 				s.Indexer = &hyperspikeiov1.IndexerSpec{Issues: indexerElastic, Code: indexerBleve, URL: &url}
 			})
@@ -264,21 +306,88 @@ var _ = Describe("Gitea config", func() {
 			Expect(sections).To(Equal(map[string]string{
 				sectionService: "ENABLE_NOTIFY_MAIL=true\nDISABLE_REGISTRATION=true",
 				sectionMailer:  "PASSWD=s3cr=t",
-				"indexer": "ISSUE_INDEXER_TYPE=elasticsearch\nISSUE_INDEXER_CONN_STR=http://elastic:pw@es:9200\n" +
+				sectionIndexer: "ISSUE_INDEXER_TYPE=elasticsearch\nISSUE_INDEXER_CONN_STR=http://elastic:pw@es:9200\n" +
 					"REPO_INDEXER_ENABLED=true\nREPO_INDEXER_TYPE=bleve\nISSUE_INDEXER_NAME=forge_issues",
 			}))
 			Expect(condition().Status).To(Equal(metav1.ConditionTrue))
+			Expect(condition().Message).To(Equal("3 setting(s) applied; issue search on elasticsearch, code search bleve"))
 		})
+
+		It("skips an optional configFrom whose secret is missing", func() {
+			withSpec(func(s *hyperspikeiov1.GiteaSpec) {
+				missing := ref("passwd")
+				missing.Optional = new(true)
+				s.ConfigFrom = []hyperspikeiov1.ConfigFromSource{{Section: sectionMailer, Key: keyPasswd, SecretKeyRef: missing}}
+			})
+			sections := map[string]string{}
+			ok, err := r.userConfig(ctx, gitea, sections)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(ok).To(BeTrue())
+			Expect(sections).NotTo(HaveKey(sectionMailer))
+			Expect(condition().Status).To(Equal(metav1.ConditionTrue))
+		})
+
+		It("holds the running pod's user settings and indexer over fresh operator sections", func() {
+			inline := &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: name + "-inline-config", Namespace: DEFAULT},
+				StringData: map[string]string{
+					rootSection:    "APP_NAME=Forge",
+					sectionServer:  "ROOT_URL=https://old\nLANDING_PAGE=explore",
+					"storage":      "MINIO_ACCESS_KEY_ID=old",
+					sectionIndexer: "ISSUE_INDEXER_TYPE=bleve",
+					sectionService: "DISABLE_REGISTRATION=true",
+				},
+			}
+			Expect(k8sClient.Create(ctx, inline)).To(Succeed())
+			DeferCleanup(func() { cleanup(ctx, inline) })
+			sections := map[string]string{
+				rootSection:   "",
+				sectionServer: "ROOT_URL=https://new",
+				"storage":     "MINIO_ACCESS_KEY_ID=rotated",
+			}
+			held, err := r.heldUserConfig(ctx, gitea, sections)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(held).To(BeTrue())
+			Expect(sections).To(Equal(map[string]string{
+				rootSection:    "APP_NAME=Forge",
+				sectionServer:  "ROOT_URL=https://new\nLANDING_PAGE=explore",
+				"storage":      "MINIO_ACCESS_KEY_ID=rotated",
+				sectionIndexer: "ISSUE_INDEXER_TYPE=bleve",
+				sectionService: "DISABLE_REGISTRATION=true",
+			}))
+		})
+
+		It("holds nothing before the first inline config", func() {
+			held, err := r.heldUserConfig(ctx, gitea, map[string]string{})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(held).To(BeFalse())
+		})
+
+		DescribeTable("rejects names the forge would decode into others",
+			func(section, key string) {
+				g := &hyperspikeiov1.Gitea{Spec: hyperspikeiov1.GiteaSpec{Config: []hyperspikeiov1.ConfigSection{
+					{Section: section, Settings: map[string]string{key: "x"}},
+				}}}
+				_, err := r.userSettings(ctx, g)
+				Expect(err).To(MatchError(errUserInput))
+			},
+			Entry("an escaped section", "storage_0X2E_lfs", "PATH"),
+			Entry("an escaped key", "security", "INSTALL_0X5F_LOCK"),
+			Entry("the inline root section", rootSection, "RUN_USER"),
+			Entry("a double underscore", "ui", "A__B"),
+			Entry("a trailing underscore", "ui_", "A"),
+			Entry("a space", "ui", "THE MES"),
+		)
 
 		It("holds the config and reports a missing secret", func() {
 			withSpec(func(s *hyperspikeiov1.GiteaSpec) {
-				s.ConfigFrom = []hyperspikeiov1.ConfigFromSource{{Section: sectionMailer, Key: "PASSWD", SecretKeyRef: ref("passwd")}}
+				s.ConfigFrom = []hyperspikeiov1.ConfigFromSource{{Section: sectionMailer, Key: keyPasswd, SecretKeyRef: ref("passwd")}}
 			})
-			sections := map[string]string{"server": "ROOT_URL=x"}
+			sections := map[string]string{sectionServer: "ROOT_URL=x"}
 			ok, err := r.userConfig(ctx, gitea, sections)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(ok).To(BeFalse())
-			Expect(sections).To(Equal(map[string]string{"server": "ROOT_URL=x"}))
+			Expect(sections).To(Equal(map[string]string{sectionServer: "ROOT_URL=x"}))
 			Expect(condition().Status).To(Equal(metav1.ConditionFalse))
 			Expect(condition().Message).To(ContainSubstring(`spec.configFrom[mailer][PASSWD]`))
 			Expect(condition().Message).To(ContainSubstring(`secret "` + name + `-values" not found`))
@@ -295,7 +404,6 @@ var _ = Describe("Gitea config", func() {
 				Expect(condition().Message).To(ContainSubstring(want))
 			},
 			Entry("a line break", []hyperspikeiov1.ConfigSection{{Section: "ui", Settings: map[string]string{"THEMES": "a\nb"}}}, "line break"),
-			Entry("a bad key", []hyperspikeiov1.ConfigSection{{Section: "ui", Settings: map[string]string{"THE MES": "a"}}}, "isn't an app.ini key"),
 			Entry("a key set twice", []hyperspikeiov1.ConfigSection{{Section: "ui", Settings: map[string]string{"themes": "a", "THEMES": "b"}}}, "set the same key"),
 			Entry("a key set in two spellings of a section", []hyperspikeiov1.ConfigSection{
 				{Section: "ui", Settings: map[string]string{"THEMES": "a"}},

@@ -32,7 +32,7 @@ import (
 // +kubebuilder:validation:XValidation:rule="!has(self.restore) || !has(self.restore.source) || (has(self.objectStorage) && self.restore.source.type == self.objectStorage.type)",message="restore.source must be in the instance's objectStorage type"
 // +kubebuilder:validation:XValidation:rule="!has(self.restore) || (has(oldSelf.restore) && self.restore == oldSelf.restore)",message="restore can only be set when the Gitea is created, and can't change"
 // +kubebuilder:validation:XValidation:rule="!has(self.smtp) || ((!has(self.config) || self.config.all(c, c.section.lowerAscii() != 'mailer' && (c.section.lowerAscii() != 'service' || c.settings.all(k, k.upperAscii() != 'ENABLE_NOTIFY_MAIL')))) && (!has(self.configFrom) || self.configFrom.all(e, e.section.lowerAscii() != 'mailer' && (e.section.lowerAscii() != 'service' || e.key.upperAscii() != 'ENABLE_NOTIFY_MAIL'))))",message="with smtp set, the operator owns [mailer] and [service] ENABLE_NOTIFY_MAIL"
-// +kubebuilder:validation:XValidation:rule="!has(self.prometheus) || !self.prometheus || ((!has(self.config) || self.config.all(c, c.section.lowerAscii() != 'metrics' || c.settings.all(k, k.upperAscii() != 'ENABLED'))) && (!has(self.configFrom) || self.configFrom.all(e, e.section.lowerAscii() != 'metrics' || e.key.upperAscii() != 'ENABLED')))",message="with prometheus set, the operator owns [metrics] ENABLED"
+// +kubebuilder:validation:XValidation:rule="!has(self.prometheus) || !self.prometheus || ((!has(self.config) || self.config.all(c, c.section.lowerAscii() != 'metrics' || c.settings.all(k, !(k.upperAscii() in ['ENABLED', 'TOKEN'])))) && (!has(self.configFrom) || self.configFrom.all(e, e.section.lowerAscii() != 'metrics' || !(e.key.upperAscii() in ['ENABLED', 'TOKEN']))))",message="with prometheus set, the operator owns [metrics] ENABLED and TOKEN"
 type GiteaSpec struct {
 	// ingress for external access. Leave it unset when using gateway.
 	// +optional
@@ -61,11 +61,15 @@ type GiteaSpec struct {
 	// Forgejo each take their own; a value here replaces the operator's
 	// default for that key. Keys the operator owns can't be set: [database],
 	// [storage] and [storage.*], STORAGE_TYPE and MINIO_* in any section,
-	// [server]'s address, port and TLS settings, the secrets in [security],
-	// [oauth2] and [server], [repository] ROOT, the cache, session and queue
-	// backends, the indexer settings spec.indexer sets, [mailer] and
-	// [service] ENABLE_NOTIFY_MAIL with spec.smtp, and [metrics] ENABLED
-	// with spec.prometheus. Changing it rolls the Gitea pod.
+	// [server]'s URLs, listen addresses, ports, SSH and TLS settings, the
+	// secrets in [security], [oauth2] and [server], [repository] ROOT, the
+	// cache, session and queue backends (including [queue.*]), the indexer
+	// settings spec.indexer sets, [mailer] and [service] ENABLE_NOTIFY_MAIL
+	// with spec.smtp, and [metrics] ENABLED and TOKEN with spec.prometheus.
+	// Section and key names are letters and digits joined by single
+	// underscores (sections also by . and -), and can't hold _0X.._
+	// escapes. Changing it rolls the Gitea pod; while a setting can't be
+	// applied the pod keeps the ones it runs with.
 	// +listType=map
 	// +listMapKey=section
 	// +kubebuilder:validation:MaxItems=64
@@ -75,8 +79,8 @@ type GiteaSpec struct {
 	// configFrom sets app.ini values from Secrets, for values that are
 	// credentials. The same keys as config are reserved, and a key can't be
 	// set in both. The Secrets are watched: changing one rolls the Gitea
-	// pod. Until every referenced Secret and key exists the operator leaves
-	// the running pod as it is and reports ConfigReady False.
+	// pod. Until every referenced Secret and key that isn't optional exists,
+	// the pod keeps the settings it runs with and ConfigReady is False.
 	// +listType=map
 	// +listMapKey=section
 	// +listMapKey=key
@@ -429,15 +433,17 @@ type ObjectSpec struct {
 }
 
 // ConfigSection holds settings for one app.ini section.
+// +kubebuilder:validation:XValidation:rule="!self.section.matches('(?i)_0x[0-9a-f]+_') && self.settings.all(k, k.matches('^[A-Za-z0-9]+(_[A-Za-z0-9]+)*$') && !k.matches('(?i)_0x[0-9a-f]+_'))",message="sections and keys are letters, digits and single inner underscores, without _0X.._ escapes"
+// +kubebuilder:validation:XValidation:rule="!self.section.lowerAscii().startsWith('queue.') || self.settings.all(k, !(k.upperAscii() in ['TYPE', 'CONN_STR']))",message="the operator owns TYPE and CONN_STR in [queue.*]"
 // +kubebuilder:validation:XValidation:rule="!(self.section.lowerAscii() in ['database', 'storage']) && !self.section.lowerAscii().startsWith('storage.')",message="the operator owns [database], [storage] and [storage.*]"
 // +kubebuilder:validation:XValidation:rule="self.settings.all(k, k.upperAscii() != 'STORAGE_TYPE' && !k.upperAscii().startsWith('MINIO_'))",message="the operator owns STORAGE_TYPE and MINIO_* settings; use spec.objectStorage"
-// +kubebuilder:validation:XValidation:rule="!(self.section.lowerAscii() in ['default', 'server', 'security', 'oauth2', 'repository', 'cache', 'session', 'queue', 'indexer']) || self.settings.all(k, !(k.upperAscii() in {'default': ['RUN_USER', 'WORK_PATH'], 'server': ['APP_DATA_PATH', 'DOMAIN', 'ROOT_URL', 'HTTP_PORT', 'PROTOCOL', 'SSH_DOMAIN', 'SSH_PORT', 'SSH_LISTEN_PORT', 'START_SSH_SERVER', 'CERT_FILE', 'KEY_FILE', 'LFS_JWT_SECRET', 'LFS_JWT_SECRET_URI'], 'security': ['INSTALL_LOCK', 'SECRET_KEY', 'SECRET_KEY_URI', 'INTERNAL_TOKEN', 'INTERNAL_TOKEN_URI'], 'oauth2': ['JWT_SECRET', 'JWT_SECRET_URI'], 'repository': ['ROOT'], 'cache': ['ADAPTER', 'HOST'], 'session': ['PROVIDER', 'PROVIDER_CONFIG'], 'queue': ['TYPE', 'CONN_STR'], 'indexer': ['ISSUE_INDEXER_TYPE', 'ISSUE_INDEXER_CONN_STR', 'ISSUE_INDEXER_HOST', 'ISSUE_INDEXER_PROTOCOL', 'ISSUE_INDEXER_USER', 'ISSUE_INDEXER_PASSWD', 'ISSUE_INDEXER_PASSWD_URI', 'REPO_INDEXER_ENABLED', 'REPO_INDEXER_TYPE', 'REPO_INDEXER_CONN_STR']}[self.section.lowerAscii()]))",message="config sets a key the operator owns"
+// +kubebuilder:validation:XValidation:rule="!(self.section.lowerAscii() in ['default', 'server', 'security', 'oauth2', 'repository', 'cache', 'session', 'queue', 'indexer']) || self.settings.all(k, !(k.upperAscii() in {'default': ['RUN_USER', 'WORK_PATH'], 'server': ['APP_DATA_PATH', 'DOMAIN', 'ROOT_URL', 'LOCAL_ROOT_URL', 'HTTP_ADDR', 'HTTP_PORT', 'PROTOCOL', 'REDIRECT_OTHER_PORT', 'SSH_DOMAIN', 'SSH_PORT', 'SSH_LISTEN_HOST', 'SSH_LISTEN_PORT', 'START_SSH_SERVER', 'DISABLE_SSH', 'CERT_FILE', 'KEY_FILE', 'LFS_JWT_SECRET', 'LFS_JWT_SECRET_URI'], 'security': ['INSTALL_LOCK', 'SECRET_KEY', 'SECRET_KEY_URI', 'INTERNAL_TOKEN', 'INTERNAL_TOKEN_URI'], 'oauth2': ['JWT_SECRET', 'JWT_SECRET_URI'], 'repository': ['ROOT'], 'cache': ['ADAPTER', 'HOST'], 'session': ['PROVIDER', 'PROVIDER_CONFIG'], 'queue': ['TYPE', 'CONN_STR'], 'indexer': ['ISSUE_INDEXER_TYPE', 'ISSUE_INDEXER_CONN_STR', 'ISSUE_INDEXER_HOST', 'ISSUE_INDEXER_PROTOCOL', 'ISSUE_INDEXER_USER', 'ISSUE_INDEXER_PASSWD', 'ISSUE_INDEXER_PASSWD_URI', 'REPO_INDEXER_ENABLED', 'REPO_INDEXER_TYPE', 'REPO_INDEXER_CONN_STR']}[self.section.lowerAscii()]))",message="config sets a key the operator owns"
 type ConfigSection struct {
 	// section of app.ini, e.g. service or cron.update_checker; DEFAULT is
 	// the root section.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=128
-	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9_]+([.-][A-Za-z0-9_]+)*$`
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9]+(_[A-Za-z0-9]+)*([.-][A-Za-z0-9]+(_[A-Za-z0-9]+)*)*$`
 	// +required
 	Section string `json:"section"`
 
@@ -450,28 +456,30 @@ type ConfigSection struct {
 }
 
 // ConfigFromSource sets one app.ini value from a Secret.
+// +kubebuilder:validation:XValidation:rule="!self.section.matches('(?i)_0x[0-9a-f]+_') && !self.key.matches('(?i)_0x[0-9a-f]+_')",message="sections and keys can't hold _0X.._ escapes"
+// +kubebuilder:validation:XValidation:rule="!self.section.lowerAscii().startsWith('queue.') || !(self.key.upperAscii() in ['TYPE', 'CONN_STR'])",message="the operator owns TYPE and CONN_STR in [queue.*]"
 // +kubebuilder:validation:XValidation:rule="!(self.section.lowerAscii() in ['database', 'storage']) && !self.section.lowerAscii().startsWith('storage.')",message="the operator owns [database], [storage] and [storage.*]"
 // +kubebuilder:validation:XValidation:rule="self.key.upperAscii() != 'STORAGE_TYPE' && !self.key.upperAscii().startsWith('MINIO_')",message="the operator owns STORAGE_TYPE and MINIO_* settings; use spec.objectStorage"
-// +kubebuilder:validation:XValidation:rule="!(self.section.lowerAscii() in ['default', 'server', 'security', 'oauth2', 'repository', 'cache', 'session', 'queue', 'indexer']) || !(self.key.upperAscii() in {'default': ['RUN_USER', 'WORK_PATH'], 'server': ['APP_DATA_PATH', 'DOMAIN', 'ROOT_URL', 'HTTP_PORT', 'PROTOCOL', 'SSH_DOMAIN', 'SSH_PORT', 'SSH_LISTEN_PORT', 'START_SSH_SERVER', 'CERT_FILE', 'KEY_FILE', 'LFS_JWT_SECRET', 'LFS_JWT_SECRET_URI'], 'security': ['INSTALL_LOCK', 'SECRET_KEY', 'SECRET_KEY_URI', 'INTERNAL_TOKEN', 'INTERNAL_TOKEN_URI'], 'oauth2': ['JWT_SECRET', 'JWT_SECRET_URI'], 'repository': ['ROOT'], 'cache': ['ADAPTER', 'HOST'], 'session': ['PROVIDER', 'PROVIDER_CONFIG'], 'queue': ['TYPE', 'CONN_STR'], 'indexer': ['ISSUE_INDEXER_TYPE', 'ISSUE_INDEXER_CONN_STR', 'ISSUE_INDEXER_HOST', 'ISSUE_INDEXER_PROTOCOL', 'ISSUE_INDEXER_USER', 'ISSUE_INDEXER_PASSWD', 'ISSUE_INDEXER_PASSWD_URI', 'REPO_INDEXER_ENABLED', 'REPO_INDEXER_TYPE', 'REPO_INDEXER_CONN_STR']}[self.section.lowerAscii()])",message="configFrom sets a key the operator owns"
+// +kubebuilder:validation:XValidation:rule="!(self.section.lowerAscii() in ['default', 'server', 'security', 'oauth2', 'repository', 'cache', 'session', 'queue', 'indexer']) || !(self.key.upperAscii() in {'default': ['RUN_USER', 'WORK_PATH'], 'server': ['APP_DATA_PATH', 'DOMAIN', 'ROOT_URL', 'LOCAL_ROOT_URL', 'HTTP_ADDR', 'HTTP_PORT', 'PROTOCOL', 'REDIRECT_OTHER_PORT', 'SSH_DOMAIN', 'SSH_PORT', 'SSH_LISTEN_HOST', 'SSH_LISTEN_PORT', 'START_SSH_SERVER', 'DISABLE_SSH', 'CERT_FILE', 'KEY_FILE', 'LFS_JWT_SECRET', 'LFS_JWT_SECRET_URI'], 'security': ['INSTALL_LOCK', 'SECRET_KEY', 'SECRET_KEY_URI', 'INTERNAL_TOKEN', 'INTERNAL_TOKEN_URI'], 'oauth2': ['JWT_SECRET', 'JWT_SECRET_URI'], 'repository': ['ROOT'], 'cache': ['ADAPTER', 'HOST'], 'session': ['PROVIDER', 'PROVIDER_CONFIG'], 'queue': ['TYPE', 'CONN_STR'], 'indexer': ['ISSUE_INDEXER_TYPE', 'ISSUE_INDEXER_CONN_STR', 'ISSUE_INDEXER_HOST', 'ISSUE_INDEXER_PROTOCOL', 'ISSUE_INDEXER_USER', 'ISSUE_INDEXER_PASSWD', 'ISSUE_INDEXER_PASSWD_URI', 'REPO_INDEXER_ENABLED', 'REPO_INDEXER_TYPE', 'REPO_INDEXER_CONN_STR']}[self.section.lowerAscii()])",message="configFrom sets a key the operator owns"
 type ConfigFromSource struct {
 	// section of app.ini, e.g. mailer or cron.update_checker; DEFAULT is
 	// the root section.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=128
-	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9_]+([.-][A-Za-z0-9_]+)*$`
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9]+(_[A-Za-z0-9]+)*([.-][A-Za-z0-9]+(_[A-Za-z0-9]+)*)*$`
 	// +required
 	Section string `json:"section"`
 
 	// key within the section, e.g. PASSWD. It is upper-cased.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=128
-	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9_]+$`
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9]+(_[A-Za-z0-9]+)*$`
 	// +required
 	Key string `json:"key"`
 
 	// secretKeyRef selects the Secret key in the Gitea's namespace that
 	// holds the value. The value can't contain a line break or start or end
-	// with whitespace.
+	// with whitespace. When optional and missing, the key is left unset.
 	// +required
 	SecretKeyRef corev1.SecretKeySelector `json:"secretKeyRef"`
 }
@@ -482,6 +490,7 @@ type ConfigFromSource struct {
 // forge rebuilds them.
 // +kubebuilder:validation:XValidation:rule="has(self.url) == ((has(self.issues) && self.issues in ['meilisearch', 'elasticsearch']) || (has(self.code) && self.code == 'elasticsearch'))",message="url is needed, and only allowed, when issues is meilisearch or elasticsearch, or code is elasticsearch"
 // +kubebuilder:validation:XValidation:rule="!has(self.issues) || !has(self.code) || self.issues != 'meilisearch' || self.code != 'elasticsearch'",message="issues on meilisearch and code on elasticsearch need two services, but url names one"
+// +kubebuilder:validation:XValidation:rule="!has(self.url) || !has(self.url.optional) || !self.url.optional",message="url can't be optional: the backends need it"
 type IndexerSpec struct {
 	// issues is the issue search backend: db (searching the database),
 	// bleve, meilisearch or elasticsearch.
