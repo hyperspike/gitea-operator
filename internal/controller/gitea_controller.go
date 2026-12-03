@@ -336,7 +336,6 @@ func (r *GiteaReconciler) reconcileGitea(ctx context.Context, gitea *hyperv1.Git
 		NAME=gitea
 		PASSWD=gitea
 		USER=gitea`, */
-		"indexer":    "ISSUE_INDEXER_TYPE=db",
 		"metrics":    metricsSvc(gitea),
 		"queue":      queueSvc(gitea, password),
 		"repository": "ROOT=/data/git/gitea-repositories",
@@ -359,6 +358,13 @@ func (r *GiteaReconciler) reconcileGitea(ctx context.Context, gitea *hyperv1.Git
 		return ctrl.Result{}, err
 	}
 	maps.Copy(inlineConfig, mailer)
+	// spec.indexer and the user's own settings go last, over the
+	// operator's defaults.
+	if ok, err := r.userConfig(ctx, gitea, inlineConfig); err != nil || !ok {
+		// Not ok, the running pod stays on its current config; the
+		// referenced Secrets and the Gitea itself are watched.
+		return ctrl.Result{}, err
+	}
 	if err := r.upsertSecret(ctx, gitea, gitea.Name+"-inline-config", inlineConfig, false); err != nil {
 		return ctrl.Result{}, err
 	}

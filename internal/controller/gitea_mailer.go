@@ -35,10 +35,10 @@ import (
 // conditionMailerReady reports whether spec.smtp has been applied.
 const conditionMailerReady = "MailerReady"
 
-// errSMTPCredentials marks credential problems the user has to fix (a
-// missing Secret or key, or a value Gitea's config can't hold), as opposed to
-// transient API errors.
-var errSMTPCredentials = errors.New("smtp credentials")
+// errUserInput marks config problems the user has to fix (a missing Secret
+// or key, a value app.ini can't hold, or a setting the operator owns), as
+// opposed to transient API errors.
+var errUserInput = errors.New("invalid config")
 
 func smtpPort(spec *hyperv1.SMTPSpec) int32 {
 	if spec.Port != 0 {
@@ -89,10 +89,10 @@ func serviceSvc(spec *hyperv1.SMTPSpec) string {
 // config line by line and trims surrounding whitespace.
 func configValue(what, v string) error {
 	if strings.ContainsAny(v, "\r\n") {
-		return fmt.Errorf("%w: %s contains a line break", errSMTPCredentials, what)
+		return fmt.Errorf("%w: %s contains a line break", errUserInput, what)
 	}
 	if strings.TrimSpace(v) != v {
-		return fmt.Errorf("%w: %s has leading or trailing whitespace", errSMTPCredentials, what)
+		return fmt.Errorf("%w: %s has leading or trailing whitespace", errUserInput, what)
 	}
 	return nil
 }
@@ -101,13 +101,13 @@ func (r *GiteaReconciler) secretValue(ctx context.Context, ns string, ref *corev
 	secret := &corev1.Secret{}
 	if err := r.Get(ctx, types.NamespacedName{Name: ref.Name, Namespace: ns}, secret); err != nil {
 		if apierrors.IsNotFound(err) {
-			return "", fmt.Errorf("%w: secret %q not found", errSMTPCredentials, ref.Name)
+			return "", fmt.Errorf("%w: secret %q not found", errUserInput, ref.Name)
 		}
 		return "", err
 	}
 	v, ok := secret.Data[ref.Key]
 	if !ok || len(v) == 0 {
-		return "", fmt.Errorf("%w: secret %q has no key %q", errSMTPCredentials, ref.Name, ref.Key)
+		return "", fmt.Errorf("%w: secret %q has no key %q", errUserInput, ref.Name, ref.Key)
 	}
 	return string(v), nil
 }
@@ -137,7 +137,7 @@ func (r *GiteaReconciler) mailerConfig(ctx context.Context, gitea *hyperv1.Gitea
 			err = configValue("password", password)
 		}
 	}
-	if errors.Is(err, errSMTPCredentials) {
+	if errors.Is(err, errUserInput) {
 		msg := err.Error()
 		if !meta.IsStatusConditionPresentAndEqual(gitea.Status.Conditions, conditionMailerReady, metav1.ConditionFalse) {
 			r.Recorder.Eventf(gitea, nil, corev1.EventTypeWarning, "MailerNotConfigured", "Configure", "%s", msg)

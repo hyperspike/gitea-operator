@@ -21,6 +21,10 @@ repositories, runners and login sources inside them.
   manager's `--eks-cluster-name` or `EKS_CLUSTER_NAME`).
 - **SSH**: in-cluster on the main Service, or exposed on its own LoadBalancer.
 - **Mail**: outgoing SMTP for notifications, password resets and registration.
+- **Search**: issue search in the database, bleve, Meilisearch or
+  Elasticsearch, and optional code search with bleve or Elasticsearch.
+- **Custom config**: any `app.ini` setting the operator doesn't manage, with
+  values from Secrets for credentials.
 - **Rootless**: runs Gitea and runners to meet the `restricted` Pod Security Standard.
 - **NetworkPolicies**: opt-in ingress policies for Gitea, Postgres and Valkey.
 - **Monitoring**: Prometheus `ServiceMonitor`s.
@@ -150,6 +154,42 @@ spec:
   org:
     name: platform
 ```
+
+### Forge settings
+
+`spec.config` sets any `app.ini` setting the operator doesn't manage, and
+`spec.configFrom` sets values from Secrets. Keys are passed to the forge
+unchanged, so use the ones your Gitea or Forgejo version reads; `DEFAULT` is
+the root section. Settings the operator owns (the database, storage, server
+address and ports, generated secrets, cache, session and queue backends, and
+the indexer) are rejected when the `Gitea` is applied. Changes roll the pod,
+as do changes to the referenced Secrets.
+
+```yaml
+spec:
+  config:
+  - section: DEFAULT
+    settings:
+      APP_NAME: Example Forge
+  - section: service
+    settings:
+      DISABLE_REGISTRATION: "true"
+      REQUIRE_SIGNIN_VIEW: "true"
+  - section: repository
+    settings:
+      DEFAULT_PRIVATE: private
+  configFrom:
+  - section: mailer
+    key: PASSWD
+    secretKeyRef: { name: smtp, key: password }
+  indexer:
+    issues: bleve          # db (default), bleve, meilisearch or elasticsearch
+    code: elasticsearch    # off (default), bleve or elasticsearch
+    url: { name: search, key: url }   # Meilisearch or Elasticsearch; may carry credentials
+```
+
+bleve keeps its indexes on the data volume. Indexes aren't backed up; the
+forge rebuilds them.
 
 ### Backups
 

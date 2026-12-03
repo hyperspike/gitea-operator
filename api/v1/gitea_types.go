@@ -31,6 +31,8 @@ import (
 // +kubebuilder:validation:XValidation:rule="!has(self.restore) || (has(self.objectStorage) && has(self.objectStorage.type) && self.objectStorage.type in ['s3', 'gcs'])",message="restore needs objectStorage of type s3 or gcs"
 // +kubebuilder:validation:XValidation:rule="!has(self.restore) || !has(self.restore.source) || (has(self.objectStorage) && self.restore.source.type == self.objectStorage.type)",message="restore.source must be in the instance's objectStorage type"
 // +kubebuilder:validation:XValidation:rule="!has(self.restore) || (has(oldSelf.restore) && self.restore == oldSelf.restore)",message="restore can only be set when the Gitea is created, and can't change"
+// +kubebuilder:validation:XValidation:rule="!has(self.smtp) || ((!has(self.config) || self.config.all(c, c.section.lowerAscii() != 'mailer' && (c.section.lowerAscii() != 'service' || c.settings.all(k, k.upperAscii() != 'ENABLE_NOTIFY_MAIL')))) && (!has(self.configFrom) || self.configFrom.all(e, e.section.lowerAscii() != 'mailer' && (e.section.lowerAscii() != 'service' || e.key.upperAscii() != 'ENABLE_NOTIFY_MAIL'))))",message="with smtp set, the operator owns [mailer] and [service] ENABLE_NOTIFY_MAIL"
+// +kubebuilder:validation:XValidation:rule="!has(self.prometheus) || !self.prometheus || ((!has(self.config) || self.config.all(c, c.section.lowerAscii() != 'metrics' || c.settings.all(k, k.upperAscii() != 'ENABLED'))) && (!has(self.configFrom) || self.configFrom.all(e, e.section.lowerAscii() != 'metrics' || e.key.upperAscii() != 'ENABLED')))",message="with prometheus set, the operator owns [metrics] ENABLED"
 type GiteaSpec struct {
 	// ingress for external access. Leave it unset when using gateway.
 	// +optional
@@ -51,6 +53,41 @@ type GiteaSpec struct {
 	// and registration confirmation. Changing it restarts Gitea.
 	// +optional
 	SMTP *SMTPSpec `json:"smtp,omitempty"`
+
+	// config sets app.ini values the operator doesn't model, one entry per
+	// section, e.g. {section: service, settings: {DISABLE_REGISTRATION:
+	// "true"}}. The root section, before any [section], is DEFAULT. Keys
+	// are upper-cased and passed to the forge unchanged, so Gitea and
+	// Forgejo each take their own; a value here replaces the operator's
+	// default for that key. Keys the operator owns can't be set: [database],
+	// [storage] and [storage.*], STORAGE_TYPE and MINIO_* in any section,
+	// [server]'s address, port and TLS settings, the secrets in [security],
+	// [oauth2] and [server], [repository] ROOT, the cache, session and queue
+	// backends, the indexer settings spec.indexer sets, [mailer] and
+	// [service] ENABLE_NOTIFY_MAIL with spec.smtp, and [metrics] ENABLED
+	// with spec.prometheus. Changing it rolls the Gitea pod.
+	// +listType=map
+	// +listMapKey=section
+	// +kubebuilder:validation:MaxItems=64
+	// +optional
+	Config []ConfigSection `json:"config,omitempty"`
+
+	// configFrom sets app.ini values from Secrets, for values that are
+	// credentials. The same keys as config are reserved, and a key can't be
+	// set in both. The Secrets are watched: changing one rolls the Gitea
+	// pod. Until every referenced Secret and key exists the operator leaves
+	// the running pod as it is and reports ConfigReady False.
+	// +listType=map
+	// +listMapKey=section
+	// +listMapKey=key
+	// +kubebuilder:validation:MaxItems=64
+	// +optional
+	ConfigFrom []ConfigFromSource `json:"configFrom,omitempty"`
+
+	// indexer picks the issue and code search backends. Unset, issues are
+	// searched in the database and code search is off.
+	// +optional
+	Indexer *IndexerSpec `json:"indexer,omitempty"`
 
 	// externalSSH creates a LoadBalancer Service named <name>-ssh exposing git-over-SSH on
 	// port 22. SSH is always available in-cluster on the main Service.
@@ -389,6 +426,83 @@ type ObjectSpec struct {
 	// +kubebuilder:validation:Pattern=`^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$`
 	// +optional
 	RoleARN string `json:"roleArn,omitempty"`
+}
+
+// ConfigSection holds settings for one app.ini section.
+// +kubebuilder:validation:XValidation:rule="!(self.section.lowerAscii() in ['database', 'storage']) && !self.section.lowerAscii().startsWith('storage.')",message="the operator owns [database], [storage] and [storage.*]"
+// +kubebuilder:validation:XValidation:rule="self.settings.all(k, k.upperAscii() != 'STORAGE_TYPE' && !k.upperAscii().startsWith('MINIO_'))",message="the operator owns STORAGE_TYPE and MINIO_* settings; use spec.objectStorage"
+// +kubebuilder:validation:XValidation:rule="!(self.section.lowerAscii() in ['default', 'server', 'security', 'oauth2', 'repository', 'cache', 'session', 'queue', 'indexer']) || self.settings.all(k, !(k.upperAscii() in {'default': ['RUN_USER', 'WORK_PATH'], 'server': ['APP_DATA_PATH', 'DOMAIN', 'ROOT_URL', 'HTTP_PORT', 'PROTOCOL', 'SSH_DOMAIN', 'SSH_PORT', 'SSH_LISTEN_PORT', 'START_SSH_SERVER', 'CERT_FILE', 'KEY_FILE', 'LFS_JWT_SECRET', 'LFS_JWT_SECRET_URI'], 'security': ['INSTALL_LOCK', 'SECRET_KEY', 'SECRET_KEY_URI', 'INTERNAL_TOKEN', 'INTERNAL_TOKEN_URI'], 'oauth2': ['JWT_SECRET', 'JWT_SECRET_URI'], 'repository': ['ROOT'], 'cache': ['ADAPTER', 'HOST'], 'session': ['PROVIDER', 'PROVIDER_CONFIG'], 'queue': ['TYPE', 'CONN_STR'], 'indexer': ['ISSUE_INDEXER_TYPE', 'ISSUE_INDEXER_CONN_STR', 'ISSUE_INDEXER_HOST', 'ISSUE_INDEXER_PROTOCOL', 'ISSUE_INDEXER_USER', 'ISSUE_INDEXER_PASSWD', 'ISSUE_INDEXER_PASSWD_URI', 'REPO_INDEXER_ENABLED', 'REPO_INDEXER_TYPE', 'REPO_INDEXER_CONN_STR']}[self.section.lowerAscii()]))",message="config sets a key the operator owns"
+type ConfigSection struct {
+	// section of app.ini, e.g. service or cron.update_checker; DEFAULT is
+	// the root section.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9_]+([.-][A-Za-z0-9_]+)*$`
+	// +required
+	Section string `json:"section"`
+
+	// settings maps keys in the section to their values. Values can't
+	// contain a line break or start or end with whitespace.
+	// +kubebuilder:validation:MinProperties=1
+	// +kubebuilder:validation:MaxProperties=128
+	// +required
+	Settings map[string]string `json:"settings"`
+}
+
+// ConfigFromSource sets one app.ini value from a Secret.
+// +kubebuilder:validation:XValidation:rule="!(self.section.lowerAscii() in ['database', 'storage']) && !self.section.lowerAscii().startsWith('storage.')",message="the operator owns [database], [storage] and [storage.*]"
+// +kubebuilder:validation:XValidation:rule="self.key.upperAscii() != 'STORAGE_TYPE' && !self.key.upperAscii().startsWith('MINIO_')",message="the operator owns STORAGE_TYPE and MINIO_* settings; use spec.objectStorage"
+// +kubebuilder:validation:XValidation:rule="!(self.section.lowerAscii() in ['default', 'server', 'security', 'oauth2', 'repository', 'cache', 'session', 'queue', 'indexer']) || !(self.key.upperAscii() in {'default': ['RUN_USER', 'WORK_PATH'], 'server': ['APP_DATA_PATH', 'DOMAIN', 'ROOT_URL', 'HTTP_PORT', 'PROTOCOL', 'SSH_DOMAIN', 'SSH_PORT', 'SSH_LISTEN_PORT', 'START_SSH_SERVER', 'CERT_FILE', 'KEY_FILE', 'LFS_JWT_SECRET', 'LFS_JWT_SECRET_URI'], 'security': ['INSTALL_LOCK', 'SECRET_KEY', 'SECRET_KEY_URI', 'INTERNAL_TOKEN', 'INTERNAL_TOKEN_URI'], 'oauth2': ['JWT_SECRET', 'JWT_SECRET_URI'], 'repository': ['ROOT'], 'cache': ['ADAPTER', 'HOST'], 'session': ['PROVIDER', 'PROVIDER_CONFIG'], 'queue': ['TYPE', 'CONN_STR'], 'indexer': ['ISSUE_INDEXER_TYPE', 'ISSUE_INDEXER_CONN_STR', 'ISSUE_INDEXER_HOST', 'ISSUE_INDEXER_PROTOCOL', 'ISSUE_INDEXER_USER', 'ISSUE_INDEXER_PASSWD', 'ISSUE_INDEXER_PASSWD_URI', 'REPO_INDEXER_ENABLED', 'REPO_INDEXER_TYPE', 'REPO_INDEXER_CONN_STR']}[self.section.lowerAscii()])",message="configFrom sets a key the operator owns"
+type ConfigFromSource struct {
+	// section of app.ini, e.g. mailer or cron.update_checker; DEFAULT is
+	// the root section.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9_]+([.-][A-Za-z0-9_]+)*$`
+	// +required
+	Section string `json:"section"`
+
+	// key within the section, e.g. PASSWD. It is upper-cased.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9_]+$`
+	// +required
+	Key string `json:"key"`
+
+	// secretKeyRef selects the Secret key in the Gitea's namespace that
+	// holds the value. The value can't contain a line break or start or end
+	// with whitespace.
+	// +required
+	SecretKeyRef corev1.SecretKeySelector `json:"secretKeyRef"`
+}
+
+// IndexerSpec picks Gitea's search backends. Meilisearch and Elasticsearch
+// are external services the user runs; their address is read from url.
+// bleve keeps its index on the data volume. Indexes aren't backed up: the
+// forge rebuilds them.
+// +kubebuilder:validation:XValidation:rule="has(self.url) == ((has(self.issues) && self.issues in ['meilisearch', 'elasticsearch']) || (has(self.code) && self.code == 'elasticsearch'))",message="url is needed, and only allowed, when issues is meilisearch or elasticsearch, or code is elasticsearch"
+// +kubebuilder:validation:XValidation:rule="!has(self.issues) || !has(self.code) || self.issues != 'meilisearch' || self.code != 'elasticsearch'",message="issues on meilisearch and code on elasticsearch need two services, but url names one"
+type IndexerSpec struct {
+	// issues is the issue search backend: db (searching the database),
+	// bleve, meilisearch or elasticsearch.
+	// +kubebuilder:validation:Enum=db;bleve;meilisearch;elasticsearch
+	// +kubebuilder:default:="db"
+	// +optional
+	Issues string `json:"issues,omitempty"`
+
+	// code is the code search backend: off, bleve or elasticsearch.
+	// +kubebuilder:validation:Enum=off;bleve;elasticsearch
+	// +kubebuilder:default:="off"
+	// +optional
+	Code string `json:"code,omitempty"`
+
+	// url references a Secret key holding the search service's URL, e.g.
+	// http://elastic:password@elasticsearch.search.svc:9200 or
+	// http://:masterkey@meilisearch.search.svc:7700. It can carry
+	// credentials, so it's read from a Secret, which is watched: changing it
+	// rolls the Gitea pod.
+	// +optional
+	URL *corev1.SecretKeySelector `json:"url,omitempty"`
 }
 
 // SMTPSpec configures Gitea's mailer.

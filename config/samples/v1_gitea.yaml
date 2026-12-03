@@ -51,6 +51,25 @@ spec:
   #   password:
   #     name: gitea-smtp
   #     key: password
+  # Any app.ini setting the operator doesn't manage; values from Secrets go
+  # in configFrom. DEFAULT is the root section:
+  # config:
+  # - section: service
+  #   settings:
+  #     DISABLE_REGISTRATION: "true"
+  # configFrom:
+  # - section: mailer
+  #   key: PASSWD
+  #   secretKeyRef:
+  #     name: gitea-smtp
+  #     key: password
+  # Issue and code search (indexes live on the data volume for bleve):
+  # indexer:
+  #   issues: bleve        # db (default), bleve, meilisearch, elasticsearch
+  #   code: elasticsearch  # off (default), bleve, elasticsearch
+  #   url:                 # for meilisearch and elasticsearch
+  #     name: gitea-search
+  #     key: url
   # Nightly backups to a separate bucket, which needs S3 or GCS object
   # storage. See v1_backup.yaml for an on-demand one:
   # objectStorage:

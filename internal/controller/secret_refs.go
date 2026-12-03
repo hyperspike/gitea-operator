@@ -51,19 +51,27 @@ func secretNames(refs ...*corev1.SecretKeySelector) []string {
 	return names
 }
 
-// giteaSecretRefs lists the Secrets spec.smtp reads credentials from, and
-// with spec.gateway and spec.tls the in-cluster certificate's Secret, whose
-// CA is copied for the BackendTLSPolicy (cert-manager writes it, so it isn't
-// owned by the Gitea).
+// giteaSecretRefs lists the Secrets spec.smtp reads credentials from, those
+// spec.configFrom and spec.indexer.url read values from, and with
+// spec.gateway and spec.tls the in-cluster certificate's Secret, whose CA is
+// copied for the BackendTLSPolicy (cert-manager writes it, so it isn't owned
+// by the Gitea).
 func giteaSecretRefs(obj client.Object) []string {
 	gitea, ok := obj.(*hyperv1.Gitea)
 	if !ok {
 		return nil
 	}
-	var names []string
+	var refs []*corev1.SecretKeySelector
 	if gitea.Spec.SMTP != nil {
-		names = secretNames(gitea.Spec.SMTP.User, gitea.Spec.SMTP.Password)
+		refs = append(refs, gitea.Spec.SMTP.User, gitea.Spec.SMTP.Password)
 	}
+	for i := range gitea.Spec.ConfigFrom {
+		refs = append(refs, &gitea.Spec.ConfigFrom[i].SecretKeyRef)
+	}
+	if gitea.Spec.Indexer != nil {
+		refs = append(refs, gitea.Spec.Indexer.URL)
+	}
+	names := secretNames(refs...)
 	if gitea.Spec.Gateway != nil && gitea.Spec.TLS {
 		names = append(names, gitea.Name+"-tls")
 	}
