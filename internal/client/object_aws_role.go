@@ -127,7 +127,7 @@ func (a *AWSObjectClient) trustPolicy(opts *RoleOpts) (string, error) {
 			}},
 		}
 	}
-	doc, err := json.Marshal(policyDocument{Version: "2012-10-17", Statement: []policyStatement{statement}})
+	doc, err := json.Marshal(policyDocument{Version: policyVersion, Statement: []policyStatement{statement}})
 	return string(doc), err
 }
 
@@ -201,8 +201,8 @@ func (a *AWSObjectClient) DeleteRole(opts *RoleOpts) error {
 	}
 	var missing *iamtypes.NoSuchEntityException
 	// IAM won't delete a role with inline policies, including the backup
-	// bucket's.
-	for _, policy := range []string{rolePolicyName, roleBackupPolicyName} {
+	// and restore buckets'.
+	for _, policy := range []string{rolePolicyName, roleBackupPolicyName, roleRestorePolicyName} {
 		if _, err := a.iam.DeleteRolePolicy(a.ctx, &iam.DeleteRolePolicyInput{
 			RoleName: &opts.Name, PolicyName: aws.String(policy),
 		}); err != nil && !errors.As(err, &missing) {

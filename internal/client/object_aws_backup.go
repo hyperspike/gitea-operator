@@ -27,7 +27,7 @@ func backupPolicyName(user string) string { return user + "-backup" }
 // not delete or overwrite-delete anything in it.
 func backupAccess(bucket, keyARN string) (string, error) {
 	doc := policyDocument{
-		Version: "2012-10-17",
+		Version: policyVersion,
 		Statement: []policyStatement{
 			{
 				Sid:      "ListBackups",
@@ -67,20 +67,29 @@ func (a *AWSObjectClient) GrantBackup(who Principal, bucket string) error {
 	if err != nil {
 		return err
 	}
+	return a.putPolicy(who, roleBackupPolicyName, backupPolicyName(who.User), doc)
+}
+
+func (a *AWSObjectClient) RevokeBackup(who Principal, _ string) error {
+	return a.deletePolicy(who, roleBackupPolicyName, backupPolicyName(who.User))
+}
+
+// putPolicy gives who the policy doc: inline on a role as rolePolicy, or as
+// the managed policy userPolicy attached to a user.
+func (a *AWSObjectClient) putPolicy(who Principal, rolePolicy, userPolicy, doc string) error {
 	if who.Role != "" {
 		_, err := a.iam.PutRolePolicy(a.ctx, &iam.PutRolePolicyInput{
-			RoleName: &who.Role, PolicyName: aws.String(roleBackupPolicyName), PolicyDocument: &doc,
+			RoleName: &who.Role, PolicyName: aws.String(rolePolicy), PolicyDocument: &doc,
 		})
 		return err
 	}
-	name := backupPolicyName(who.User)
-	existing, err := a.localPolicy(name)
+	existing, err := a.localPolicy(userPolicy)
 	if err != nil {
 		return err
 	}
 	var arn string
 	if existing == nil {
-		p, err := a.iam.CreatePolicy(a.ctx, &iam.CreatePolicyInput{PolicyName: &name, PolicyDocument: &doc})
+		p, err := a.iam.CreatePolicy(a.ctx, &iam.CreatePolicyInput{PolicyName: &userPolicy, PolicyDocument: &doc})
 		if err != nil {
 			return err
 		}
@@ -95,18 +104,19 @@ func (a *AWSObjectClient) GrantBackup(who Principal, bucket string) error {
 	return err
 }
 
-func (a *AWSObjectClient) RevokeBackup(who Principal, _ string) error {
-	var missing *iamtypes.NoSuchEntityException
+// deletePolicy removes what putPolicy gave.
+func (a *AWSObjectClient) deletePolicy(who Principal, rolePolicy, userPolicy string) error {
 	if who.Role != "" {
 		_, err := a.iam.DeleteRolePolicy(a.ctx, &iam.DeleteRolePolicyInput{
-			RoleName: &who.Role, PolicyName: aws.String(roleBackupPolicyName),
+			RoleName: &who.Role, PolicyName: aws.String(rolePolicy),
 		})
+		var missing *iamtypes.NoSuchEntityException
 		if errors.As(err, &missing) {
 			return nil
 		}
 		return err
 	}
-	return a.deleteUserPolicy(who.User, backupPolicyName(who.User))
+	return a.deleteUserPolicy(who.User, userPolicy)
 }
 
 // deleteUserPolicy detaches and deletes the managed policy name from user.
@@ -149,4 +159,60 @@ func (a *AWSObjectClient) DeletePrefix(bucket, prefix string) error {
 		}
 	}
 	return nil
+}
+
+// roleRestorePolicyName is the inline policy on Gitea's role that grants the
+// backup bucket it's restored from.
+const roleRestorePolicyName = "restore-access"
+
+func restorePolicyName(user string) string { return user + "-restore" }
+
+// restoreAccess lets Gitea list and read bucket, and decrypt with its key.
+func restoreAccess(bucket, keyARN string) (string, error) {
+	doc := policyDocument{
+		Version: policyVersion,
+		Statement: []policyStatement{
+			{
+				Sid:      "ListBackup",
+				Effect:   allow,
+				Action:   []string{"s3:ListBucket", "s3:GetBucketLocation"},
+				Resource: []string{"arn:aws:s3:::" + bucket},
+			},
+			{
+				Sid:      "ReadBackup",
+				Effect:   allow,
+				Action:   []string{"s3:GetObject"},
+				Resource: []string{"arn:aws:s3:::" + bucket + "/*"},
+			},
+		},
+	}
+	if keyARN != "" {
+		doc.Statement = append(doc.Statement, policyStatement{
+			Sid:      "DecryptBackup",
+			Effect:   allow,
+			Action:   []string{"kms:Decrypt"},
+			Resource: []string{keyARN},
+		})
+	}
+	b, err := json.Marshal(doc)
+	return string(b), err
+}
+
+// GrantRestore uses the key the operator created for bucket, or ObjectOpts'
+// KMSKey: a backup bucket encrypted with a key of your own restores into an
+// instance configured with the same key.
+func (a *AWSObjectClient) GrantRestore(who Principal, bucket string) error {
+	keyARN, err := a.bucketKey(bucket, false)
+	if err != nil {
+		return fmt.Errorf("backup bucket key: %w", err)
+	}
+	doc, err := restoreAccess(bucket, keyARN)
+	if err != nil {
+		return err
+	}
+	return a.putPolicy(who, roleRestorePolicyName, restorePolicyName(who.User), doc)
+}
+
+func (a *AWSObjectClient) RevokeRestore(who Principal, _ string) error {
+	return a.deletePolicy(who, roleRestorePolicyName, restorePolicyName(who.User))
 }

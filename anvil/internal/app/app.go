@@ -92,6 +92,11 @@ func podNamespace() string {
 }
 
 func Run(b backend.Backend) {
+	// "manager restore" restores a backup and exits; the operator runs it as
+	// an init container of a Gitea created with spec.restore.
+	if len(os.Args) > 1 && os.Args[1] == restoreCommand {
+		os.Exit(runRestore(b))
+	}
 	var metricsAddr string
 	// var enableLeaderElection bool
 	var probeAddr string

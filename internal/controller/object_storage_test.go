@@ -51,8 +51,8 @@ type mockObjectClient struct {
 	buildErr error
 }
 
-func newMockObjectClient(provider string, buckets ...string) *mockObjectClient {
-	return &mockObjectClient{provider: provider, buckets: buckets, errs: map[string]error{}}
+func newMockObjectClient(provider string) *mockObjectClient {
+	return &mockObjectClient{provider: provider, errs: map[string]error{}}
 }
 
 // factory is a GiteaReconciler.NewObjectClient that returns the mock.
@@ -321,4 +321,12 @@ func (m *mockObjectClient) RevokeBackup(who hclient.Principal, bucket string) er
 
 func (m *mockObjectClient) DeletePrefix(bucket, prefix string) error {
 	return m.record("DeletePrefix " + bucket + " " + prefix)
+}
+
+func (m *mockObjectClient) GrantRestore(who hclient.Principal, bucket string) error {
+	return m.record("GrantRestore " + who.User + who.Role + " " + bucket)
+}
+
+func (m *mockObjectClient) RevokeRestore(who hclient.Principal, bucket string) error {
+	return m.record("RevokeRestore " + who.User + who.Role + " " + bucket)
 }

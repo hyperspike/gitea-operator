@@ -15,7 +15,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"path/filepath"
 	"sync"
@@ -121,7 +120,7 @@ type Version struct {
 // database off the pod's ephemeral storage. It first fails if the database has
 // tables the dump would leave out.
 func (backend) DumpDatabase(ctx context.Context, w io.Writer) error {
-	e, err := db.GetMasterEngine(db.GetEngine(ctx))
+	e, err := engine(ctx)
 	if err != nil {
 		return err
 	}
@@ -155,25 +154,6 @@ func (backend) DumpDatabase(ctx context.Context, w io.Writer) error {
 	return e.DumpTables(tables, w)
 }
 
-func (backend) BackupDestination(ctx context.Context, bucket, prefix string) (backup.Store, error) {
-	if err := loadSettings(); err != nil {
-		return nil, err
-	}
-	src := setting.Attachment.Storage
-	if src == nil || src.Type != setting.MinioStorageType {
-		return nil, fmt.Errorf("backups need object storage")
-	}
-	cfg := src.MinioConfig
-	cfg.Bucket = bucket
-	cfg.BasePath = prefix
-	cfg.ServeDirect = false
-	s, err := storage.NewMinioStorage(ctx, &setting.Storage{Type: setting.MinioStorageType, MinioConfig: cfg})
-	if err != nil {
-		return nil, err
-	}
-	return store{s}, nil
-}
-
 // store adapts a Forgejo object store.
 type store struct{ s storage.ObjectStorage }
 
@@ -188,6 +168,10 @@ func (s store) Iterate(fn func(path string, size int64, r io.Reader) error) erro
 	})
 }
 
-func (s store) Save(path string, r io.Reader) (int64, error) {
-	return s.s.Save(path, r, -1)
+func (s store) Save(path string, r io.Reader, size int64) (int64, error) {
+	return s.s.Save(path, r, size)
+}
+
+func (s store) Open(path string) (io.ReadCloser, error) {
+	return s.s.Open(path)
 }

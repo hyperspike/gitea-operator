@@ -45,3 +45,22 @@ func TestBackupAccessCannotDelete(t *testing.T) {
 		}
 	}
 }
+
+// TestRestoreAccessReadOnly pins that restoring only reads the backup.
+func TestRestoreAccessReadOnly(t *testing.T) {
+	doc, err := restoreAccess("gitea-operator-backup-old", "arn:aws:kms:us-east-2:123456789012:key/k")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var policy policyDocument
+	if err := json.Unmarshal([]byte(doc), &policy); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range policy.Statement {
+		for _, a := range s.Action {
+			if !strings.HasPrefix(a, "s3:Get") && !strings.HasPrefix(a, "s3:List") && a != "kms:Decrypt" {
+				t.Errorf("restore access allows %s", a)
+			}
+		}
+	}
+}

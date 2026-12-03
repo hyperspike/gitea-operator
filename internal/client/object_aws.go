@@ -197,7 +197,7 @@ func (a *AWSObjectClient) secureBucket(bucket, keyARN string) error {
 	}
 	arn := "arn:aws:s3:::" + bucket
 	policy, err := json.Marshal(policyDocument{
-		Version: "2012-10-17",
+		Version: policyVersion,
 		Statement: []policyStatement{{
 			Sid:       "DenyInsecureTransport",
 			Effect:    "Deny",
@@ -264,7 +264,7 @@ func lifecycleRules() []types.LifecycleRule {
 // bucketAccess is the policy that lets Gitea use bucket and its key.
 func bucketAccess(bucket, keyARN string) (string, error) {
 	doc := policyDocument{
-		Version: "2012-10-17",
+		Version: policyVersion,
 		Statement: []policyStatement{
 			{
 				Sid:      "ListObjectsInBucket",
@@ -494,9 +494,11 @@ func (a *AWSObjectClient) DeleteKey(userName, accessID string) error {
 
 func (a *AWSObjectClient) DeleteUser(userName string) error {
 	// IAM won't delete a user with policies attached, including the backup
-	// bucket's.
-	if err := a.deleteUserPolicy(userName, backupPolicyName(userName)); err != nil {
-		return err
+	// and restore buckets'.
+	for _, p := range []string{backupPolicyName(userName), restorePolicyName(userName)} {
+		if err := a.deleteUserPolicy(userName, p); err != nil {
+			return err
+		}
 	}
 	policy, err := a.localPolicy(userName)
 	if err != nil {
