@@ -38,7 +38,7 @@ func engine(ctx context.Context) (*xorm.Engine, error) {
 	return sess.Engine(), nil
 }
 
-func (backend) ConfigPath() string { return anvil.ConfigPath }
+func (backend) ConfigPath() string { return anvil.AppIni() }
 
 func (b backend) DatabaseTables(ctx context.Context) ([]string, error) {
 	if err := b.InitDB(ctx); err != nil {

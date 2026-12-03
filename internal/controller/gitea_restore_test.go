@@ -114,7 +114,7 @@ var _ = Describe("Gitea restore", func() {
 		}
 	})
 
-	It("grants read access to a completed Backup and restores before configure-gitea", func() {
+	It("grants read access to a completed Backup and restores before migrate", func() {
 		completedBackup(name+"-src", "gitea/gitea:1.27.3")
 		g := newGitea(&hyperv1.GiteaRestoreSpec{Backup: name + "-src"})
 
@@ -127,7 +127,7 @@ var _ = Describe("Gitea restore", func() {
 		Expect(cond.Reason).To(Equal("Restoring"))
 
 		Expect(r.upsertGiteaSts(ctx, g, "")).To(Succeed())
-		Expect(initContainers()).To(Equal([]string{"init-directories", "init-app-ini", restoreContainer, "configure-gitea"}))
+		Expect(initContainers()).To(Equal([]string{initDirsContainer, initAppIniContainer, restoreContainer, migrateContainer, configureContainer}))
 		sts := &appsv1.StatefulSet{}
 		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: name, Namespace: DEFAULT}, sts)).To(Succeed())
 		restore := sts.Spec.Template.Spec.InitContainers[2]
@@ -139,7 +139,7 @@ var _ = Describe("Gitea restore", func() {
 			corev1.EnvVar{Name: "ANVIL_RESTORE_REGION", Value: source.Region},
 		))
 		// configure-gitea keeps its database and admin settings.
-		Expect(sts.Spec.Template.Spec.InitContainers[3].Env).To(ContainElement(HaveField("Name", "GITEA_ADMIN_USERNAME")))
+		Expect(sts.Spec.Template.Spec.InitContainers[4].Env).To(ContainElement(HaveField("Name", "GITEA_ADMIN_USERNAME")))
 
 		By("finishing once the pod is up")
 		r.markRestored(g)

@@ -97,6 +97,11 @@ func Run(b backend.Backend) {
 	if len(os.Args) > 1 && os.Args[1] == restoreCommand {
 		os.Exit(runRestore(b))
 	}
+	// The init subcommands prepare the pod before the forge starts; see
+	// init.go.
+	if len(os.Args) > 1 && initCommands[os.Args[1]] != nil {
+		os.Exit(runInit(os.Args[1], b))
+	}
 	var metricsAddr string
 	// var enableLeaderElection bool
 	var probeAddr string

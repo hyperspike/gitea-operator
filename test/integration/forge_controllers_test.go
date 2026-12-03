@@ -107,46 +107,6 @@ var _ = Describe("Forge controllers", func() {
 			instance := func() hyperv1.InstanceType { return hyperv1.InstanceType{Name: instanceName} }
 			key := func(name string) types.NamespacedName { return types.NamespacedName{Name: name, Namespace: ns} }
 
-			// The configure-gitea init container's script, run with the
-			// forge's own CLI, as the pod runs it.
-			Describe("configure-gitea script", func() {
-				const initAdmin = "init-admin"
-				run := func(password string) string {
-					GinkgoHelper()
-					out, err := f.runScript(ctx, controller.ConfigureGiteaScript(),
-						"GITEA_ADMIN_USERNAME="+initAdmin, "GITEA_ADMIN_PASSWORD="+password)
-					Expect(err).NotTo(HaveOccurred(), out)
-					return out
-				}
-				// signsIn reports whether the password signs the admin in;
-				// NewClient already authenticates, to read the server version.
-				signsIn := func(password string) error {
-					c, err := g.NewClient(f.URL, g.SetBasicAuth(initAdmin, password))
-					if err != nil {
-						return err
-					}
-					_, _, err = c.GetMyUserInfo()
-					return err
-				}
-
-				It("creates the admin from the Secret's password", func() {
-					out := run("first-Passw0rd")
-					Expect(out).To(ContainSubstring("Creating now"))
-					Expect(signsIn("first-Passw0rd")).To(Succeed())
-					u, _, err := api.GetUserInfo(initAdmin)
-					Expect(err).NotTo(HaveOccurred())
-					Expect(u.IsAdmin).To(BeTrue())
-				})
-
-				It("resets the admin's password to the Secret's on a later start", func() {
-					password := "second p@ss $word"
-					out := run(password)
-					Expect(out).To(ContainSubstring("password sync done"))
-					Expect(signsIn(password)).To(Succeed())
-					Expect(signsIn("first-Passw0rd")).NotTo(Succeed())
-				})
-			})
-
 			Describe("User", func() {
 				It("creates an active user with the password from its Secret", func() {
 					Expect(k8sClient.Create(ctx, &corev1.Secret{

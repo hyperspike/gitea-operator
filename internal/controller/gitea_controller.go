@@ -220,6 +220,7 @@ func (r *GiteaReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 //nolint:unparam,gocyclo
 func (r *GiteaReconciler) reconcileGitea(ctx context.Context, gitea *hyperv1.Gitea) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
+	r.markForgeVersion(gitea)
 	if !r.postgresServed(gitea) {
 		msg := fmt.Sprintf("spec.postgres.provider is %q, but its operator's CRD isn't installed", postgresProvider(gitea))
 		if c := meta.FindStatusCondition(gitea.Status.Conditions, conditionDatabaseReady); c == nil || c.Reason != reasonPostgresOperatorMissing {
@@ -324,39 +325,6 @@ func (r *GiteaReconciler) reconcileGitea(ctx context.Context, gitea *hyperv1.Git
 	if err := r.upsertGiteaRoleBinding(ctx, gitea); err != nil {
 		return ctrl.Result{}, err
 	}
-	initScripts := map[string]string{
-		"configure_gpg_environment.sh": `#!/usr/bin/env bash
-set -eu
-
-gpg --batch --import /raw/private.asc`,
-		"init_directory_structure.sh": `#!/usr/bin/env bash
-
-set -euo pipefail
-
-set -x
-
-mkdir -p /data/git/.ssh
-mkdir -p /data/ssh
-mkdir -p /data/gitea/conf
-mkdir -p "${GITEA_TEMP}"
-chmod ug+rwx "${GITEA_TEMP}"
-
-if [ "$(id -u)" = 0 ]; then
-	chmod -R 700 /data/git/.ssh
-	chmod -R 700 /data/
-	chown 1000 -R /data
-	chown 1000:1000 "${GITEA_TEMP}"
-else
-	# Rootless pods run this as UID 1000 and get access through fsGroup. A
-	# previous root-mode pod may have left root-owned files, which only root
-	# can chmod; tighten the ones this user owns.
-	find /data/git/.ssh -user "$(id -u)" -exec chmod go-rwx {} +
-fi`,
-		"configure_gitea.sh": configureGiteaScript,
-	}
-	if err := r.upsertSecret(ctx, gitea, gitea.Name+"-init", initScripts, false); err != nil {
-		return ctrl.Result{}, err
-	}
 	password, err := r.getValkeyPassword(ctx, gitea)
 	if err != nil {
 		return ctrl.Result{}, err
@@ -403,178 +371,22 @@ fi`,
 	if err := r.upsertSecret(ctx, gitea, gitea.Name+"-admin", map[string]string{USERNAME: Gitea, PASSWORD: rs}, true); err != nil {
 		return ctrl.Result{}, err
 	}
-	configScripts := map[string]string{
-		"assertions": "",
-		"config_environment.sh": `#!/usr/bin/env bash
-    set -euo pipefail
-
-    function env2ini::log() {
-      printf "${1}\n"
-    }
-
-    function env2ini::read_config_to_env() {
-      local section="${1}"
-      local line="${2}"
-
-      if [[ -z "${line}" ]]; then
-        # skip empty line
-        return
-      fi
-      
-      # 'xargs echo -n' trims all leading/trailing whitespaces and a trailing new line
-      local setting="$(awk -F '=' '{print $1}' <<< "${line}" | xargs echo -n)"
-
-      if [[ -z "${setting}" ]]; then
-        env2ini::log '  ! invalid setting'
-        exit 1
-      fi
-
-      local value=''
-      local regex="^${setting}(\s*)=(\s*)(.*)"
-      if [[ $line =~ $regex ]]; then
-        value="${BASH_REMATCH[3]}"
-      else
-        env2ini::log '  ! invalid setting'
-        exit 1
-      fi
-
-      env2ini::log "    + '${setting}'"
-
-      if [[ -z "${section}" ]]; then
-        export "GITEA____${setting^^}=${value}"                           # '^^' makes the variable content uppercase
-        return
-      fi
-
-      local masked_section="${section//./_0X2E_}"                            # '//' instructs to replace all matches
-      masked_section="${masked_section//-/_0X2D_}"
-
-      export "GITEA__${masked_section^^}__${setting^^}=${value}"        # '^^' makes the variable content uppercase
-    }
-
-    function env2ini::reload_preset_envs() {
-      env2ini::log "Reloading preset envs..."
-
-      while read -r line; do
-        if [[ -z "${line}" ]]; then
-          # skip empty line
-          return
-        fi
-
-        # 'xargs echo -n' trims all leading/trailing whitespaces and a trailing new line
-        local setting="$(awk -F '=' '{print $1}' <<< "${line}" | xargs echo -n)"
-
-        if [[ -z "${setting}" ]]; then
-          env2ini::log '  ! invalid setting'
-          exit 1
-        fi
-
-        local value=''
-        local regex="^${setting}(\s*)=(\s*)(.*)"
-        if [[ $line =~ $regex ]]; then
-          value="${BASH_REMATCH[3]}"
-        else
-          env2ini::log '  ! invalid setting'
-          exit 1
-        fi
-
-        env2ini::log "  + '${setting}'"
-
-        export "${setting^^}=${value}"                           # '^^' makes the variable content uppercase
-      done < "/tmp/existing-envs"
-
-      rm /tmp/existing-envs
-    }
-
-
-    function env2ini::process_config_file() {
-      local config_file="${1}"
-      local section="$(basename "${config_file}")"
-
-      if [[ $section == '_generals_' ]]; then
-        env2ini::log "  [ini root]"
-        section=''
-      else
-        env2ini::log "  ${section}"
-      fi
-
-      while read -r line; do
-        env2ini::read_config_to_env "${section}" "${line}"
-      done < <(awk 1 "${config_file}")                             # Helm .toYaml trims the trailing new line which breaks line processing; awk 1 ... adds it back while reading
-    }
-
-    function env2ini::load_config_sources() {
-      local path="${1}"
-
-      if [[ -d "${path}" ]]; then
-        env2ini::log "Processing $(basename "${path}")..."
-
-        while read -d '' configFile; do
-          env2ini::process_config_file "${configFile}"
-        done < <(find "${path}" -type l -not -name '..data' -print0)
-
-        env2ini::log "\n"
-      fi
-    }
-
-    function env2ini::generate_initial_secrets() {
-      # These environment variables will either be
-      #   - overwritten with user defined values,
-      #   - initially used to set up Gitea
-      # Anyway, they won't harm existing app.ini files
-
-      export GITEA__SECURITY__INTERNAL_TOKEN=$(gitea generate secret INTERNAL_TOKEN)
-      export GITEA__SECURITY__SECRET_KEY=$(gitea generate secret SECRET_KEY)
-      export GITEA__OAUTH2__JWT_SECRET=$(gitea generate secret JWT_SECRET)
-      export GITEA__SERVER__LFS_JWT_SECRET=$(gitea generate secret LFS_JWT_SECRET)
-
-      env2ini::log "...Initial secrets generated\n"
-    }
-    
-    # save existing envs prior to script execution. Necessary to keep order of preexisting and custom envs
-    env | (grep -e '^GITEA__' || [[ $? == 1 ]]) > /tmp/existing-envs
-    
-    # MUST BE CALLED BEFORE OTHER CONFIGURATION
-    env2ini::generate_initial_secrets
-
-    env2ini::load_config_sources '/env-to-ini-mounts/inlines/'
-    env2ini::load_config_sources '/env-to-ini-mounts/additionals/'
-
-    # load existing envs to override auto generated envs
-    env2ini::reload_preset_envs
-
-    env2ini::log "=== All configuration sources loaded ===\n"
-
-    # safety to prevent rewrite of secret keys if an app.ini already exists
-    if [ -f ${GITEA_APP_INI} ]; then
-      env2ini::log 'An app.ini file already exists. To prevent overwriting secret keys, these settings are dropped and remain unchanged:'
-      env2ini::log '  - security.INTERNAL_TOKEN'
-      env2ini::log '  - security.SECRET_KEY'
-      env2ini::log '  - oauth2.JWT_SECRET'
-      env2ini::log '  - server.LFS_JWT_SECRET'
-
-      unset GITEA__SECURITY__INTERNAL_TOKEN
-      unset GITEA__SECURITY__SECRET_KEY
-      unset GITEA__OAUTH2__JWT_SECRET
-      unset GITEA__SERVER__LFS_JWT_SECRET
-    fi
-
-    # Gitea 1.26 replaced the standalone environment-to-ini (which took -o)
-    # with a wrapper around "gitea config edit-ini --in-place"; --config
-    # names the file to update in both.
-    environment-to-ini --config "$GITEA_APP_INI"`,
-	}
-	if err := r.upsertSecret(ctx, gitea, gitea.Name+"-config", configScripts, false); err != nil {
-		return ctrl.Result{}, err
-	}
-	// The pod mounts these Secrets; hashing them into the pod template rolls
+	// The pod mounts this Secret; hashing it into the pod template rolls
 	// the pod through the StatefulSet whenever Gitea's config changes.
-	hashed := []map[string]string{initScripts, configScripts, inlineConfig}
+	hashed := []map[string]string{inlineConfig}
 	if object.role != "" {
 		// IRSA's credentials are injected when the pod is created, so a new
 		// role needs a new pod.
 		hashed = append(hashed, map[string]string{"object-role": object.role})
 	}
 	if err := r.upsertGiteaSts(ctx, gitea, configHash(hashed...)); err != nil {
+		return ctrl.Result{}, err
+	}
+	// The init scripts once lived in these Secrets; anvil's init
+	// subcommands replaced them. Delete them only now that the
+	// StatefulSet's template no longer mounts them, so a pod recreated
+	// from the old template can't be left without its volumes.
+	if err := r.deleteStaleInitSecrets(ctx, gitea); err != nil {
 		return ctrl.Result{}, err
 	}
 	if err := r.upsertPDB(ctx, gitea); err != nil {
@@ -1634,11 +1446,6 @@ func (r *GiteaReconciler) upsertSecret(ctx context.Context, gitea *hyperv1.Gitea
 // keep their state on.
 const dataVolume = "data"
 
-func ptrInt32(num int) *int32 {
-	num32 := int32(num) // #nosec G115
-	return &num32
-}
-
 var ENV = map[string]string{
 	"GITEA_APP_INI":  "/data/gitea/conf/app.ini",
 	"GITEA_CUSTOM":   "/data/gitea",
@@ -1932,42 +1739,11 @@ func (r *GiteaReconciler) upsertGiteaSts(ctx context.Context, gitea *hyperv1.Git
 							FSGroup:      nonRootID(),
 							RunAsNonRoot: new(true),
 						}, */
-					InitContainers: []corev1.Container{
-						{
-							Name:         "init-directories",
-							Env:          env(nil),
-							Image:        image(gitea),
-							VolumeMounts: volumes(map[string]string{"init": "/usr/sbin"}),
-							Command: []string{
-								"/usr/sbin/init_directory_structure.sh",
-							},
-						},
-						{
-							Name:         "init-app-ini",
-							Env:          env(nil),
-							Image:        image(gitea),
-							VolumeMounts: volumes(map[string]string{"config": "/usr/sbin", "inline-config-sources": "/env-to-ini-mounts/inlines/"}),
-							Command: []string{
-								"/usr/sbin/config_environment.sh",
-							},
-						},
-						{
-							Name:         "configure-gitea",
-							Env:          env(map[string]string{"HOME": "/data/gitea/git"}), // "GITEA_ADMIN_USERNAME": Gitea, "GITEA_ADMIN_PASSWORD": "changeme"}),
-							Image:        image(gitea),
-							VolumeMounts: volumes(map[string]string{"init": "/usr/sbin"}),
-							Command: []string{
-								"/usr/sbin/configure_gitea.sh",
-							},
-							SecurityContext: &corev1.SecurityContext{
-								RunAsUser: nonRootID(),
-							},
-						},
-					},
+					InitContainers: initContainers(gitea),
 					Containers: []corev1.Container{
 						{
 							Name:         Gitea,
-							Env:          env(map[string]string{"SSH_LISTEN_PORT": "2222", "SSH_PORT": "22", "HOME": "/data/gitea/git", "TMPDIR": "/tmp/gitea"}),
+							Env:          env(map[string]string{"SSH_LISTEN_PORT": "2222", "SSH_PORT": "22", homeEnv: gitHome, "TMPDIR": "/tmp/gitea"}),
 							Image:        image(gitea),
 							VolumeMounts: volumes(nil),
 							Ports: []corev1.ContainerPort{
@@ -2008,7 +1784,7 @@ func (r *GiteaReconciler) upsertGiteaSts(ctx context.Context, gitea *hyperv1.Git
 							// ANVIL_INSTANCE limits the sidecar to Auths for this
 							// instance; POD_NAMESPACE is the namespace it watches.
 							Env: append(env(map[string]string{
-								"HOME":           "/data/gitea/git",
+								homeEnv:          gitHome,
 								"TMPDIR":         "/tmp/gitea",
 								"ANVIL_INSTANCE": gitea.Name,
 								"POD_NAMESPACE":  gitea.Namespace,
@@ -2021,7 +1797,7 @@ func (r *GiteaReconciler) upsertGiteaSts(ctx context.Context, gitea *hyperv1.Git
 							),
 							VolumeMounts: volumes(nil),
 							Command: []string{
-								"/manager",
+								anvilBinary,
 							},
 							Args: []string{
 								"--metrics-bind-address=:8443",
@@ -2052,31 +1828,13 @@ func (r *GiteaReconciler) upsertGiteaSts(ctx context.Context, gitea *hyperv1.Git
 								AllowPrivilegeEscalation: new(false),
 								Capabilities: &corev1.Capabilities{
 									Drop: []corev1.Capability{
-										"ALL",
+										dropAll,
 									},
 								},
 							},
 						},
 					},
 					Volumes: []corev1.Volume{
-						{
-							Name: "init",
-							VolumeSource: corev1.VolumeSource{
-								Secret: &corev1.SecretVolumeSource{
-									SecretName:  gitea.Name + "-init",
-									DefaultMode: ptrInt32(110),
-								},
-							},
-						},
-						{
-							Name: "config",
-							VolumeSource: corev1.VolumeSource{
-								Secret: &corev1.SecretVolumeSource{
-									SecretName:  gitea.Name + "-config",
-									DefaultMode: ptrInt32(110),
-								},
-							},
-						},
 						{
 							Name: "inline-config-sources",
 							VolumeSource: corev1.VolumeSource{
@@ -2123,7 +1881,9 @@ func (r *GiteaReconciler) upsertGiteaSts(ctx context.Context, gitea *hyperv1.Git
 			},
 		},
 	}
-	sts.Spec.Template.Spec.InitContainers[2].Env = append(sts.Spec.Template.Spec.InitContainers[2].Env, admins...)
+	inits := sts.Spec.Template.Spec.InitContainers
+	configure := containerNamed(inits, configureContainer)
+	configure.Env = append(configure.Env, admins...)
 	sts.Spec.Template.Spec.Containers[1].Env = append(sts.Spec.Template.Spec.Containers[1].Env, admins...)
 	if gitea.Spec.TLS {
 		sts.Spec.Template.Spec.Volumes = append(sts.Spec.Template.Spec.Volumes, corev1.Volume{
@@ -2138,15 +1898,10 @@ func (r *GiteaReconciler) upsertGiteaSts(ctx context.Context, gitea *hyperv1.Git
 			Name:      TLS,
 			MountPath: _CERTS,
 		})
-		sts.Spec.Template.Spec.InitContainers[0].VolumeMounts = append(sts.Spec.Template.Spec.InitContainers[0].VolumeMounts, corev1.VolumeMount{
-			Name:      TLS,
-			MountPath: _CERTS,
-		})
-		sts.Spec.Template.Spec.InitContainers[1].VolumeMounts = append(sts.Spec.Template.Spec.InitContainers[1].VolumeMounts, corev1.VolumeMount{
-			Name:      TLS,
-			MountPath: _CERTS,
-		})
-		sts.Spec.Template.Spec.InitContainers[2].VolumeMounts = append(sts.Spec.Template.Spec.InitContainers[2].VolumeMounts, corev1.VolumeMount{
+		// migrate loads the forge's settings, whose [server] section names
+		// the certificate files.
+		migrate := containerNamed(inits, migrateContainer)
+		migrate.VolumeMounts = append(migrate.VolumeMounts, corev1.VolumeMount{
 			Name:      TLS,
 			MountPath: _CERTS,
 		})
@@ -2236,8 +1991,12 @@ func (r *GiteaReconciler) upsertGiteaSts(ctx context.Context, gitea *hyperv1.Git
 			},
 		}
 	}
-	sts.Spec.Template.Spec.InitContainers[1].Env = append(sts.Spec.Template.Spec.InitContainers[1].Env, dbs...)
-	sts.Spec.Template.Spec.InitContainers[2].Env = append(sts.Spec.Template.Spec.InitContainers[2].Env, dbs...)
+	// init-app-ini writes the database settings into app.ini, which migrate
+	// and configure-gitea read.
+	for _, name := range []string{initAppIniContainer, migrateContainer, configureContainer} {
+		c := containerNamed(inits, name)
+		c.Env = append(c.Env, dbs...)
+	}
 	sts.Spec.Template.Spec.Containers[0].Env = append(sts.Spec.Template.Spec.Containers[0].Env, dbs...)
 	sts.Spec.Template.Spec.Containers[1].Env = append(sts.Spec.Template.Spec.Containers[1].Env, dbs...)
 	envs := []corev1.EnvVar{

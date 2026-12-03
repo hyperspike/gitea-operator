@@ -107,6 +107,11 @@ spec:
 Setting `spec.image` to a Forgejo image (e.g. `codeberg.org/forgejo/forgejo:17.0.2`)
 deploys Forgejo instead; see [`gitea.yaml`](gitea.yaml).
 
+The operator supports Gitea 1.20 and Forgejo 11 and later. Older releases'
+databases lack columns anvil uses, so creating the admin can fail; a Gitea
+running one has a `ForgeVersionSupported` condition of `False` and a
+warning event.
+
 ### Users, orgs and repos
 
 ```yaml

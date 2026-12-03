@@ -92,6 +92,21 @@ test: manifests generate fmt vet envtest test-backends ## Run tests.
 test-backends: forgejo-src ## Run each backend module's tests, e.g. that backups dump every table.
 	$Qfor b in $(BACKENDS); do (cd backends/$$b && $(GO) test ./...) || exit 1; done
 
+# GITEA_IMAGE and FORGEJO_IMAGE (rootless images) pick other forge releases,
+# to check anvil against a schema other than the one it was built with.
+.PHONY: test-integration
+test-integration: forgejo-src ## Run each backend against Postgres migrated by its forge image (needs Docker).
+	$Qfor b in $(BACKENDS); do (cd backends/$$b && $(GO) test -tags integration -count 1 -v ./...) || exit 1; done
+
+# The oldest releases the operator supports (minGiteaVersion and
+# minForgejoVersion in internal/controller/forge_version.go); keep them in step.
+MIN_GITEA_IMAGE ?= gitea/gitea:1.20.0-rootless
+MIN_FORGEJO_IMAGE ?= codeberg.org/forgejo/forgejo:11.0.0-rootless
+
+.PHONY: test-integration-minimum
+test-integration-minimum: ## Run the integration tests against the oldest supported forge releases.
+	$Q$(MAKE) test-integration GITEA_IMAGE=$(MIN_GITEA_IMAGE) FORGEJO_IMAGE=$(MIN_FORGEJO_IMAGE)
+
 # Utilize Kind or modify the e2e tests to load the image locally, enabling compatibility with other vendors.
 .PHONY: test-e2e  # Run the e2e tests against a Kind k8s instance that is spun up.
 test-e2e:
