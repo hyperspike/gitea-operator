@@ -1,3 +1,8 @@
+# minikube's storage-provisioner makes hostPath PVs, and kubelet doesn't apply
+# a pod's fsGroup to hostPath volumes. On a worker node the PVC's directory is
+# created by root when the pod first mounts it, so rootless pods (Gitea runs as
+# UID 1000) can't write to it. This opens up every PVC directory, in every
+# namespace, on every node. Development clusters only.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -18,6 +23,8 @@ spec:
         name: minikube-pv-hack
     spec:
       terminationGracePeriodSeconds: 0
+      tolerations:
+      - operator: Exists
       containers:
       - name: minikube-pv-hack
         image: registry.access.redhat.com/ubi8:latest
@@ -25,8 +32,13 @@ spec:
         - bash
         - -c
         - |
+          # Directories are /target/<namespace>/<pvc>; the pod creates
+          # everything inside the PVC's directory itself.
+          shopt -s nullglob
           while : ; do
-            chmod 777 /target/*
+            for dir in /target/*/*/ ; do
+              chmod 777 "$dir"
+            done
             sleep 1
           done
         volumeMounts:
@@ -35,5 +47,5 @@ spec:
       volumes:
       - name: host-vol
         hostPath:
-          path: /tmp/hostpath-provisioner/default
-
+          path: /tmp/hostpath-provisioner
+          type: DirectoryOrCreate

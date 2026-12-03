@@ -1,6 +1,7 @@
 #!/bin/sh
 
-export SCRIPT_DIR=$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )
+# $0, not BASH_SOURCE, and no &>: /bin/sh may be dash, where neither works.
+export SCRIPT_DIR=$( cd -- "$( dirname -- "$0" )" >/dev/null 2>&1 && pwd )
 
 if [ ! -z ${CNPG} ] ; then
 	LATEST=$(curl -sL https://api.github.com/repos/cloudnative-pg/cloudnative-pg/releases/latest | jq -cr .tag_name | sed -e 's/^v//')
