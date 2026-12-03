@@ -81,8 +81,7 @@ func (r *Recorder) serveGCS(w http.ResponseWriter, req *http.Request, body []byt
 	default:
 		err = errUnmapped{}
 	}
-	var unmapped errUnmapped
-	if errors.As(err, &unmapped) {
+	if _, ok := errors.AsType[errUnmapped](err); ok {
 		return errUnmapped{"Cloud Storage " + req.Method + " " + req.URL.RequestURI()}
 	}
 	return err

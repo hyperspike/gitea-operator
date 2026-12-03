@@ -135,7 +135,7 @@ func ensureRepo(ctx context.Context, h *g.Client, owner repoOwner, repo *hyperv1
 			if !changed {
 				return nil
 			}
-			logger.Info("updating repo", owner.kind(), owner.name, "repo", name)
+			logger.Info("updating repo", "owner", owner.name, "ownerKind", owner.kind(), "repo", name)
 			_, _, err := h.EditRepo(owner.name, name, opt)
 			return err
 		}
@@ -156,7 +156,7 @@ func ensureRepo(ctx context.Context, h *g.Client, owner repoOwner, repo *hyperv1
 		return err
 	}
 
-	logger.Info("creating repo", owner.kind(), owner.name, "repo", name)
+	logger.Info("creating repo", "owner", owner.name, "ownerKind", owner.kind(), "repo", name)
 	if err := createRepo(h, owner, g.CreateRepoOption{
 		Name:          name,
 		Description:   repo.Spec.Description,
@@ -177,7 +177,7 @@ func ensureRepo(ctx context.Context, h *g.Client, owner repoOwner, repo *hyperv1
 	// A repository can't be created archived; archive it once it exists, after
 	// the push mirror is set up.
 	if repo.Spec.Archived {
-		if _, _, err := h.EditRepo(owner.name, name, g.EditRepoOption{Archived: ptrBool(true)}); err != nil {
+		if _, _, err := h.EditRepo(owner.name, name, g.EditRepoOption{Archived: new(true)}); err != nil {
 			return err
 		}
 	}

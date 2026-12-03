@@ -22,9 +22,10 @@ import (
 
 // BackupSpec defines the desired state of Backup.
 type BackupSpec struct {
-	// Instance is the Gitea to back up. It must be in the Backup's namespace
+	// instance is the Gitea to back up. It must be in the Backup's namespace
 	// and have spec.backup set.
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="instance is immutable"
+	// +required
 	Instance InstanceType `json:"instance"`
 }
 
@@ -48,50 +49,53 @@ const (
 // to find them again, so a Backup can be restored or deleted after its Gitea
 // is gone.
 type BackupDestination struct {
-	// Type of object storage: s3 or gcs.
+	// type of object storage: s3 or gcs.
+	// +required
 	Type string `json:"type"`
-	// Endpoint of the object storage.
+	// endpoint of the object storage.
 	// +optional
 	Endpoint string `json:"endpoint,omitempty"`
-	// Region of the bucket.
+	// region of the bucket.
 	// +optional
 	Region string `json:"region,omitempty"`
-	// Bucket the backup is written to.
+	// bucket the backup is written to.
+	// +required
 	Bucket string `json:"bucket"`
-	// Path is the prefix of the backup's files in the bucket, ending in "/".
+	// path is the prefix of the backup's files in the bucket, ending in "/".
+	// +required
 	Path string `json:"path"`
 }
 
 // BackupStatus defines the observed state of Backup.
 type BackupStatus struct {
-	// Phase is Pending, Running, Completed or Failed.
+	// phase is Pending, Running, Completed or Failed.
 	// +optional
 	Phase BackupPhase `json:"phase,omitempty"`
 
-	// Message explains the phase, e.g. why the backup failed.
+	// message explains the phase, e.g. why the backup failed.
 	// +optional
 	Message string `json:"message,omitempty"`
 
-	// Destination is where the backup is written, set when the Backup is
+	// destination is where the backup is written, set when the Backup is
 	// accepted.
 	// +optional
 	Destination *BackupDestination `json:"destination,omitempty"`
 
-	// Forge is the image of the forge the backup was taken from, e.g.
+	// forge is the image of the forge the backup was taken from, e.g.
 	// "gitea/gitea:1.27.3". A backup restores into the same forge, at that
 	// version or newer.
 	// +optional
 	Forge string `json:"forge,omitempty"`
 
-	// StartedAt is when anvil started writing the backup.
+	// startedAt is when anvil started writing the backup.
 	// +optional
 	StartedAt *metav1.Time `json:"startedAt,omitempty"`
 
-	// CompletedAt is when the backup completed or failed.
+	// completedAt is when the backup completed or failed.
 	// +optional
 	CompletedAt *metav1.Time `json:"completedAt,omitempty"`
 
-	// Size is the total size of the backup's files, in bytes, compressed.
+	// size is the total size of the backup's files, in bytes, compressed.
 	// +optional
 	Size int64 `json:"size,omitempty"`
 }
@@ -122,6 +126,7 @@ type Backup struct {
 	Spec BackupSpec `json:"spec"`
 
 	// status defines the observed state of Backup
+	// status is the observed state of the Backup.
 	// +optional
 	Status BackupStatus `json:"status,omitempty,omitzero"`
 }
@@ -132,5 +137,7 @@ type Backup struct {
 type BackupList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`
-	Items           []Backup `json:"items"`
+	// items is the list of Backups.
+	// +required
+	Items []Backup `json:"items"`
 }

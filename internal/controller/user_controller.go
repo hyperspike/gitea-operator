@@ -233,8 +233,8 @@ func (r *userSync) upsertUser(ctx context.Context, user *hyperv1.User) error {
 				Email:     &user.Spec.Email,
 				FullName:  &user.Spec.FullName,
 				LoginName: loginName,
-				Admin:     ptrBool(user.Spec.Admin),
-				Active:    ptrBool(true),
+				Admin:     new(user.Spec.Admin),
+				Active:    new(true),
 			}); err != nil {
 				logger.Error(err, "failed to update user", "user", user.Name)
 				return err
@@ -253,7 +253,7 @@ func (r *userSync) upsertUser(ctx context.Context, user *hyperv1.User) error {
 		Username:           user.Name,
 		SendNotify:         user.Spec.SendNotify,
 		SourceID:           user.Spec.SourceId,
-		MustChangePassword: ptrBool(false),
+		MustChangePassword: new(false),
 		Password:           pw,
 	})
 	if err != nil {
@@ -263,7 +263,7 @@ func (r *userSync) upsertUser(ctx context.Context, user *hyperv1.User) error {
 	if created != nil && !created.IsActive {
 		if _, err := r.h.AdminEditUser(user.Name, g.EditUserOption{
 			LoginName: loginName,
-			Active:    ptrBool(true),
+			Active:    new(true),
 		}); err != nil {
 			logger.Error(err, "failed to activate user", "user", user.Name)
 			return err

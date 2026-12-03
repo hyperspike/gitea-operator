@@ -21,29 +21,35 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// EDIT THIS FILE!  THIS IS SCAFFOLDING FOR YOU TO OWN!
-// NOTE: json tags are required.  Any new fields you add must have json tags for the fields to be serialized.
-
 // MigrateRepoSpec defines the desired state of MigrateRepo
 // +kubebuilder:validation:XValidation:rule="!has(self.service) || self.service == 'git' || has(self.authToken)",message="authToken is required for the github, gitlab, gitea and gogs services"
 type MigrateRepoSpec struct {
+	// user owns the migrated repository. Set user or org.
+	// +optional
 	User *UserRef `json:"user,omitempty"`
-	Org  *OrgRef  `json:"org,omitempty"`
-	// URL is the source URL of the repository to migrate. Both forges refuse
+	// org owns the migrated repository. Set user or org.
+	// +optional
+	Org *OrgRef `json:"org,omitempty"`
+	// url is the source URL of the repository to migrate. Both forges refuse
 	// a source on a local or private network, such as an in-cluster Service,
 	// unless [migrations] ALLOW_LOCALNETWORKS is set, and Forgejo refuses
 	// http:// and git:// sources unless [migrations] ALLOW_UNENCRYPTED is.
+	// +required
 	URL string `json:"url"`
-	// Description is the description of the repository.
+	// description is the description of the repository.
+	// +optional
 	Description string `json:"description,omitempty"`
-	// Private indicates whether the repository is private.
+	// private indicates whether the repository is private.
+	// +optional
 	Private bool `json:"private,omitempty"`
-	// Service The service to pull from
+	// service The service to pull from
 	// +kubebuilder:validation:Enum=git;github;gitlab;gogs;gitea
+	// +optional
 	Service string `json:"service,omitempty"`
-	// Mirror indicates whether to mirror the repository.
+	// mirror indicates whether to mirror the repository.
+	// +optional
 	Mirror bool `json:"mirror,omitempty"`
-	// AuthToken references a Secret key holding an access token for the
+	// authToken references a Secret key holding an access token for the
 	// source. Required for every service except git, since those migrate
 	// through the service's API.
 	// +optional
@@ -52,9 +58,6 @@ type MigrateRepoSpec struct {
 
 // MigrateRepoStatus defines the observed state of MigrateRepo.
 type MigrateRepoStatus struct {
-	// INSERT ADDITIONAL STATUS FIELD - define observed state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
-
 	// For Kubernetes API conventions, see:
 	// https://github.com/kubernetes/community/blob/master/contributors/devel/sig-architecture/api-conventions.md#typical-status-properties
 
@@ -89,6 +92,7 @@ type MigrateRepo struct {
 	Spec MigrateRepoSpec `json:"spec"`
 
 	// status defines the observed state of MigrateRepo
+	// status is the observed state of the MigrateRepo.
 	// +optional
 	Status MigrateRepoStatus `json:"status,omitempty,omitzero"`
 }
@@ -99,5 +103,7 @@ type MigrateRepo struct {
 type MigrateRepoList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`
-	Items           []MigrateRepo `json:"items"`
+	// items is the list of MigrateRepos.
+	// +required
+	Items []MigrateRepo `json:"items"`
 }

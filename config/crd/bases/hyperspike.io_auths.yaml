@@ -48,13 +48,15 @@ spec:
           metadata:
             type: object
           spec:
-            description: AuthSpec defines the desired state of Auth
+            description: spec is the desired state of the Auth.
             properties:
               autoDiscoveryURL:
-                description: The URL to the OIDC provider (e.g. https://oidc.example.com)
+                description: |-
+                  autoDiscoveryURL is the provider's OpenID discovery URL, e.g.
+                  https://oidc.example.com/.well-known/openid-configuration.
                 type: string
               clientID:
-                description: The client ID for the OIDC provider
+                description: clientID is the Secret key holding the OIDC client ID.
                 properties:
                   key:
                     description: The key of the secret to select from.  Must be a
@@ -77,7 +79,8 @@ spec:
                 type: object
                 x-kubernetes-map-type: atomic
               clientSecret:
-                description: The client secret for the OIDC provider
+                description: clientSecret is the Secret key holding the OIDC client
+                  secret.
                 properties:
                   key:
                     description: The key of the secret to select from.  Must be a
@@ -100,7 +103,8 @@ spec:
                 type: object
                 x-kubernetes-map-type: atomic
               groupClaimName:
-                description: Group Claim name to use for group membership
+                description: groupClaimName is the ID token claim that lists the user's
+                  groups.
                 type: string
               groupTeamMap:
                 additionalProperties:
@@ -110,7 +114,7 @@ spec:
                     type: array
                   type: object
                 description: |-
-                  GroupTeamMap adds users to Gitea teams from their identity provider
+                  groupTeamMap adds users to Gitea teams from their identity provider
                   groups when they sign in: group -> Gitea org name -> team names, for
                   example {"platform-eng": {"hyperspike": ["platform"]}}. Teams it maps
                   are left to group sync: an Org team on the same instance without an
@@ -118,30 +122,38 @@ spec:
                 type: object
               groupTeamMapRemoval:
                 description: |-
-                  GroupTeamMapRemoval also removes users from mapped teams when they are
+                  groupTeamMapRemoval also removes users from mapped teams when they are
                   no longer in the group.
                 type: boolean
               instance:
-                description: The Gitea instance to add the OIDC authentication to
+                description: instance is the Gitea to add the login source to.
                 properties:
                   labels:
                     additionalProperties:
                       type: string
+                    description: labels is not read.
                     type: object
                   name:
+                    description: name of the Gitea.
                     type: string
                   namespace:
+                    description: namespace of the Gitea. Defaults to the referring
+                      object's namespace.
                     type: string
                 required:
                 - name
                 type: object
               provider:
+                description: |-
+                  provider is the forge's OAuth2 provider name, e.g. openidConnect. An
+                  Auth with an empty provider is ignored.
                 type: string
               scopes:
-                description: Scopes to request from the OIDC provider
+                description: scopes to request from the OIDC provider
                 items:
                   type: string
                 type: array
+                x-kubernetes-list-type: atomic
             required:
             - autoDiscoveryURL
             - clientID
@@ -152,11 +164,11 @@ spec:
             - scopes
             type: object
           status:
-            description: AuthStatus defines the observed state of Auth
+            description: status is the observed state of the Auth.
             properties:
               conditions:
                 description: |-
-                  Conditions report the state of the login source in Gitea. "Ready" is
+                  conditions report the state of the login source in Gitea. "Ready" is
                   True once the source exists and matches the spec. "RestartPending" is
                   True while Gitea restarts to load changed provider settings (client
                   ID, client secret, discovery URL or scopes), which it reads only at
@@ -221,7 +233,7 @@ spec:
                 x-kubernetes-list-type: map
               sourceID:
                 description: |-
-                  SourceID is the ID of the login source in Gitea. The source is matched
+                  sourceID is the ID of the login source in Gitea. The source is matched
                   by name (the Auth's name); the ID is recorded for reference.
                 format: int64
                 type: integer

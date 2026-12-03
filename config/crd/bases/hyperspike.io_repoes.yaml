@@ -48,35 +48,36 @@ spec:
           metadata:
             type: object
           spec:
-            description: RepoSpec defines the desired state of Repo
+            description: spec is the desired state of the Repo.
             properties:
               archived:
                 description: |-
-                  Archived archives the repository in Gitea, making it read-only.
+                  archived archives the repository in Gitea, making it read-only.
                   Setting it back to false unarchives it.
                 type: boolean
               auto_init:
-                description: Whether the repository should be auto-intialized?
+                description: auto_init creates the repository with an initial commit.
                 type: boolean
               default_branch:
-                description: DefaultBranch of the repository (used when initializes
+                description: default_branch of the repository (used when initializes
                   and in template)
                 type: string
               description:
-                description: a brief explanation of the repo
+                description: description of the repository.
                 type: string
               gitignores:
-                description: Gitignores to use
+                description: gitignores to use
                 type: string
               issue_labels:
-                description: Issue Label set to use
+                description: issue_labels is the issue label set to create the repository
+                  with.
                 type: string
               license:
-                description: License to use
+                description: license to use
                 type: string
               name:
                 description: |-
-                  Name is the repository's name in Gitea. It defaults to metadata.name,
+                  name is the repository's name in Gitea. It defaults to metadata.name,
                   so metadata.name can be unique in the namespace (for example
                   "<org>-<repo>") while repositories in different orgs share a name. It
                   can't change after creation.
@@ -84,73 +85,84 @@ spec:
                 pattern: ^[a-zA-Z0-9_.-]+$
                 type: string
               org:
+                description: org owns the repository. Set user or org.
                 properties:
                   labels:
                     additionalProperties:
                       type: string
+                    description: labels is not read.
                     type: object
                   name:
+                    description: name of the Org.
                     type: string
                   namespace:
+                    description: namespace of the Org. Defaults to the referring object's
+                      namespace.
                     type: string
                 required:
                 - name
                 type: object
               private:
-                description: Whether the repository is private
+                description: private makes the repository private.
                 type: boolean
               push_mirror:
-                description: Mirror settings
+                description: push_mirror settings
                 properties:
                   enable:
-                    description: 'Enable is not read: a push mirror is set up whenever
+                    description: 'enable is not read: a push mirror is set up whenever
                       remote_url is set.'
                     type: boolean
                   interval:
-                    description: Interval for mirroring the repository
+                    description: interval for mirroring the repository
                     type: string
                   password:
-                    description: Password for authentication
+                    description: password for authentication
                     type: string
                   remote_url:
-                    description: Remote URL for the mirror
+                    description: remote_url the mirror pushes to.
                     type: string
                   sync_on_commit:
-                    description: SyncOnCommit indicates whether to sync on every commit
+                    description: sync_on_commit indicates whether to sync on every
+                      commit
                     type: boolean
                   user_name:
-                    description: UserName for authentication
+                    description: user_name for authentication
                     type: string
                 type: object
               readme:
-                description: Readme of the repository to create
+                description: readme of the repository to create
                 type: string
               template:
-                description: Whether the repository is template
+                description: template makes the repository a template.
                 type: boolean
               trust_model:
-                description: TrustModel of the repository
+                description: trust_model of the repository
                 type: string
               user:
+                description: user owns the repository. Set user or org.
                 properties:
                   labels:
                     additionalProperties:
                       type: string
+                    description: labels is not read.
                     type: object
                   name:
+                    description: name of the User.
                     type: string
                   namespace:
+                    description: namespace of the User. Defaults to the referring
+                      object's namespace.
                     type: string
                 required:
                 - name
                 type: object
             type: object
           status:
-            description: RepoStatus defines the observed state of Repo
+            description: status is the observed state of the Repo.
             properties:
               conditions:
                 description: |-
-                  Conditions report the repository's state. "Ready" is True once it exists in the forge and matches the spec,
+                  conditions report the repository's state. "Ready" is True once it exists in the forge and matches the spec,
                   and False, with a reason, while it waits for its Gitea instance or
                   the last attempt failed.
                 items:
@@ -213,7 +225,7 @@ spec:
                 x-kubernetes-list-type: map
               provisioned:
                 description: |-
-                  Provisioned is true once the repository exists in the forge.
+                  provisioned is true once the repository exists in the forge.
                   It is deprecated in favour of the Ready condition: it is still set,
                   and will be removed in a later release.
                 type: boolean

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -97,13 +98,7 @@ func (r *GiteaReconciler) upsertObject(ctx context.Context, gitea *hyperv1.Gitea
 		return objectAccess{}, err
 	}
 	bucketName := objectBucketName(gitea)
-	found := false
-	for _, bucket := range buckets {
-		if bucket == bucketName {
-			found = true
-			break
-		}
-	}
+	found := slices.Contains(buckets, bucketName)
 	if !found {
 		if err := objClient.CreateBucket(bucketName); err != nil {
 			logger.Error(err, "failed to create bucket")

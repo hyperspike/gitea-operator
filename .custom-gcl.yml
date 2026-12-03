@@ -1,0 +1,12 @@
+# golangci-lint built with module plugins: kube-api-linter for the CRD types
+# and logcheck for log calls. `make lint` builds it into bin/ (and rebuilds
+# it when this file changes); golangci-lint-action builds it in CI.
+version: v2.15.0 # keep in step with GOLANGCI_LINT_VERSION in the Makefile
+name: golangci-lint-custom
+destination: ./bin
+plugins:
+- module: 'sigs.k8s.io/kube-api-linter'
+  version: 'v0.0.0-20261030144752-d90122c89087'
+- module: 'sigs.k8s.io/logtools'
+  import: 'sigs.k8s.io/logtools/logcheck/gclplugin'
+  version: 'v0.11.0'

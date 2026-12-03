@@ -54,7 +54,7 @@ See `README.md` for the user-facing overview.
 make                 # manifests, generate, fmt, vet, then build ./manager (linux/amd64)
 make test            # envtest + unit tests (excludes test/e2e), writes cover.out
 make test-integration # testcontainers suite in test/integration (needs Docker)
-make lint            # golangci-lint (config in .golangci.yml)
+make lint            # golangci-lint, built with kube-api-linter for api/ (.custom-gcl.yml, .golangci.yml)
 make scan-gosec      # gosec, excluding anvil/
 make cloudscan       # trivy over the AWS/GCP resources the operator creates
 make manifests generate   # regenerate CRDs, RBAC and deepcopy

@@ -58,8 +58,8 @@ func BuildFromOrg(ctx context.Context, r rclient.Client, instance *hyperv1.OrgRe
 	if org.Spec.Instance.Namespace == "" {
 		org.Spec.Instance.Namespace = org.Namespace
 	}
-	c, gitea, err := Build(ctx, r, &org.Spec.Instance, "")
-	return c, gitea, org, err
+	c, forge, err := Build(ctx, r, &org.Spec.Instance, "")
+	return c, forge, org, err
 }
 
 func Build(ctx context.Context, r rclient.Client, instance *hyperv1.InstanceType, ns string) (*Client, *hyperv1.Gitea, error) {
@@ -153,9 +153,9 @@ func httpClient(ctx context.Context, CA []byte) *http.Client {
 // certificate is ready. A Certificate or Secret that doesn't exist yet, or a
 // Certificate that isn't Ready, isn't an error: the Gitea controller creates
 // the Certificate, and cert-manager issues it, after the Gitea exists.
-func getCACertificate(ctx context.Context, r rclient.Client, gitea *hyperv1.Gitea) ([]byte, bool, error) {
+func getCACertificate(ctx context.Context, r rclient.Client, instance *hyperv1.Gitea) ([]byte, bool, error) {
 	cert := &certv1.Certificate{}
-	if err := r.Get(ctx, types.NamespacedName{Namespace: gitea.Namespace, Name: gitea.Name}, cert); err != nil {
+	if err := r.Get(ctx, types.NamespacedName{Namespace: instance.Namespace, Name: instance.Name}, cert); err != nil {
 		return nil, false, rclient.IgnoreNotFound(err)
 	}
 	ready := false
@@ -168,11 +168,11 @@ func getCACertificate(ctx context.Context, r rclient.Client, gitea *hyperv1.Gite
 	if !ready {
 		return nil, false, nil
 	}
-	tls := &corev1.Secret{}
-	if err := r.Get(ctx, types.NamespacedName{Namespace: gitea.Namespace, Name: cert.Spec.SecretName}, tls); err != nil {
+	secret := &corev1.Secret{}
+	if err := r.Get(ctx, types.NamespacedName{Namespace: instance.Namespace, Name: cert.Spec.SecretName}, secret); err != nil {
 		return nil, false, rclient.IgnoreNotFound(err)
 	}
-	return tls.Data["ca.crt"], true, nil
+	return secret.Data["ca.crt"], true, nil
 }
 
 func (c *Client) Get(url string) (resp *http.Response, err error) {

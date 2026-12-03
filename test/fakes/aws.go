@@ -18,6 +18,7 @@ package fakes
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
@@ -26,7 +27,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -253,7 +254,7 @@ func (f *AWS) BucketNames() []string {
 	for n := range f.buckets {
 		names = append(names, n)
 	}
-	sort.Strings(names)
+	slices.Sort(names)
 	return names
 }
 
@@ -349,7 +350,7 @@ func (f *AWS) takeFailure(action string) (fakeAWSError, bool) {
 func (f *AWS) serveS3(w http.ResponseWriter, r *http.Request, body []byte) bool {
 	bucket, key := "", ""
 	path := strings.TrimPrefix(r.URL.Path, "/")
-	if host := strings.Split(r.Host, ":")[0]; strings.Count(host, ".") > 0 && !isIPv4(host) {
+	if host, _, _ := strings.Cut(r.Host, ":"); strings.Count(host, ".") > 0 && !isIPv4(host) {
 		// Virtual-hosted style: <bucket>.<endpoint host>.
 		bucket = strings.SplitN(host, ".", 2)[0]
 		key = path
@@ -617,7 +618,7 @@ func (f *AWS) listBuckets(w http.ResponseWriter) {
 	for n := range f.buckets {
 		names = append(names, n)
 	}
-	sort.Strings(names)
+	slices.Sort(names)
 	for _, n := range names {
 		out.Buckets = append(out.Buckets, b{n, fakeAWSTime})
 	}
@@ -688,11 +689,11 @@ func (b *fakeS3Bucket) deleteVersion(key, id string) {
 }
 
 func (b *fakeS3Bucket) sort() {
-	sort.Slice(b.entries, func(i, j int) bool { return b.entries[i].less(b.entries[j]) })
+	slices.SortFunc(b.entries, fakeS3Entry.compare)
 }
 
-func (e fakeS3Entry) less(o fakeS3Entry) bool {
-	return e.key < o.key || (e.key == o.key && e.versionID < o.versionID)
+func (e fakeS3Entry) compare(o fakeS3Entry) int {
+	return cmp.Or(cmp.Compare(e.key, o.key), cmp.Compare(e.versionID, o.versionID))
 }
 
 // listVersions pages through the bucket's versions and delete markers. The
@@ -706,7 +707,10 @@ func (b *fakeS3Bucket) listVersions(w http.ResponseWriter, bucket string, query 
 			// After every version of the marker key.
 			marker.versionID = "\xff"
 		}
-		start = sort.Search(len(b.entries), func(i int) bool { return marker.less(b.entries[i]) })
+		var found bool
+		if start, found = slices.BinarySearchFunc(b.entries, marker, fakeS3Entry.compare); found {
+			start++
+		}
 	}
 	end := min(start+s3MaxKeys, len(b.entries))
 

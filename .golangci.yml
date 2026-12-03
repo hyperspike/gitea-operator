@@ -8,9 +8,51 @@ linters:
   settings:
     goconst:
       min-occurrences: 5
+    depguard:
+      rules:
+        forbid-sort:
+          deny:
+            - pkg: sort
+              desc: use the slices package instead
+    modernize:
+      disable:
+        # Rewrites ObjectMeta: metav1.ObjectMeta{...} into promoted fields,
+        # unlike Kubernetes code anywhere else.
+        - embedlit
+    revive:
+      rules:
+        - name: comment-spacings
+        - name: import-shadowing
+    custom:
+      logcheck:
+        type: module
+        description: Checks structured logging calls.
+        original-url: sigs.k8s.io/logtools/logcheck
+      kubeapilinter:
+        type: module
+        description: Lints the CRD types against the Kubernetes API conventions.
+        settings:
+          linters:
+            # These want optional fields and structs to become pointers, which
+            # changes the Go types the controllers use. Left for a follow-up.
+            disable:
+              - defaults
+              - nonpointerstructs
+              - optionalfields
+              - requiredfields
+          lintersConfig:
+            conditions:
+              # The deprecated provisioned/ready bools come first; they go
+              # when those are removed.
+              isFirstField: Ignore
+              # +listType=map/+listMapKey=type are enough; patchStrategy and
+              # protobuf tags only matter to strategic merge patch and protobuf.
+              usePatchStrategy: Ignore
+              useProtobuf: Ignore
   default: none
   enable:
     - copyloopvar
+    - depguard
     - dupl
     - errcheck
     - ginkgolinter
@@ -18,10 +60,14 @@ linters:
     - gocyclo
     - govet
     - ineffassign
+    - kubeapilinter
     - lll
+    - logcheck
     - misspell
+    - modernize
     - nakedret
     - prealloc
+    - revive
     - staticcheck
     - unconvert
     - unparam
@@ -29,6 +75,23 @@ linters:
   exclusions:
     generated: lax
     rules:
+      - linters:
+          - kubeapilinter
+        path-except: ^api/
+      # Existing fields whose fix is a breaking API change: renaming snake_case
+      # JSON fields, replacing a map with a list, removing Backup's phase.
+      - linters:
+          - kubeapilinter
+        path: ^api/v1/repo_types\.go$
+        text: 'jsontags: field (RepoSpec\.(IssueLabels|AutoInit|DefaultBranch|TrustModel|Mirror)|MirrorSpec\.(RemoteURL|SyncOnCommit|UserName)) json tag'
+      - linters:
+          - kubeapilinter
+        path: ^api/v1/auth_types\.go$
+        text: 'nomaps: field AuthSpec\.GroupTeamMap '
+      - linters:
+          - kubeapilinter
+        path: ^api/v1/backup_types\.go$
+        text: 'nophase: .*BackupStatus\.Phase'
       - linters:
           - lll
         path: api/*

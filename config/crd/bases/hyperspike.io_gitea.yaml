@@ -60,10 +60,10 @@ spec:
           metadata:
             type: object
           spec:
-            description: GiteaSpec defines the desired state of Gitea
+            description: spec is the desired state of the Gitea.
             properties:
               affinity:
-                description: Affinity for the Gitea pod.
+                description: affinity for the Gitea pod.
                 properties:
                   nodeAffinity:
                     description: Describes node affinity scheduling rules for the
@@ -976,14 +976,14 @@ spec:
                 type: object
               backup:
                 description: |-
-                  Backup enables backups: the operator creates a backup bucket next to
+                  backup enables backups: the operator creates a backup bucket next to
                   the instance's bucket, lets Gitea write to it, and creates a Backup on
                   schedule. Needs objectStorage of type s3 or gcs.
                 properties:
                   keep:
                     default: 7
                     description: |-
-                      Keep is how many scheduled backups to keep, counting completed ones:
+                      keep is how many scheduled backups to keep, counting completed ones:
                       older scheduled Backups, and their files, are deleted. Backups you
                       create yourself aren't counted or deleted.
                     format: int32
@@ -991,35 +991,38 @@ spec:
                     type: integer
                   schedule:
                     description: |-
-                      Schedule is a cron expression for when to take backups, in UTC unless
+                      schedule is a cron expression for when to take backups, in UTC unless
                       it starts with CRON_TZ=<zone>, e.g. "0 3 * * *". Empty means backups
                       are only taken when you create a Backup.
                     type: string
                   suspend:
-                    description: Suspend stops scheduling backups, leaving existing
+                    description: suspend stops scheduling backups, leaving existing
                       ones in place.
                     type: boolean
                 type: object
               certIssuer:
-                description: TLS Cert-manager Issuer
+                description: certIssuer is the cert-manager issuer for the TLS certificate.
                 type: string
               certIssuerType:
                 default: ClusterIssuer
-                description: Cert-Manger Cluster Issuer Kind
+                description: certIssuerType is the kind of certIssuer.
                 enum:
                 - ClusterIssuer
                 - Issuer
                 type: string
               clusterDomain:
+                description: |-
+                  clusterDomain is the cluster's DNS domain. When empty the operator
+                  detects it, falling back to cluster.local.
                 type: string
               externalSSH:
                 description: |-
-                  Create a LoadBalancer Service named <name>-ssh exposing git-over-SSH on
+                  externalSSH creates a LoadBalancer Service named <name>-ssh exposing git-over-SSH on
                   port 22. SSH is always available in-cluster on the main Service.
                 type: boolean
               gateway:
                 description: |-
-                  Gateway exposes Gitea through the Gateway API instead of an Ingress:
+                  gateway exposes Gitea through the Gateway API instead of an Ingress:
                   the operator creates an HTTPRoute, and optionally a TCPRoute for SSH,
                   attached to existing Gateways. No Ingress is created while it is set.
                   Mutually exclusive with ingress.
@@ -1027,11 +1030,11 @@ spec:
                   annotations:
                     additionalProperties:
                       type: string
-                    description: Annotations added to the routes.
+                    description: annotations added to the routes.
                     type: object
                   certificate:
                     description: |-
-                      Certificate requests a cert-manager Certificate for host, stored in the
+                      certificate requests a cert-manager Certificate for host, stored in the
                       Secret <name>-gateway-tls in this namespace. Reference that Secret from
                       the Gateways' HTTPS listener (certificateRefs); for Gateways in other
                       namespaces the operator creates a ReferenceGrant allowing it. Unset,
@@ -1039,11 +1042,11 @@ spec:
                     properties:
                       issuer:
                         description: |-
-                          Issuer is the name of the cert-manager Issuer or ClusterIssuer.
+                          issuer is the name of the cert-manager Issuer or ClusterIssuer.
                           Defaults to spec.certIssuer.
                         type: string
                       issuerKind:
-                        description: IssuerKind is ClusterIssuer or Issuer. Defaults
+                        description: issuerKind is ClusterIssuer or Issuer. Defaults
                           to spec.certIssuerType.
                         enum:
                         - ClusterIssuer
@@ -1052,7 +1055,7 @@ spec:
                     type: object
                   host:
                     description: |-
-                      Host is the external hostname of the instance. It sets the HTTPRoute's
+                      host is the external hostname of the instance. It sets the HTTPRoute's
                       hostname and Gitea's ROOT_URL, DOMAIN and (unless sshHostname is set)
                       SSH_DOMAIN.
                     example: git.example.com
@@ -1060,7 +1063,7 @@ spec:
                     type: string
                   parentRefs:
                     description: |-
-                      ParentRefs are the Gateways, or Gateway listeners (sectionName), the
+                      parentRefs are the Gateways, or Gateway listeners (sectionName), the
                       HTTPRoute attaches to. A Gateway in another namespace must allow
                       routes from this one in its listener's allowedRoutes.
                     items:
@@ -1216,17 +1219,17 @@ spec:
                     x-kubernetes-list-type: atomic
                   ssh:
                     description: |-
-                      SSH exposes git-over-SSH through a TCPRoute, an alternative to
+                      ssh exposes git-over-SSH through a TCPRoute, an alternative to
                       externalSSH. It needs the TCPRoute CRD (standard channel from Gateway
                       API v1.5, experimental before) and a TCP listener on the Gateways.
                     properties:
                       enabled:
-                        description: Enabled creates the TCPRoute; disabling it deletes
+                        description: enabled creates the TCPRoute; disabling it deletes
                           it.
                         type: boolean
                       port:
                         description: |-
-                          Port of the Gateways' SSH listener, advertised in SSH clone URLs.
+                          port of the Gateways' SSH listener, advertised in SSH clone URLs.
                           Defaults to 22.
                         format: int32
                         maximum: 65535
@@ -1234,7 +1237,7 @@ spec:
                         type: integer
                       sectionName:
                         description: |-
-                          SectionName is the name of the Gateways' TCP listener for SSH. The
+                          sectionName is the name of the Gateways' TCP listener for SSH. The
                           TCPRoute attaches to that listener on each Gateway in parentRefs.
                           When empty, it attaches to the Gateways as a whole, and their
                           listeners decide whether it binds.
@@ -1248,20 +1251,20 @@ spec:
                 type: object
               image:
                 default: gitea/gitea:1.27.3
-                description: Override the operator set image
+                description: image is the Gitea or Forgejo image to run.
                 type: string
               ingress:
-                description: Ingress for external access. Leave it unset when using
+                description: ingress for external access. Leave it unset when using
                   gateway.
                 properties:
                   annotations:
                     additionalProperties:
                       type: string
-                    description: Ingress Annotations
+                    description: annotations added to the Ingress.
                     type: object
                   className:
                     description: |-
-                      ClassName is the IngressClass that serves the Ingress. Defaults to
+                      className is the IngressClass that serves the Ingress. Defaults to
                       "nginx". With "openshift-default", the OpenShift router serves it as
                       an edge Route with the router's default certificate: the TLS section
                       is left out, and when spec.tls is false the
@@ -1269,18 +1272,18 @@ spec:
                       annotation yourself to choose another termination).
                     type: string
                   host:
-                    description: External Hostname of the instance
+                    description: host is the instance's external hostname.
                     example: git.local
                     type: string
                 type: object
               networkPolicy:
                 description: |-
-                  NetworkPolicy creates NetworkPolicies that only let expected clients
+                  networkPolicy creates NetworkPolicies that only let expected clients
                   reach Gitea, its database and its cache.
                 properties:
                   clientsFrom:
                     description: |-
-                      ClientsFrom selects other in-cluster clients of Gitea's HTTP and SSH
+                      clientsFrom selects other in-cluster clients of Gitea's HTTP and SSH
                       ports, such as CI systems.
                     items:
                       description: |-
@@ -1415,13 +1418,14 @@ spec:
                           x-kubernetes-map-type: atomic
                       type: object
                     type: array
+                    x-kubernetes-list-type: atomic
                   enabled:
-                    description: Enabled creates the policies; disabling it deletes
+                    description: enabled creates the policies; disabling it deletes
                       them.
                     type: boolean
                   ingressFrom:
                     description: |-
-                      IngressFrom selects the ingress controller, or the Gateway
+                      ingressFrom selects the ingress controller, or the Gateway
                       implementation's proxies with spec.gateway, which reach Gitea's HTTP
                       port (and its SSH port with spec.gateway.ssh). Defaults by
                       spec.ingress.className: the ingress-nginx namespace for nginx, and
@@ -1561,9 +1565,10 @@ spec:
                           x-kubernetes-map-type: atomic
                       type: object
                     type: array
+                    x-kubernetes-list-type: atomic
                   metricsFrom:
                     description: |-
-                      MetricsFrom selects Prometheus, which scrapes metrics when
+                      metricsFrom selects Prometheus, which scrapes metrics when
                       spec.prometheus is set. Defaults to every namespace, for the metrics
                       ports only.
                     items:
@@ -1699,9 +1704,10 @@ spec:
                           x-kubernetes-map-type: atomic
                       type: object
                     type: array
+                    x-kubernetes-list-type: atomic
                   operatorsFrom:
                     description: |-
-                      OperatorsFrom selects the operators that manage the database and cache,
+                      operatorsFrom selects the operators that manage the database and cache,
                       which connect to the pods they manage. Defaults to the postgres-operator
                       (Zalando) or cnpg-system (CNPG) namespace, and valkey-operator-system.
                     items:
@@ -1837,6 +1843,7 @@ spec:
                           x-kubernetes-map-type: atomic
                       type: object
                     type: array
+                    x-kubernetes-list-type: atomic
                 required:
                 - enabled
                 type: object
@@ -1844,16 +1851,17 @@ spec:
                 additionalProperties:
                   type: string
                 description: |-
-                  NodeSelector constrains the Gitea pod to nodes with these labels, e.g.
+                  nodeSelector constrains the Gitea pod to nodes with these labels, e.g.
                   to pin an instance to nodes with public IPs.
                 type: object
               objectStorage:
-                description: Object Storage for Gitea
+                description: objectStorage puts Gitea's attachments, LFS objects and
+                  packages in a bucket.
                 properties:
                   credentials:
                     default: accessKey
                     description: |-
-                      Credentials is how Gitea authenticates to the bucket. accessKey gives it
+                      credentials is how Gitea authenticates to the bucket. accessKey gives it
                       an IAM user (s3) or service account (gcs) with a key in the
                       <name>-object Secret, rotated weekly. irsa and podIdentity (s3 only)
                       instead let Gitea's ServiceAccount assume an IAM role, through IRSA or
@@ -1865,11 +1873,12 @@ spec:
                     - podIdentity
                     type: string
                   endpoint:
-                    description: Object Storage Endpoint
+                    description: endpoint of the object storage, when not the provider's
+                      default.
                     type: string
                   kmsKey:
                     description: |-
-                      KMSKey is the customer-managed key that encrypts the bucket the operator
+                      kmsKey is the customer-managed key that encrypts the bucket the operator
                       creates: for s3 a KMS key ID, ARN or alias in the bucket's region, for gcs
                       a Cloud KMS key name (projects/P/locations/L/keyRings/R/cryptoKeys/K) in
                       the bucket's location. When empty the operator creates a key for the
@@ -1879,11 +1888,11 @@ spec:
                       created after it is set; minio ignores it.
                     type: string
                   region:
-                    description: Object Cloud Provider Region
+                    description: region of the bucket.
                     type: string
                   roleArn:
                     description: |-
-                      RoleARN is an existing IAM role for irsa or podIdentity. When empty the
+                      roleArn is an existing IAM role for irsa or podIdentity. When empty the
                       operator creates a role that can use only this Gitea's bucket and key,
                       and deletes it with the bucket. A role you supply must trust Gitea's
                       ServiceAccount and grant the bucket itself.
@@ -1891,7 +1900,7 @@ spec:
                     type: string
                   type:
                     default: minio
-                    description: Object Storage Type
+                    description: type of object storage.
                     enum:
                     - minio
                     - gcs
@@ -1906,11 +1915,11 @@ spec:
                   rule: '!has(self.roleArn) || (has(self.credentials) && self.credentials
                     != ''accessKey'')'
               postgres:
-                description: Postgres Configuration
+                description: postgres Configuration
                 properties:
                   provider:
                     default: zalando
-                    description: Postgres Provider
+                    description: provider is the Postgres operator that runs the database.
                     enum:
                     - zalando
                     - cnpg
@@ -1918,16 +1927,17 @@ spec:
                 type: object
               prometheus:
                 default: false
-                description: enable prometheus integrations
+                description: prometheus creates ServiceMonitors for Gitea and its
+                  database and cache.
                 type: boolean
               prometheusLabels:
                 additionalProperties:
                   type: string
-                description: Additional Prometheus Labels
+                description: prometheusLabels are added to the ServiceMonitors.
                 type: object
               restore:
                 description: |-
-                  Restore creates the instance from a backup, before the forge first
+                  restore creates the instance from a backup, before the forge first
                   starts: its database, data directory (keeping this instance's app.ini
                   but the backup's secret keys), repositories and object storage. It can
                   only be set when the Gitea is created, and the instance's database must
@@ -1937,31 +1947,31 @@ spec:
                 properties:
                   backup:
                     description: |-
-                      Backup is a completed Backup in this namespace. Restoring into the
+                      backup is a completed Backup in this namespace. Restoring into the
                       same forge (Gitea or Forgejo) at the backup's version or newer is
                       supported; the forge migrates the database when it starts.
                     type: string
                   source:
                     description: |-
-                      Source is where a backup's files are, for restoring when its Backup no
+                      source is where a backup's files are, for restoring when its Backup no
                       longer exists, e.g. into a new cluster: a Backup's
                       status.destination. The path is the Backup's name followed by "/".
                     properties:
                       bucket:
-                        description: Bucket the backup is written to.
+                        description: bucket the backup is written to.
                         type: string
                       endpoint:
-                        description: Endpoint of the object storage.
+                        description: endpoint of the object storage.
                         type: string
                       path:
-                        description: Path is the prefix of the backup's files in the
+                        description: path is the prefix of the backup's files in the
                           bucket, ending in "/".
                         type: string
                       region:
-                        description: Region of the bucket.
+                        description: region of the bucket.
                         type: string
                       type:
-                        description: 'Type of object storage: s3 or gcs.'
+                        description: 'type of object storage: s3 or gcs.'
                         type: string
                     required:
                     - bucket
@@ -1975,7 +1985,7 @@ spec:
               rootless:
                 default: false
                 description: |-
-                  Rootless runs Gitea from the rootless image variant (spec.image with a
+                  rootless runs Gitea from the rootless image variant (spec.image with a
                   "-rootless" tag suffix) with every container as UID 1000, no added
                   capabilities and a read-only root filesystem, so the pod meets the
                   "restricted" Pod Security Standard. Turning it on or off rolls the
@@ -1983,24 +1993,24 @@ spec:
                 type: boolean
               smtp:
                 description: |-
-                  SMTP configures outgoing mail, used for notifications, password resets
+                  smtp configures outgoing mail, used for notifications, password resets
                   and registration confirmation. Changing it restarts Gitea.
                 properties:
                   from:
-                    description: From address of outgoing mail, e.g. "Gitea <gitea@example.com>".
+                    description: from address of outgoing mail, e.g. "Gitea <gitea@example.com>".
                     minLength: 1
                     type: string
                   host:
-                    description: Host of the SMTP server, without a port.
+                    description: host of the SMTP server, without a port.
                     minLength: 1
                     type: string
                   notifyMail:
                     description: |-
-                      NotifyMail enables email notifications to users (watched repos,
+                      notifyMail enables email notifications to users (watched repos,
                       mentions, reviews). Defaults to true.
                     type: boolean
                   password:
-                    description: Password references a Secret key holding the SMTP
+                    description: password references a Secret key holding the SMTP
                       password.
                     properties:
                       key:
@@ -2026,7 +2036,7 @@ spec:
                     x-kubernetes-map-type: atomic
                   port:
                     description: |-
-                      Port of the SMTP server. Defaults to 465 for smtps, 587 for
+                      port of the SMTP server. Defaults to 465 for smtps, 587 for
                       smtp+starttls and 25 for smtp.
                     format: int32
                     maximum: 65535
@@ -2035,7 +2045,7 @@ spec:
                   protocol:
                     default: smtp+starttls
                     description: |-
-                      Protocol used to talk to the server: smtps (implicit TLS),
+                      protocol used to talk to the server: smtps (implicit TLS),
                       smtp+starttls, or smtp (unencrypted).
                     enum:
                     - smtp
@@ -2043,12 +2053,12 @@ spec:
                     - smtp+starttls
                     type: string
                   skipVerify:
-                    description: SkipVerify disables verification of the server's
+                    description: skipVerify disables verification of the server's
                       TLS certificate.
                     type: boolean
                   user:
                     description: |-
-                      User references a Secret key holding the SMTP username. Omit both user
+                      user references a Secret key holding the SMTP username. Omit both user
                       and password for servers that don't require authentication.
                     properties:
                       key:
@@ -2081,23 +2091,23 @@ spec:
                   rule: has(self.user) == has(self.password)
               sshHostname:
                 description: |-
-                  Hostname advertised in SSH clone URLs, when different from the ingress
+                  sshHostname is advertised in SSH clone URLs, when different from the ingress
                   or gateway host (e.g. a DNS name pointing at the SSH LoadBalancer).
                 type: string
               sshService:
-                description: Settings for the SSH LoadBalancer Service created by
-                  externalSSH.
+                description: sshService configures the SSH LoadBalancer Service created
+                  by externalSSH.
                 properties:
                   annotations:
                     additionalProperties:
                       type: string
                     description: |-
-                      Annotations added to the Service, e.g. to request a specific address
+                      annotations added to the Service, e.g. to request a specific address
                       from MetalLB or a cloud load balancer.
                     type: object
                   externalTrafficPolicy:
                     description: |-
-                      ExternalTrafficPolicy of the Service. Local preserves client source IPs
+                      externalTrafficPolicy of the Service. Local preserves client source IPs
                       and only routes to nodes running Gitea.
                     enum:
                     - Cluster
@@ -2105,30 +2115,31 @@ spec:
                     type: string
                   loadBalancerClass:
                     description: |-
-                      LoadBalancerClass selects the load balancer implementation. It can only
+                      loadBalancerClass selects the load balancer implementation. It can only
                       be set when the Service is created.
                     type: string
                   loadBalancerIP:
                     description: |-
-                      LoadBalancerIP requests a specific IP from load balancers that support
+                      loadBalancerIP requests a specific IP from load balancers that support
                       it, giving the instance a stable public address.
                     type: string
                   loadBalancerSourceRanges:
-                    description: LoadBalancerSourceRanges restricts which client CIDRs
+                    description: loadBalancerSourceRanges restricts which client CIDRs
                       can reach SSH.
                     items:
                       type: string
                     type: array
+                    x-kubernetes-list-type: atomic
                 type: object
               storage:
-                description: Storage sets the size of the Gitea and database volumes.
+                description: storage sets the size of the Gitea and database volumes.
                 properties:
                   databaseSize:
                     anyOf:
                     - type: integer
                     - type: string
                     description: |-
-                      DatabaseSize is the size of each Postgres instance's volume. Defaults
+                      databaseSize is the size of each Postgres instance's volume. Defaults
                       to 15Gi.
                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                     x-kubernetes-int-or-string: true
@@ -2137,17 +2148,17 @@ spec:
                     - type: integer
                     - type: string
                     description: |-
-                      GiteaSize is the size of the Gitea data volume (repositories,
+                      giteaSize is the size of the Gitea data volume (repositories,
                       attachments, LFS). Defaults to 50Gi.
                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                     x-kubernetes-int-or-string: true
                 type: object
               tls:
                 default: false
-                description: Use TLS
+                description: tls serves Gitea over HTTPS with a certificate from cert-manager.
                 type: boolean
               tolerations:
-                description: Tolerations for the Gitea pod.
+                description: tolerations for the Gitea pod.
                 items:
                   description: |-
                     The pod this Toleration is attached to tolerates any taint that matches
@@ -2186,9 +2197,10 @@ spec:
                       type: string
                   type: object
                 type: array
+                x-kubernetes-list-type: atomic
               valkey:
                 default: false
-                description: Use Valkey
+                description: valkey runs a Valkey cache for Gitea.
                 type: boolean
             type: object
             x-kubernetes-validations:
@@ -2213,31 +2225,31 @@ spec:
               rule: '!has(self.restore) || (has(oldSelf.restore) && self.restore ==
                 oldSelf.restore)'
           status:
-            description: GiteaStatus defines the observed state of Gitea
+            description: status is the observed state of the Gitea.
             properties:
               backup:
-                description: Backup reports the instance's backups.
+                description: backup reports the instance's backups.
                 properties:
                   bucket:
-                    description: Bucket is the bucket backups are written to.
+                    description: bucket is the bucket backups are written to.
                     type: string
                   lastScheduleTime:
-                    description: LastScheduleTime is when the schedule last created
+                    description: lastScheduleTime is when the schedule last created
                       a Backup.
                     format: date-time
                     type: string
                   lastSuccessfulBackup:
-                    description: LastSuccessfulBackup is the most recent Backup that
+                    description: lastSuccessfulBackup is the most recent Backup that
                       completed.
                     type: string
                   lastSuccessfulTime:
-                    description: LastSuccessfulTime is when it completed.
+                    description: lastSuccessfulTime is when it completed.
                     format: date-time
                     type: string
                 type: object
               conditions:
                 description: |-
-                  Conditions report the instance's state. "Ready" is True once Gitea's
+                  conditions report the instance's state. "Ready" is True once Gitea's
                   API answers; DatabaseReady, CacheReady and InstanceReady report the
                   parts it waits for.
                 items:
@@ -2300,7 +2312,7 @@ spec:
                 x-kubernetes-list-type: map
               ready:
                 description: |-
-                  Ready mirrors the Ready condition.
+                  ready mirrors the Ready condition.
                   It is deprecated in favour of the Ready condition: it is still set,
                   and will be removed in a later release.
                 type: boolean

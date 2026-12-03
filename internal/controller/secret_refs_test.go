@@ -25,7 +25,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -105,7 +104,7 @@ var _ = Describe("Referenced secrets", func() {
 			mgr, err = ctrl.NewManager(cfg, ctrl.Options{
 				Scheme:     k8sClient.Scheme(),
 				Metrics:    metricsserver.Options{BindAddress: "0"},
-				Controller: config.Controller{SkipNameValidation: ptr.To(true)},
+				Controller: config.Controller{SkipNameValidation: new(true)},
 				Cache:      CacheOptions(cache.Options{}),
 				Client:     client.Options{Cache: &client.CacheOptions{DisableFor: UncachedObjects()}},
 			})

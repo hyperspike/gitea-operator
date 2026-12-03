@@ -51,52 +51,63 @@ spec:
           metadata:
             type: object
           spec:
-            description: OrgSpec defines the desired state of Org
+            description: spec is the desired state of the Org.
             properties:
               description:
-                description: A brief explanation of the organization.
+                description: description of the organization.
                 type: string
               fullname:
-                description: The human readable name of the organization.
+                description: fullname is the organization's display name.
                 type: string
               instance:
-                description: the gitea instance to build the org in
+                description: instance is the Gitea to create the organization in.
                 properties:
                   labels:
                     additionalProperties:
                       type: string
+                    description: labels is not read.
                     type: object
                   name:
+                    description: name of the Gitea.
                     type: string
                   namespace:
+                    description: namespace of the Gitea. Defaults to the referring
+                      object's namespace.
                     type: string
                 required:
                 - name
                 type: object
               location:
-                description: The physical location of the org, if any
+                description: location of the organization.
                 type: string
               name:
                 description: |-
-                  Name is the organization's name in Gitea. It defaults to
+                  name is the organization's name in Gitea. It defaults to
                   metadata.name; set it when the Gitea name isn't a valid Kubernetes name
                   (for example, it has capital letters). It can't change after creation.
                 maxLength: 40
                 pattern: ^[a-zA-Z0-9_.-]+$
                 type: string
               teams:
-                description: users list to
+                description: teams in the organization.
                 items:
                   properties:
                     createOrgRepo:
+                      description: |-
+                        createOrgRepo lets the team's members create repositories in the
+                        organization.
                       type: boolean
                     description:
+                      description: description of the team.
                       type: string
                     includeAllRepos:
+                      description: |-
+                        includeAllRepos gives the team access to every repository in the
+                        organization, including ones created later.
                       type: boolean
                     memberPolicy:
                       description: |-
-                        MemberPolicy says how members are managed. Exact makes the team's
+                        memberPolicy says how members are managed. Exact makes the team's
                         members match members, removing anyone else. Additive adds the listed
                         members and never removes one, so members added in Gitea or by an
                         identity provider's group sync stay. Ignore leaves membership alone.
@@ -109,12 +120,17 @@ spec:
                       - Ignore
                       type: string
                     members:
+                      description: members are the usernames in the team.
                       items:
                         type: string
                       type: array
+                      x-kubernetes-list-type: atomic
                     name:
+                      description: name of the team.
+                      minLength: 1
                       type: string
                     permission:
+                      description: permission the team has on the organization's repositories.
                       enum:
                       - none
                       - read
@@ -123,9 +139,11 @@ spec:
                       - owner
                       type: string
                     units:
+                      description: 'units is not read: use unitsMap.'
                       items:
                         type: string
                       type: array
+                      x-kubernetes-list-type: atomic
                     unitsMap:
                       additionalProperties:
                         description: TeamUnitAccess is a team's access to one repository
@@ -136,7 +154,7 @@ spec:
                         - write
                         type: string
                       description: |-
-                        UnitsMap sets the access to each repository unit, as the web UI's
+                        unitsMap sets the access to each repository unit, as the web UI's
                         per-unit table does, for example {"repo.code": "write", "repo.wiki":
                         "read"}. Units it leaves out get no access. When unset, the team gets
                         its permission on every unit. Units are repo.code, repo.issues,
@@ -155,21 +173,24 @@ spec:
                     rule: '!has(self.unitsMap) || !has(self.permission) || self.permission
                       in [''none'', ''read'', ''write'']'
                 type: array
+                x-kubernetes-list-type: atomic
               visibility:
-                description: The ACL name of the org. public, private, etc.
+                description: |-
+                  visibility of the organization: public, limited or private. Anything
+                  else is private.
                 type: string
               website:
-                description: The url of the website associated with this org.
+                description: website of the organization.
                 type: string
             required:
             - instance
             type: object
           status:
-            description: OrgStatus defines the observed state of Org
+            description: status is the observed state of the Org.
             properties:
               conditions:
                 description: |-
-                  Conditions report the state of the org in Gitea. "Ready" is True once
+                  conditions report the state of the org in Gitea. "Ready" is True once
                   the org exists and matches the spec; "TeamsSynced" is True once every
                   team and its members are applied. A team member that doesn't exist in
                   Gitea leaves TeamsSynced False with reason MemberNotFound until the
@@ -234,7 +255,7 @@ spec:
                 x-kubernetes-list-type: map
               provisioned:
                 description: |-
-                  Provisioned is true once the org exists in the forge.
+                  provisioned is true once the org exists in the forge.
                   It is deprecated in favour of the Ready condition: it is still set,
                   and will be removed in a later release.
                 type: boolean

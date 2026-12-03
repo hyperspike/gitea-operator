@@ -22,12 +22,11 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	hyperspikeiov1 "hyperspike.io/gitea-operator/api/v1"
 )
 
-// AuthReconciler reconciles a Auth object
+// AuthReconciler reconciles an Auth object
 type AuthReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
@@ -37,20 +36,12 @@ type AuthReconciler struct {
 // +kubebuilder:rbac:groups=hyperspike.io,resources=auths/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=hyperspike.io,resources=auths/finalizers,verbs=update
 
-// Reconcile is part of the main kubernetes reconciliation loop which aims to
-// move the current state of the cluster closer to the desired state.
-// TODO(user): Modify the Reconcile function to compare the state specified by
-// the Auth object against the actual cluster state, and then
-// perform operations to make the cluster state reflect the state specified by
-// the user.
-//
-// For more details, check Reconcile and its Result here:
-// - https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.19.0/pkg/reconcile
+// Reconcile does nothing: the anvil sidecar in each forge pod watches Auth
+// objects and writes the login sources into the forge's database. The
+// RBAC markers above stay because the Gitea reconciler grants anvil's
+// ServiceAccount these verbs on auths, and Kubernetes only lets the
+// operator grant permissions it holds itself.
 func (r *AuthReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	_ = log.FromContext(ctx)
-
-	// TODO(user): your logic here
-
 	return ctrl.Result{}, nil
 }
 

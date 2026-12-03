@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 
 	certv1 "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
@@ -140,9 +141,7 @@ func (r *GiteaReconciler) upsertOwned(ctx context.Context, gitea *hyperv1.Gitea,
 		if l == nil {
 			l = map[string]string{}
 		}
-		for k, v := range labels(gitea.Name) {
-			l[k] = v
-		}
+		maps.Copy(l, labels(gitea.Name))
 		obj.SetLabels(l)
 		applyManagedAnnotations(obj, annotations)
 		mutate()

@@ -262,10 +262,6 @@ exec s6-svscan /etc/s6`
 // runner's own UID instead.
 const subIDRange = "rootless:1001:64535\n"
 
-func ptr32(i int32) *int32 {
-	return &i
-}
-
 func runnerSubIDName(runner *hyperv1.Runner) string {
 	return runner.Name + "-subid"
 }
@@ -328,7 +324,7 @@ func runnerStatefulSet(runner *hyperv1.Runner, instanceUrl, instanceName string)
 			Labels:    labels(runner.Name),
 		},
 		Spec: appsv1.StatefulSetSpec{
-			Replicas: ptr32(int32(runner.Spec.Replicas)), // #nosec G115
+			Replicas: new(runner.Spec.Replicas),
 			Selector: &metav1.LabelSelector{
 				MatchLabels: labels(runner.Name),
 			},
@@ -410,7 +406,7 @@ func dindRunnerPod(common []corev1.EnvVar) corev1.PodSpec {
 				Name:  "daemon",
 				Image: dindImage,
 				SecurityContext: &corev1.SecurityContext{
-					Privileged: ptrBool(true),
+					Privileged: new(true),
 				},
 				Env: []corev1.EnvVar{
 					{
@@ -438,7 +434,7 @@ func rootlessRunnerPod(runner *hyperv1.Runner, common []corev1.EnvVar) corev1.Po
 			RunAsUser:    nonRootID(),
 			RunAsGroup:   nonRootID(),
 			FSGroup:      nonRootID(),
-			RunAsNonRoot: ptrBool(true),
+			RunAsNonRoot: new(true),
 		},
 		Volumes: []corev1.Volume{
 			{
@@ -457,7 +453,7 @@ func rootlessRunnerPod(runner *hyperv1.Runner, common []corev1.EnvVar) corev1.Po
 				Command: []string{"bash", "-c", rootlessRunnerScript},
 				Env:     common,
 				SecurityContext: &corev1.SecurityContext{
-					Privileged: ptrBool(true),
+					Privileged: new(true),
 				},
 				VolumeMounts: []corev1.VolumeMount{
 					{
@@ -481,7 +477,7 @@ func rootlessRunnerPod(runner *hyperv1.Runner, common []corev1.EnvVar) corev1.Po
 	// containers (only allowed with hostUsers: false), SETUID and SETGID for
 	// newuidmap/newgidmap, which get them through file capabilities, and a
 	// tun device for its network namespace.
-	pod.HostUsers = ptrBool(false)
+	pod.HostUsers = new(false)
 	charDevice := corev1.HostPathCharDev
 	pod.Volumes = append(pod.Volumes,
 		corev1.Volume{
@@ -502,7 +498,7 @@ func rootlessRunnerPod(runner *hyperv1.Runner, common []corev1.EnvVar) corev1.Po
 	c := &pod.Containers[0]
 	unmasked := corev1.UnmaskedProcMount
 	c.SecurityContext = &corev1.SecurityContext{
-		AllowPrivilegeEscalation: ptrBool(true),
+		AllowPrivilegeEscalation: new(true),
 		ProcMount:                &unmasked,
 		SeccompProfile:           &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeUnconfined},
 		AppArmorProfile:          &corev1.AppArmorProfile{Type: corev1.AppArmorProfileTypeUnconfined},
@@ -566,7 +562,7 @@ func (r *RunnerReconciler) upsertRunnerSts(ctx context.Context, runner *hyperv1.
 	}
 	// Grow each replica's volume; the claim template only applies to new ones.
 	size := runnerSize(runner)
-	for i := 0; i < runner.Spec.Replicas; i++ {
+	for i := range int(runner.Spec.Replicas) {
 		key := types.NamespacedName{Name: statefulSetPVC(dataVolume, runner.Name, i), Namespace: runner.Namespace}
 		if err := growPVC(ctx, r.Client, r.Recorder, runner, key, size); err != nil {
 			return err

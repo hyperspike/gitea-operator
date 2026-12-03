@@ -13,20 +13,13 @@ resources:
     namespaced: true
   controller: true
   domain: hyperspike.io
-  kind: Gitea
-  path: hyperspike.io/gitea-operator/api/v1beta1
-  version: v1beta1
-- api:
-    crdVersion: v1
-    namespaced: true
-  controller: true
-  domain: hyperspike.io
   kind: User
   path: hyperspike.io/gitea-operator/api/v1
   version: v1
 - api:
     crdVersion: v1
     namespaced: true
+  controller: true
   domain: hyperspike.io
   kind: Gitea
   path: hyperspike.io/gitea-operator/api/v1
@@ -69,6 +62,14 @@ resources:
   controller: true
   domain: hyperspike.io
   kind: MigrateRepo
+  path: hyperspike.io/gitea-operator/api/v1
+  version: v1
+- api:
+    crdVersion: v1
+    namespaced: true
+  controller: true
+  domain: hyperspike.io
+  kind: Backup
   path: hyperspike.io/gitea-operator/api/v1
   version: v1
 version: "3"

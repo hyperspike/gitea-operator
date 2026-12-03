@@ -21,31 +21,35 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// EDIT THIS FILE!  THIS IS SCAFFOLDING FOR YOU TO OWN!
-// NOTE: json tags are required.  Any new fields you add must have json tags for the fields to be serialized.
-
 // AuthSpec defines the desired state of Auth
 type AuthSpec struct {
-	// +kubebuilder:validation:Required
+	// provider is the forge's OAuth2 provider name, e.g. openidConnect. An
+	// Auth with an empty provider is ignored.
+	// +required
 	Provider string `json:"provider"`
 
-	// The client ID for the OIDC provider
-	// +kubebuilder:validation:Required
+	// clientID is the Secret key holding the OIDC client ID.
+	// +required
 	ClientID corev1.SecretKeySelector `json:"clientID"`
-	// The client secret for the OIDC provider
-	// +kubebuilder:validation:Required
+	// clientSecret is the Secret key holding the OIDC client secret.
+	// +required
 	ClientSecret corev1.SecretKeySelector `json:"clientSecret"`
 
-	// The URL to the OIDC provider (e.g. https://oidc.example.com)
+	// autoDiscoveryURL is the provider's OpenID discovery URL, e.g.
+	// https://oidc.example.com/.well-known/openid-configuration.
+	// +required
 	AutoDiscoveryURL string `json:"autoDiscoveryURL"`
 
-	// Scopes to request from the OIDC provider
+	// scopes to request from the OIDC provider
+	// +listType=atomic
+	// +required
 	Scopes []string `json:"scopes"`
 
-	// Group Claim name to use for group membership
+	// groupClaimName is the ID token claim that lists the user's groups.
+	// +required
 	GroupClaimName string `json:"groupClaimName"`
 
-	// GroupTeamMap adds users to Gitea teams from their identity provider
+	// groupTeamMap adds users to Gitea teams from their identity provider
 	// groups when they sign in: group -> Gitea org name -> team names, for
 	// example {"platform-eng": {"hyperspike": ["platform"]}}. Teams it maps
 	// are left to group sync: an Org team on the same instance without an
@@ -53,24 +57,24 @@ type AuthSpec struct {
 	// +optional
 	GroupTeamMap map[string]map[string][]string `json:"groupTeamMap,omitempty"`
 
-	// GroupTeamMapRemoval also removes users from mapped teams when they are
+	// groupTeamMapRemoval also removes users from mapped teams when they are
 	// no longer in the group.
 	// +optional
 	GroupTeamMapRemoval bool `json:"groupTeamMapRemoval,omitempty"`
 
-	// The Gitea instance to add the OIDC authentication to
-	// +kubebuilder:validation:Required
+	// instance is the Gitea to add the login source to.
+	// +required
 	Instance InstanceType `json:"instance"`
 }
 
 // AuthStatus defines the observed state of Auth
 type AuthStatus struct {
-	// SourceID is the ID of the login source in Gitea. The source is matched
+	// sourceID is the ID of the login source in Gitea. The source is matched
 	// by name (the Auth's name); the ID is recorded for reference.
 	// +optional
 	SourceID int64 `json:"sourceID,omitempty"`
 
-	// Conditions report the state of the login source in Gitea. "Ready" is
+	// conditions report the state of the login source in Gitea. "Ready" is
 	// True once the source exists and matches the spec. "RestartPending" is
 	// True while Gitea restarts to load changed provider settings (client
 	// ID, client secret, discovery URL or scopes), which it reads only at
@@ -89,10 +93,16 @@ type AuthStatus struct {
 
 // Auth is the Schema for the auths API
 type Auth struct {
-	metav1.TypeMeta   `json:",inline"`
+	metav1.TypeMeta `json:",inline"`
+	// metadata is the standard object metadata.
+	// +optional
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
-	Spec   AuthSpec   `json:"spec,omitempty"`
+	// spec is the desired state of the Auth.
+	// +optional
+	Spec AuthSpec `json:"spec,omitempty"`
+	// status is the observed state of the Auth.
+	// +optional
 	Status AuthStatus `json:"status,omitempty"`
 }
 
@@ -102,5 +112,7 @@ type Auth struct {
 type AuthList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`
-	Items           []Auth `json:"items"`
+	// items is the list of Auths.
+	// +required
+	Items []Auth `json:"items"`
 }

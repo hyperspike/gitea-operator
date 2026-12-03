@@ -66,16 +66,20 @@ spec:
             properties:
               instance:
                 description: |-
-                  Instance is the Gitea to back up. It must be in the Backup's namespace
+                  instance is the Gitea to back up. It must be in the Backup's namespace
                   and have spec.backup set.
                 properties:
                   labels:
                     additionalProperties:
                       type: string
+                    description: labels is not read.
                     type: object
                   name:
+                    description: name of the Gitea.
                     type: string
                   namespace:
+                    description: namespace of the Gitea. Defaults to the referring
+                      object's namespace.
                     type: string
                 required:
                 - name
@@ -87,32 +91,34 @@ spec:
             - instance
             type: object
           status:
-            description: status defines the observed state of Backup
+            description: |-
+              status defines the observed state of Backup
+              status is the observed state of the Backup.
             properties:
               completedAt:
-                description: CompletedAt is when the backup completed or failed.
+                description: completedAt is when the backup completed or failed.
                 format: date-time
                 type: string
               destination:
                 description: |-
-                  Destination is where the backup is written, set when the Backup is
+                  destination is where the backup is written, set when the Backup is
                   accepted.
                 properties:
                   bucket:
-                    description: Bucket the backup is written to.
+                    description: bucket the backup is written to.
                     type: string
                   endpoint:
-                    description: Endpoint of the object storage.
+                    description: endpoint of the object storage.
                     type: string
                   path:
-                    description: Path is the prefix of the backup's files in the bucket,
+                    description: path is the prefix of the backup's files in the bucket,
                       ending in "/".
                     type: string
                   region:
-                    description: Region of the bucket.
+                    description: region of the bucket.
                     type: string
                   type:
-                    description: 'Type of object storage: s3 or gcs.'
+                    description: 'type of object storage: s3 or gcs.'
                     type: string
                 required:
                 - bucket
@@ -121,15 +127,15 @@ spec:
                 type: object
               forge:
                 description: |-
-                  Forge is the image of the forge the backup was taken from, e.g.
+                  forge is the image of the forge the backup was taken from, e.g.
                   "gitea/gitea:1.27.3". A backup restores into the same forge, at that
                   version or newer.
                 type: string
               message:
-                description: Message explains the phase, e.g. why the backup failed.
+                description: message explains the phase, e.g. why the backup failed.
                 type: string
               phase:
-                description: Phase is Pending, Running, Completed or Failed.
+                description: phase is Pending, Running, Completed or Failed.
                 enum:
                 - Pending
                 - Running
@@ -137,12 +143,12 @@ spec:
                 - Failed
                 type: string
               size:
-                description: Size is the total size of the backup's files, in bytes,
+                description: size is the total size of the backup's files, in bytes,
                   compressed.
                 format: int64
                 type: integer
               startedAt:
-                description: StartedAt is when anvil started writing the backup.
+                description: startedAt is when anvil started writing the backup.
                 format: date-time
                 type: string
             type: object
