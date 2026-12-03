@@ -373,7 +373,12 @@ func (r *GiteaReconciler) dropObjectRole(ctx context.Context, gitea *hyperv1.Git
 	}
 	delete(sa.Annotations, objectRoleAnnotation)
 	delete(sa.Annotations, objectRoleHashAnnotation)
-	delete(sa.Annotations, irsaRoleAnnotation)
+	// The IRSA annotation is the operator's only while it names the role;
+	// otherwise it came from spec.serviceAccountAnnotations, which
+	// upsertGiteaSa has already applied.
+	if sa.Annotations[irsaRoleAnnotation] == arn {
+		delete(sa.Annotations, irsaRoleAnnotation)
+	}
 	return r.Update(ctx, sa)
 }
 

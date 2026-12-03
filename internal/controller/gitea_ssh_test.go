@@ -337,6 +337,17 @@ var _ = Describe("Gitea SSH and scheduling", func() {
 			Expect(containerNamed(t.Spec.Containers, Gitea).Resources.Limits).To(BeEmpty())
 		})
 
+		It("drops spec.podAnnotations under hyperspike.io/", func() {
+			update(func(g *hyperspikeiov1.Gitea) {
+				g.Spec.PodAnnotations = map[string]string{"example.com/team": "ops", configHashKey: "mine", "hyperspike.io/other": "x"}
+			})
+			Expect(r.upsertGiteaSts(ctx, gitea, "")).To(Succeed())
+			t := live().Spec.Template
+			Expect(t.Annotations).To(HaveKeyWithValue("example.com/team", "ops"))
+			Expect(t.Annotations).NotTo(HaveKey(configHashKey))
+			Expect(t.Annotations).NotTo(HaveKey("hyperspike.io/other"))
+		})
+
 		It("clears settings removed from the spec", func() {
 			update(func(g *hyperspikeiov1.Gitea) { g.Spec.NodeSelector = map[string]string{"a": "b"} })
 			Expect(r.upsertGiteaSts(ctx, gitea, "")).To(Succeed())

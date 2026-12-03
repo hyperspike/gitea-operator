@@ -321,6 +321,10 @@ type GiteaStorageSpec struct {
 	DatabaseSize *resource.Quantity `json:"databaseSize,omitempty"`
 }
 
+// Counting the keys zalando takes keeps the rules within CEL's cost budget,
+// which iterating the unbounded resource maps exceeds.
+// +kubebuilder:validation:XValidation:rule="!has(self.resources) || (has(self.provider) && self.provider == 'cnpg') || !has(self.resources.requests) || size(self.resources.requests) == ('cpu' in self.resources.requests ? 1 : 0) + ('memory' in self.resources.requests ? 1 : 0) + ('hugepages-2Mi' in self.resources.requests ? 1 : 0) + ('hugepages-1Gi' in self.resources.requests ? 1 : 0)",message="the zalando provider takes cpu, memory, hugepages-2Mi and hugepages-1Gi requests only"
+// +kubebuilder:validation:XValidation:rule="!has(self.resources) || (has(self.provider) && self.provider == 'cnpg') || !has(self.resources.limits) || size(self.resources.limits) == ('cpu' in self.resources.limits ? 1 : 0) + ('memory' in self.resources.limits ? 1 : 0) + ('hugepages-2Mi' in self.resources.limits ? 1 : 0) + ('hugepages-1Gi' in self.resources.limits ? 1 : 0)",message="the zalando provider takes cpu, memory, hugepages-2Mi and hugepages-1Gi limits only"
 type PostgresSpec struct {
 	// provider is the Postgres operator that runs the database.
 	// +kubebuilder:default:="zalando"
@@ -330,8 +334,10 @@ type PostgresSpec struct {
 
 	// resources for each Postgres instance. Unset, an instance requests 10m
 	// CPU and 128Mi memory and is limited to 1500m CPU and 1280Mi memory.
-	// The zalando provider takes cpu, memory and hugepages only. Changing
-	// them rolls the database's pods.
+	// The zalando provider takes cpu, memory and hugepages only; a cpu or
+	// memory request or limit left out there is the default above, raised
+	// to the request or lowered to the limit given. Changing them rolls the
+	// database's pods.
 	// +kubebuilder:validation:XValidation:rule="!has(self.claims)",message="resource claims are not supported"
 	// +optional
 	Resources *corev1.ResourceRequirements `json:"resources,omitempty"`

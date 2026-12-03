@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"maps"
 	"strconv"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 
@@ -38,6 +39,10 @@ const templateHashKey = "hyperspike.io/template-hash"
 // Secrets the pod mounts. Secret contents aren't part of the template, so
 // without it a config change would never roll the pod.
 const configHashKey = "hyperspike.io/config-hash"
+
+// operatorAnnotationPrefix is the prefix of annotations the operator owns,
+// which spec.podAnnotations and spec.serviceAccountAnnotations can't set.
+const operatorAnnotationPrefix = "hyperspike.io/"
 
 // configHash hashes the data of the given Secrets, in order.
 func configHash(secrets ...map[string]string) string {
@@ -119,14 +124,20 @@ func applyRestricted(pod *corev1.PodSpec, openShift bool) {
 // container resources onto the forge pod template. selector is the labels the
 // StatefulSet selects the pod by; they win over spec.podLabels. It runs
 // before the config and template hashes are recorded, so those win over
-// spec.podAnnotations.
+// spec.podAnnotations, whose keys under hyperspike.io/ are dropped.
 func applyPodOptions(gitea *hyperv1.Gitea, t *corev1.PodTemplateSpec, selector map[string]string) {
 	t.Labels = maps.Clone(gitea.Spec.PodLabels)
 	if t.Labels == nil {
 		t.Labels = map[string]string{}
 	}
 	maps.Copy(t.Labels, selector)
-	t.Annotations = maps.Clone(gitea.Spec.PodAnnotations)
+	t.Annotations = map[string]string{}
+	for k, v := range gitea.Spec.PodAnnotations {
+		// Annotations under hyperspike.io/ are the operator's.
+		if !strings.HasPrefix(k, operatorAnnotationPrefix) {
+			t.Annotations[k] = v
+		}
+	}
 	t.Spec.ImagePullSecrets = gitea.Spec.ImagePullSecrets
 	for _, list := range [][]corev1.Container{t.Spec.InitContainers, t.Spec.Containers} {
 		for i := range list {

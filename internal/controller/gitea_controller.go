@@ -378,6 +378,12 @@ func (r *GiteaReconciler) reconcileGitea(ctx context.Context, gitea *hyperv1.Git
 		// role needs a new pod.
 		hashed = append(hashed, map[string]string{"object-role": object.role})
 	}
+	if sa := saAnnotations(gitea); len(sa) > 0 {
+		// Identity webhooks (EKS, AKS) read the ServiceAccount's
+		// annotations when a pod is created, so changing them needs a new
+		// pod. Left out when empty, so Giteas without them keep their hash.
+		hashed = append(hashed, map[string]string{"service-account": configHash(sa)})
+	}
 	if err := r.upsertGiteaSts(ctx, gitea, configHash(hashed...)); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -593,6 +599,7 @@ func (r *GiteaReconciler) upsertPG(ctx context.Context, gitea *hyperv1.Gitea) er
 		}
 	}
 
+	pg.Annotations = map[string]string{postgresResourcesHashKey: zalandoResourcesHash(pg.Spec.Resources)}
 	if err := controllerutil.SetControllerReference(gitea, pg, r.Scheme); err != nil {
 		return err
 	}
@@ -617,8 +624,12 @@ func (r *GiteaReconciler) upsertPG(ctx context.Context, gitea *hyperv1.Gitea) er
 		changed = true
 	}
 	// The Zalando operator rolls the instances onto new resources.
-	if !equality.Semantic.DeepEqual(existing.Spec.Resources, pg.Spec.Resources) {
+	if hash := zalandoResourcesHash(pg.Spec.Resources); existing.Annotations[postgresResourcesHashKey] != hash {
 		existing.Spec.Resources = pg.Spec.Resources
+		if existing.Annotations == nil {
+			existing.Annotations = map[string]string{}
+		}
+		existing.Annotations[postgresResourcesHashKey] = hash
 		changed = true
 	}
 	if !changed {
@@ -1017,7 +1028,7 @@ func (r *GiteaReconciler) upsertGiteaSa(ctx context.Context, gitea *hyperv1.Gite
 func saAnnotations(gitea *hyperv1.Gitea) map[string]string {
 	want := map[string]string{}
 	for k, v := range gitea.Spec.ServiceAccountAnnotations {
-		if strings.HasPrefix(k, "hyperspike.io/") {
+		if strings.HasPrefix(k, operatorAnnotationPrefix) {
 			continue
 		}
 		if k == irsaRoleAnnotation && gitea.Spec.ObjectStorage != nil &&

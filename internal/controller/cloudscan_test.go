@@ -316,6 +316,35 @@ func TestObjectCredentialsSwitch(t *testing.T) {
 	}
 }
 
+// An IRSA annotation from spec.serviceAccountAnnotations survives dropping
+// the operator's role when a Gitea goes back to an access key.
+func TestObjectDropRoleKeepsUserIRSA(t *testing.T) {
+	ctx := context.Background()
+	env := newCloudScanEnv(t, filepath.Join("testdata", "cloudscan", "s3.yaml"))
+	const mine = "arn:aws:iam::123456789012:role/mine"
+	env.gitea.Spec.ServiceAccountAnnotations = map[string]string{irsaRoleAnnotation: mine}
+	env.gitea.Spec.ObjectStorage.Credentials = credentialsIRSA
+	if err := env.r.upsertGiteaSa(ctx, env.gitea); err != nil {
+		t.Fatal(err)
+	}
+	if role := env.upsert(t).role; role == "" || env.sa(t).Annotations[irsaRoleAnnotation] != role {
+		t.Fatalf("IRSA annotation = %q, want the operator's role %q", env.sa(t).Annotations[irsaRoleAnnotation], role)
+	}
+
+	env.gitea.Spec.ObjectStorage.Credentials = credentialsAccessKey
+	if err := env.r.upsertGiteaSa(ctx, env.gitea); err != nil {
+		t.Fatal(err)
+	}
+	env.upsert(t)
+	sa := env.sa(t)
+	if got := sa.Annotations[irsaRoleAnnotation]; got != mine {
+		t.Errorf("IRSA annotation = %q, want the spec's %q", got, mine)
+	}
+	if _, ok := sa.Annotations[objectRoleAnnotation]; ok {
+		t.Error("ServiceAccount kept the operator's role annotation")
+	}
+}
+
 // A role the user supplies is bound but never created or deleted.
 func TestObjectSuppliedRole(t *testing.T) {
 	env := newCloudScanEnv(t, filepath.Join("testdata", "cloudscan", "s3-pod-identity.yaml"))

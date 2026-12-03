@@ -122,11 +122,58 @@ var _ = Describe("Postgres pod RBAC", func() {
 		Expect(k8sClient.Get(ctx, pgKey, pg)).To(Succeed())
 		Expect(pg.Spec.Resources.ResourceRequests.Memory).To(HaveValue(Equal("1Gi")))
 		Expect(pg.Spec.Resources.ResourceLimits.Memory).To(HaveValue(Equal("4Gi")))
-		Expect(pg.Spec.Resources.ResourceLimits.CPU).To(BeNil())
+		Expect(pg.Spec.Resources.ResourceLimits.CPU).To(BeNil(), "cpu left out entirely stays Zalando's")
 		rv = pg.ResourceVersion
 		Expect(r.upsertPG(ctx, gitea)).To(Succeed())
 		Expect(k8sClient.Get(ctx, pgKey, pg)).To(Succeed())
 		Expect(pg.ResourceVersion).To(Equal(rv), "a second reconcile should not update")
+	})
+
+	It("doesn't update again when the live Postgresql drops a field", func() {
+		gitea.Spec.Postgres.Resources = &corev1.ResourceRequirements{
+			Limits: corev1.ResourceList{corev1.ResourceHugePagesPrefix + "2Mi": resource.MustParse("100Mi")},
+		}
+		Expect(r.upsertPG(ctx, gitea)).To(Succeed())
+		pg := &zalandov1.Postgresql{}
+		Expect(k8sClient.Get(ctx, pgKey, pg)).To(Succeed())
+		Expect(pg.Annotations).To(HaveKey(postgresResourcesHashKey))
+		// As an older CRD that prunes hugepages would store it.
+		pg.Spec.ResourceLimits.HugePages2Mi = nil
+		Expect(k8sClient.Update(ctx, pg)).To(Succeed())
+		rv := pg.ResourceVersion
+		Expect(r.upsertPG(ctx, gitea)).To(Succeed())
+		Expect(k8sClient.Get(ctx, pgKey, pg)).To(Succeed())
+		Expect(pg.ResourceVersion).To(Equal(rv))
+	})
+
+	It("fills a zalando cpu or memory request or limit left out without crossing the other", func() {
+		got := zalandoResources(corev1.ResourceRequirements{
+			Requests: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("4Gi")},
+			Limits:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("5m")},
+		})
+		Expect(got.ResourceLimits.Memory).To(HaveValue(Equal("4Gi")), "raised to the request")
+		Expect(got.ResourceRequests.CPU).To(HaveValue(Equal("5m")), "lowered to the limit")
+		Expect(got.ResourceRequests.Memory).To(HaveValue(Equal("4Gi")))
+		Expect(got.ResourceLimits.CPU).To(HaveValue(Equal("5m")))
+		Expect(got.ResourceLimits.HugePages2Mi).To(BeNil())
+	})
+
+	It("rejects resources the zalando provider can't take", func() {
+		g := &hyperspikeiov1.Gitea{
+			ObjectMeta: metav1.ObjectMeta{Name: "pg-res-invalid", Namespace: DEFAULT},
+			Spec: hyperspikeiov1.GiteaSpec{Postgres: hyperspikeiov1.PostgresSpec{
+				Resources: &corev1.ResourceRequirements{
+					Limits: corev1.ResourceList{corev1.ResourceEphemeralStorage: resource.MustParse("10Gi")},
+				},
+			}},
+		}
+		err := k8sClient.Create(ctx, g)
+		Expect(apierrors.IsInvalid(err)).To(BeTrue(), "%v", err)
+		Expect(err.Error()).To(ContainSubstring("zalando provider"))
+
+		g.Spec.Postgres.Provider = Cnpg
+		Expect(k8sClient.Create(ctx, g)).To(Succeed())
+		cleanup(ctx, g)
 	})
 
 	It("gives CNPG spec.postgres.resources, or the defaults", func() {

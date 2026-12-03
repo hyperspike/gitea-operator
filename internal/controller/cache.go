@@ -50,10 +50,13 @@ func CacheOptions(opts cache.Options) cache.Options {
 }
 
 // UncachedObjects are read from the API server instead of the cache:
-// Secrets and ConfigMaps, whose cached copies carry no data, and Pods, which
-// are read rarely and would otherwise be cached cluster-wide.
+// Secrets and ConfigMaps, whose cached copies carry no data, Pods, which
+// are read rarely and would otherwise be cached cluster-wide, and
+// ServiceAccounts, which one Gitea reconcile reads and updates several times
+// (annotations, object storage role, backup and restore grants), so a cached
+// read could return the version before the previous update and conflict.
 func UncachedObjects() []client.Object {
-	return []client.Object{&corev1.Secret{}, &corev1.ConfigMap{}, &corev1.Pod{}}
+	return []client.Object{&corev1.Secret{}, &corev1.ConfigMap{}, &corev1.Pod{}, &corev1.ServiceAccount{}}
 }
 
 // stripSecret replaces a Secret's data with its hash.
