@@ -71,20 +71,30 @@ type RunnerStorageSpec struct {
 
 // RunnerStatus defines the observed state of Runner
 type RunnerStatus struct {
-	// INSERT ADDITIONAL STATUS FIELD - define observed state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
-
-	// TLS detected at the instance deployment
+	// TLS is true when the runner's Gitea instance serves TLS.
 	TLS bool `json:"tls,omitempty"`
 
-	Provisioned bool `json:"provisioned"`
+	// Provisioned is true once the runner StatefulSet has been created.
+	// It is deprecated in favour of the Ready condition: it is still set,
+	// and will be removed in a later release.
+	// +optional
+	Provisioned bool `json:"provisioned,omitempty"`
+
+	// Conditions report the runner's state. "Ready" is True once its registration token, ServiceAccount and StatefulSet are in place,
+	// and False, with a reason, while it waits for its Gitea instance or
+	// the last attempt failed.
+	// +listType=map
+	// +listMapKey=type
+	// +optional
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
 }
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 
 // Runner is the Schema for the runners API
-// +kubebuilder:printcolumn:name="Ready",type="boolean",JSONPath=`.status.provisioned`
+// +kubebuilder:printcolumn:name="Ready",type="string",JSONPath=`.status.conditions[?(@.type=="Ready")].status`
+// +kubebuilder:printcolumn:name="Reason",type="string",priority=1,JSONPath=`.status.conditions[?(@.type=="Ready")].reason`
 // +kubebuilder:printcolumn:name="Rootless",type="boolean",priority=1,JSONPath=".spec.rootless"
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp"
 type Runner struct {

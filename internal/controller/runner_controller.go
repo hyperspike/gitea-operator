@@ -23,9 +23,9 @@ import (
 	"io"
 	"net/http"
 	"strings"
-	"time"
 
 	hyperspikeClient "hyperspike.io/gitea-operator/internal/client"
+	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -53,84 +53,78 @@ type RunnerReconciler struct {
 // +kubebuilder:rbac:groups=hyperspike.io,resources=runners/finalizers,verbs=update
 // +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update;delete
 
-// Reconcile is part of the main kubernetes reconciliation loop which aims to
-// move the current state of the cluster closer to the desired state.
-// TODO(user): Modify the Reconcile function to compare the state specified by
-// the Runner object against the actual cluster state, and then
-// perform operations to make the cluster state reflect the state specified by
-// the user.
-//
-// For more details, check Reconcile and its Result here:
-// - https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.18.4/pkg/reconcile
+// Reconcile registers a Runner with its Org: it fetches a registration
+// token once, and keeps the runner's ServiceAccount, token Secret and
+// StatefulSet in line with the spec. The objects are owned, so a change to
+// or deletion of one is put back. The status is built in memory and written
+// once, at the end.
 func (r *RunnerReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	logger := log.FromContext(ctx)
-
 	runner := &hyperv1.Runner{}
 	if err := r.Get(ctx, req.NamespacedName, runner); err != nil {
-		if errors.IsNotFound(err) {
-			return ctrl.Result{}, nil
-		}
-		logger.Error(err, "failed to get Runner")
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
-	token, url, tls, instanceName, err := r.registrationToken(ctx, runner.Spec.Org, runner.Namespace)
-	if err != nil {
-		return ctrl.Result{}, err
-	}
-	runner.Status.TLS = tls
-	if err := r.Client.Status().Update(ctx, runner); err != nil {
-		logger.Error(err, "Failed to update Runner TLS status")
+	if runner.GetDeletionTimestamp() != nil {
+		// Everything the runner made is owned, and goes with it.
 		return ctrl.Result{}, nil
 	}
-	if token == "" {
-		logger.Info("No token found, requeueing")
-		return ctrl.Result{RequeueAfter: time.Second * 5}, nil
-	}
-	if err := r.upsertRunnerSA(ctx, runner); err != nil {
-		logger.Error(err, "failed to upsert Runner Service Account")
-		return ctrl.Result{}, err
-	}
-	if err := r.upsertRunnerSecret(ctx, token, runner); err != nil {
-		logger.Error(err, "failed to upsert Runner Secret")
-		return ctrl.Result{}, err
-	}
-	if err := r.upsertRunnerSubID(ctx, runner); err != nil {
-		logger.Error(err, "failed to upsert Runner subordinate ID ConfigMap")
-		return ctrl.Result{}, err
-	}
-	if err := r.upsertRunnerSts(ctx, runner, url, instanceName); err != nil {
-		logger.Error(err, "failed to upsert Runner")
-		return ctrl.Result{}, err
-	}
-	if !runner.Status.Provisioned {
-		runner.Status.Provisioned = true
-		if err := r.Client.Status().Update(ctx, runner); err != nil {
-			logger.Error(err, "Failed to update Runner status")
-			return ctrl.Result{}, nil
-		}
-	}
-
-	return ctrl.Result{}, nil
+	before := runner.DeepCopy()
+	err := r.reconcileRunner(ctx, runner)
+	changed := !equality.Semantic.DeepEqual(before.Status, runner.Status)
+	return finishStatus(ctx, r.Client, runner, before, changed, ctrl.Result{}, err)
 }
 
-func (r *RunnerReconciler) registrationToken(ctx context.Context, instance *hyperv1.OrgRef, ns string) (string, string, bool, string, error) {
-	logger := log.FromContext(ctx)
+func (r *RunnerReconciler) reconcileRunner(ctx context.Context, runner *hyperv1.Runner) error {
+	h, git, org, err := hyperspikeClient.BuildFromOrg(ctx, r.Client, runner.Spec.Org, runner.Namespace)
+	if err != nil {
+		if errors.IsNotFound(err) {
+			// The Org and its Gitea are watched; their creation requeues the
+			// Runner.
+			markCondition(runner, &runner.Status.Conditions, conditionReady, metav1.ConditionFalse, "OrgNotFound", err.Error())
+			return nil
+		}
+		markReadyCondition(runner, &runner.Status.Conditions, err, "", "", "")
+		return err
+	}
+	if h == nil || git == nil {
+		markCondition(runner, &runner.Status.Conditions, conditionReady, metav1.ConditionFalse, reasonGiteaNotReady,
+			fmt.Sprintf("waiting for the gitea instance of org %q to be ready", runner.Spec.Org.Name))
+		return nil
+	}
+	runner.Status.TLS = git.Spec.TLS
+	err = r.upsertRunner(ctx, runner, h, git, org)
+	if err == nil {
+		runner.Status.Provisioned = true
+	}
+	markReadyCondition(runner, &runner.Status.Conditions, err, metav1.ConditionTrue, reasonSynced,
+		"the runner is registered with its org and its StatefulSet is in place")
+	return err
+}
 
-	hclient, git, org, err := hyperspikeClient.BuildFromOrg(ctx, r.Client, instance, ns)
-	if err != nil {
-		logger.Error(err, "failed to build client")
-		return "", "", false, "", err
+// upsertRunner creates or updates the runner's objects.
+func (r *RunnerReconciler) upsertRunner(ctx context.Context, runner *hyperv1.Runner,
+	h *hyperspikeClient.Client, git *hyperv1.Gitea, org *hyperv1.Org) error {
+	if err := r.upsertRunnerSA(ctx, runner); err != nil {
+		return fmt.Errorf("service account: %w", err)
 	}
-	if hclient == nil || git == nil {
-		// the Gitea instance is not ready yet
-		return "", "", false, "", nil
+	if err := r.upsertRunnerSecret(ctx, runner, h, org); err != nil {
+		return fmt.Errorf("registration token: %w", err)
 	}
-	instanceUrl := hyperspikeClient.ServiceURL(git)
-	url := instanceUrl + "/api/v1/orgs/" + org.GiteaName() + "/actions/runners/registration-token"
-	resp, err := requestRegistrationToken(hclient, url)
+	if err := r.upsertRunnerSubID(ctx, runner); err != nil {
+		return fmt.Errorf("subordinate ID ConfigMap: %w", err)
+	}
+	if err := r.upsertRunnerSts(ctx, runner, hyperspikeClient.ServiceURL(git), git.Name); err != nil {
+		return fmt.Errorf("statefulset: %w", err)
+	}
+	return nil
+}
+
+// registrationToken asks the org's forge for a runner registration token.
+func registrationToken(ctx context.Context, h *hyperspikeClient.Client, org *hyperv1.Org) (string, error) {
+	logger := log.FromContext(ctx)
+	url := hyperspikeClient.ServiceURL(h.Instance) + "/api/v1/orgs/" + org.GiteaName() + "/actions/runners/registration-token"
+	resp, err := requestRegistrationToken(h, url)
 	if err != nil {
-		logger.Error(err, "failed requesting a registration token from "+url)
-		return "", "", false, "", err
+		return "", fmt.Errorf("requesting a registration token from %s: %w", url, err)
 	}
 	defer func() {
 		if err := resp.Body.Close(); err != nil {
@@ -139,27 +133,22 @@ func (r *RunnerReconciler) registrationToken(ctx context.Context, instance *hype
 	}()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		logger.Error(err, "failed reading body from url "+url)
-		return "", "", false, "", err
+		return "", fmt.Errorf("reading the registration token from %s: %w", url, err)
 	}
 	// An error response, such as Actions being disabled on the instance,
-	// has no token; returning it says why, where an empty token would only
-	// requeue.
+	// has no token; returning it says why.
 	if resp.StatusCode != http.StatusOK {
-		return "", "", false, "", fmt.Errorf("getting a runner registration token from %s: %s: %s",
+		return "", fmt.Errorf("getting a runner registration token from %s: %s: %s",
 			url, resp.Status, strings.TrimSpace(string(body)))
 	}
 	var tresp tokenRunner
-	err = json.Unmarshal(body, &tresp)
-	if err != nil {
-		logger.Error(err, "failed json unmarshal "+url+" "+string(body))
-		return "", "", false, "", err
+	if err := json.Unmarshal(body, &tresp); err != nil {
+		return "", fmt.Errorf("decoding the registration token from %s: %w", url, err)
 	}
 	if tresp.Token == "" {
-		logger.Info("no token found in response from " + url + " " + string(body))
-		return "", "", false, "", nil
+		return "", fmt.Errorf("the forge at %s returned no registration token", url)
 	}
-	return tresp.Token, instanceUrl, git.Spec.TLS, git.Name, nil
+	return tresp.Token, nil
 }
 
 // requestRegistrationToken asks the forge for a runner registration token.
@@ -195,48 +184,54 @@ func (r *RunnerReconciler) upsertRunnerSA(ctx context.Context, runner *hyperv1.R
 	if err := controllerutil.SetControllerReference(runner, sa, r.Scheme); err != nil {
 		return err
 	}
-	err := r.Get(ctx, types.NamespacedName{Name: runner.Name, Namespace: runner.Namespace}, sa)
-	if err != nil && errors.IsNotFound(err) {
-		r.Recorder.Eventf(runner, nil, "Normal", "Created",
-			"ServiceAccountCreated", "ServiceAccount %s is created", runner.Name)
-		if err := r.Create(ctx, sa); err != nil {
-			logger.Error(err, "failed to create serviceaccount")
-			return err
-		}
-	} else {
+	err := r.Get(ctx, types.NamespacedName{Name: runner.Name, Namespace: runner.Namespace}, &corev1.ServiceAccount{})
+	if !errors.IsNotFound(err) {
 		return err
 	}
+	if err := r.Create(ctx, sa); err != nil {
+		logger.Error(err, "failed to create serviceaccount")
+		return err
+	}
+	r.Recorder.Eventf(runner, nil, corev1.EventTypeNormal, "Created",
+		"ServiceAccountCreated", "ServiceAccount %s is created", runner.Name)
 	return nil
 }
-func (r *RunnerReconciler) upsertRunnerSecret(ctx context.Context, token string, runner *hyperv1.Runner) error {
-	logger := log.FromContext(ctx)
-	secret := corev1.Secret{
+
+// upsertRunnerSecret creates the Secret holding the runner's registration
+// token. The token is only used to register, after which the runner keeps
+// its credentials on its volume, so one is requested only when the Secret
+// doesn't exist.
+func (r *RunnerReconciler) upsertRunnerSecret(ctx context.Context, runner *hyperv1.Runner,
+	h *hyperspikeClient.Client, org *hyperv1.Org) error {
+	existing := &corev1.Secret{}
+	err := r.Get(ctx, types.NamespacedName{Name: runner.Name, Namespace: runner.Namespace}, existing)
+	if err == nil {
+		return nil
+	}
+	if !errors.IsNotFound(err) {
+		return err
+	}
+	token, err := registrationToken(ctx, h, org)
+	if err != nil {
+		return err
+	}
+	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      runner.Name,
 			Namespace: runner.Namespace,
 			Labels:    labels(runner.Name),
 		},
-		Data: map[string][]byte{
-			"token": []byte(token),
-		},
-		Type: "Opaque",
+		Data: map[string][]byte{"token": []byte(token)},
+		Type: corev1.SecretTypeOpaque,
 	}
-	fetched := secret
-	if err := controllerutil.SetControllerReference(runner, &secret, r.Scheme); err != nil {
+	if err := controllerutil.SetControllerReference(runner, secret, r.Scheme); err != nil {
 		return err
 	}
-	if err := controllerutil.SetControllerReference(runner, &fetched, r.Scheme); err != nil {
+	if err := r.Create(ctx, secret); err != nil {
 		return err
 	}
-	err := r.Get(ctx, types.NamespacedName{Name: runner.Name, Namespace: runner.Namespace}, &fetched)
-	if err != nil && errors.IsNotFound(err) {
-		r.Recorder.Eventf(runner, nil, "Normal", "Created",
-			"SecretCreated", "Secret %s is created", runner.Name)
-		if err := r.Create(ctx, &secret); err != nil {
-			logger.Error(err, "failed to create secret")
-			return err
-		}
-	}
+	r.Recorder.Eventf(runner, nil, corev1.EventTypeNormal, "Created",
+		"SecretCreated", "Secret %s is created", runner.Name)
 	return nil
 }
 
@@ -594,6 +589,12 @@ func (r *RunnerReconciler) upsertRunnerSts(ctx context.Context, runner *hyperv1.
 func (r *RunnerReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&hyperv1.Runner{}).
+		Owns(&appsv1.StatefulSet{}).
+		Owns(&corev1.ServiceAccount{}).
+		Owns(&corev1.Secret{}).
+		Owns(&corev1.ConfigMap{}).
+		Watches(&hyperv1.Org{}, runnersForOrg(mgr.GetClient()), readinessChanged).
+		Watches(&hyperv1.Gitea{}, runnersOnGitea(mgr.GetClient()), readinessChanged).
 		Complete(r)
 }
 

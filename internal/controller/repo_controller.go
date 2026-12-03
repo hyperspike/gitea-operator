@@ -20,10 +20,11 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"time"
 
 	g "code.gitea.io/sdk/gitea"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -47,14 +48,21 @@ const repoFinalizer = "repo.hyperspike.io/finalizer"
 
 // Reconcile creates the Gitea repository described by a Repo under the
 // referenced User or Org, keeps its description and visibility in sync, and
-// deletes it when the Repo is deleted.
+// deletes it when the Repo is deleted. The status is built in memory and
+// written once, at the end.
 func (r *RepoReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	logger := log.FromContext(ctx)
-
 	repo := &hyperv1.Repo{}
 	if err := r.Get(ctx, req.NamespacedName, repo); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+	before := repo.DeepCopy()
+	err := r.reconcileRepo(ctx, repo)
+	changed := !equality.Semantic.DeepEqual(before.Status, repo.Status)
+	return finishStatus(ctx, r.Client, repo, before, changed, ctrl.Result{}, err)
+}
+
+func (r *RepoReconciler) reconcileRepo(ctx context.Context, repo *hyperv1.Repo) error {
+	logger := log.FromContext(ctx)
 	deleting := repo.GetDeletionTimestamp() != nil
 
 	owner, h, err := resolveRepoOwner(ctx, r.Client, repo.Spec.User, repo.Spec.Org, repo.Namespace)
@@ -63,23 +71,32 @@ func (r *RepoReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 			// The owner is gone, so there is no Gitea account left to delete
 			// the repo from.
 			logger.Info("repo owner no longer exists, releasing finalizer")
-			return ctrl.Result{}, r.removeFinalizer(ctx, repo)
+			return r.removeFinalizer(ctx, repo)
 		}
-		return ctrl.Result{}, err
+		if apierrors.IsNotFound(err) {
+			// The owner is watched; its creation requeues the Repo.
+			markCondition(repo, &repo.Status.Conditions, conditionReady, metav1.ConditionFalse, "OwnerNotFound", err.Error())
+			return nil
+		}
+		markReadyCondition(repo, &repo.Status.Conditions, err, "", "", "")
+		return err
 	}
 	if h == nil {
-		logger.Info("repo owner or gitea instance not ready, requeueing", owner.kind(), owner.name)
-		return ctrl.Result{RequeueAfter: time.Second * 5}, nil
+		// The owner and its Gitea are watched; their becoming ready requeues
+		// the Repo.
+		markCondition(repo, &repo.Status.Conditions, conditionReady, metav1.ConditionFalse, "OwnerNotReady",
+			fmt.Sprintf("waiting for %s %q and its gitea instance to be ready", owner.kind(), owner.name))
+		return nil
 	}
 
 	if deleting {
 		if controllerutil.ContainsFinalizer(repo, repoFinalizer) {
 			if err := deleteGiteaRepo(h.Client, owner, repo.GiteaName()); err != nil {
-				return ctrl.Result{}, err
+				return err
 			}
-			return ctrl.Result{}, r.removeFinalizer(ctx, repo)
+			return r.removeFinalizer(ctx, repo)
 		}
-		return ctrl.Result{}, nil
+		return nil
 	}
 
 	// Add the finalizer before creating anything so a repo is never created
@@ -87,22 +104,17 @@ func (r *RepoReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 	if !controllerutil.ContainsFinalizer(repo, repoFinalizer) {
 		controllerutil.AddFinalizer(repo, repoFinalizer)
 		if err := r.Update(ctx, repo); err != nil {
-			return ctrl.Result{}, err
+			return err
 		}
 	}
 
-	if err := ensureRepo(ctx, h.Client, owner, repo); err != nil {
-		return ctrl.Result{}, err
-	}
-
-	if !repo.Status.Provisioned {
+	err = ensureRepo(ctx, h.Client, owner, repo)
+	if err == nil {
 		repo.Status.Provisioned = true
-		if err := r.Status().Update(ctx, repo); err != nil {
-			logger.Error(err, "Failed to update Repo status")
-			return ctrl.Result{}, err
-		}
 	}
-	return ctrl.Result{}, nil
+	markReadyCondition(repo, &repo.Status.Conditions, err, metav1.ConditionTrue, reasonSynced,
+		"the repository exists in the forge and matches the spec")
+	return err
 }
 
 func (r *RepoReconciler) removeFinalizer(ctx context.Context, repo *hyperv1.Repo) error {
@@ -230,5 +242,8 @@ func repoEdits(existing *g.Repository, repo *hyperv1.Repo) (g.EditRepoOption, bo
 func (r *RepoReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&hyperv1.Repo{}).
+		Watches(&hyperv1.User{}, reposForOwner(mgr.GetClient(), listRepos), readinessChanged).
+		Watches(&hyperv1.Org{}, reposForOwner(mgr.GetClient(), listRepos), readinessChanged).
+		Watches(&hyperv1.Gitea{}, reposOnGitea(mgr.GetClient(), listRepos), readinessChanged).
 		Complete(r)
 }

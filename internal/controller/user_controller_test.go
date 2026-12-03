@@ -21,8 +21,10 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	hyperspikeiov1 "hyperspike.io/gitea-operator/api/v1"
@@ -38,19 +40,37 @@ var _ = Describe("User Controller", func() {
 		cleanup(ctx, &hyperspikeiov1.Gitea{ObjectMeta: metav1.ObjectMeta{Name: giteaName, Namespace: DEFAULT}})
 	})
 
-	It("returns an error when the Gitea instance does not exist", func() {
+	It("waits for a Gitea instance that does not exist, and says so in status", func() {
+		newUser(ctx, key.Name, "missing")
+		r := &UserReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
+		res, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		u := &hyperspikeiov1.User{}
+		Expect(k8sClient.Get(ctx, key, u)).To(Succeed())
+		expectWaiting(res, err, u.Status.Conditions, reasonGiteaNotFound)
+		Expect(controllerutil.ContainsFinalizer(u, userFinalizer)).To(BeTrue(), "the finalizer goes on before the account is created")
+	})
+
+	It("releases its finalizer on deletion once the Gitea instance is gone", func() {
 		newUser(ctx, key.Name, "missing")
 		r := &UserReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
 		_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
-		Expect(err).To(HaveOccurred())
+		Expect(err).NotTo(HaveOccurred())
+		u := &hyperspikeiov1.User{}
+		Expect(k8sClient.Get(ctx, key, u)).To(Succeed())
+		Expect(k8sClient.Delete(ctx, u)).To(Succeed())
+
+		_, err = r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, u))).To(BeTrue())
 	})
 
-	It("requeues while the Gitea instance is not ready", func() {
+	It("waits while the Gitea instance is not ready", func() {
 		newGitea(ctx, giteaName)
 		newUser(ctx, key.Name, giteaName)
 		r := &UserReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
 		res, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(res.RequeueAfter).To(BeNumerically(">", 0))
+		u := &hyperspikeiov1.User{}
+		Expect(k8sClient.Get(ctx, key, u)).To(Succeed())
+		expectWaiting(res, err, u.Status.Conditions, reasonGiteaNotReady)
 	})
 })

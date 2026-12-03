@@ -15,9 +15,13 @@ spec:
   scope: Namespaced
   versions:
   - additionalPrinterColumns:
-    - jsonPath: .status.ready
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
       name: Ready
-      type: boolean
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Ready")].reason
+      name: Reason
+      priority: 1
+      type: string
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
@@ -2233,8 +2237,9 @@ spec:
                 type: object
               conditions:
                 description: |-
-                  INSERT ADDITIONAL STATUS FIELD - define observed state of cluster
-                  Important: Run "make" to regenerate code after modifying this file
+                  Conditions report the instance's state. "Ready" is True once Gitea's
+                  API answers; DatabaseReady, CacheReady and InstanceReady report the
+                  parts it waits for.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -2290,7 +2295,14 @@ spec:
                   - type
                   type: object
                 type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
               ready:
+                description: |-
+                  Ready mirrors the Ready condition.
+                  It is deprecated in favour of the Ready condition: it is still set,
+                  and will be removed in a later release.
                 type: boolean
             required:
             - ready

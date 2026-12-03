@@ -91,7 +91,12 @@ module through `replace` directives, so after changing the root `go.mod` run
   follow the existing helpers in `conditions.go`. The Gitea reconciler
   builds its status in memory (`markGitea`, `markReady` in `gitea_status.go`)
   and `Reconcile` writes it once at the end; don't write Gitea status
-  mid-reconcile, and emit events only on transitions.
+  mid-reconcile, and emit events only on transitions. User, Org, Repo,
+  MigrateRepo and Runner do the same through `finishStatus`, each reporting
+  a `Ready` condition; `status.provisioned` is deprecated but still set.
+- Controllers watch what they wait on (`instance_watch.go`, owned objects)
+  instead of polling with `RequeueAfter`; keep `RequeueAfter` for things
+  with no watch, such as Gitea's API answering.
 - The manager's cache keeps Secrets and ConfigMaps without their data, and
   reads of Secrets, ConfigMaps and Pods go to the API server
   (`internal/controller/cache.go`). Compare Secret data in predicates with

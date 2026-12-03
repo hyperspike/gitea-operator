@@ -70,38 +70,43 @@ var _ = Describe("Repo Controller", func() {
 		Expect(err).To(MatchError(errTwoRepoOwners))
 	})
 
-	It("returns NotFound when the owning user does not exist", func() {
+	It("waits for an owning user that does not exist", func() {
 		newRepo(&hyperspikeiov1.UserRef{Name: userName}, nil)
-		_, err := reconcileRepo()
-		Expect(apierrors.IsNotFound(err)).To(BeTrue())
+		res, err := reconcileRepo()
+		repo := &hyperspikeiov1.Repo{}
+		Expect(k8sClient.Get(ctx, key, repo)).To(Succeed())
+		expectWaiting(res, err, repo.Status.Conditions, "OwnerNotFound")
 	})
 
-	It("requeues while the owning user is not provisioned", func() {
+	It("waits while the owning user is not provisioned", func() {
 		newGitea(ctx, giteaName)
 		newUser(ctx, userName, giteaName)
 		newRepo(&hyperspikeiov1.UserRef{Name: userName}, nil)
 		res, err := reconcileRepo()
-		Expect(err).NotTo(HaveOccurred())
-		Expect(res.RequeueAfter).To(BeNumerically(">", 0))
+		repo := &hyperspikeiov1.Repo{}
+		Expect(k8sClient.Get(ctx, key, repo)).To(Succeed())
+		expectWaiting(res, err, repo.Status.Conditions, "OwnerNotReady")
 	})
 
-	It("requeues while the owning org is not provisioned", func() {
+	It("waits while the owning org is not provisioned", func() {
 		newGitea(ctx, giteaName)
 		newOrg(ctx, orgName, giteaName)
 		newRepo(nil, &hyperspikeiov1.OrgRef{Name: orgName})
 		res, err := reconcileRepo()
-		Expect(err).NotTo(HaveOccurred())
-		Expect(res.RequeueAfter).To(BeNumerically(">", 0))
+		repo := &hyperspikeiov1.Repo{}
+		Expect(k8sClient.Get(ctx, key, repo)).To(Succeed())
+		expectWaiting(res, err, repo.Status.Conditions, "OwnerNotReady")
 	})
 
-	It("requeues while the owner's Gitea instance is not ready", func() {
+	It("waits while the owner's Gitea instance is not ready", func() {
 		newGitea(ctx, giteaName)
 		newUser(ctx, userName, giteaName)
 		markProvisioned(ctx, &hyperspikeiov1.User{ObjectMeta: metav1.ObjectMeta{Name: userName, Namespace: DEFAULT}})
 		newRepo(&hyperspikeiov1.UserRef{Name: userName}, nil)
 		res, err := reconcileRepo()
-		Expect(err).NotTo(HaveOccurred())
-		Expect(res.RequeueAfter).To(BeNumerically(">", 0))
+		repo := &hyperspikeiov1.Repo{}
+		Expect(k8sClient.Get(ctx, key, repo)).To(Succeed())
+		expectWaiting(res, err, repo.Status.Conditions, "OwnerNotReady")
 	})
 
 	It("releases its finalizer on deletion once the owner is gone", func() {

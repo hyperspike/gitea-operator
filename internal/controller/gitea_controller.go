@@ -131,7 +131,29 @@ type GiteaReconciler struct {
 	OIDCIssuer string
 	// Clock tells the time for key rotation. Nil means the real clock.
 	Clock clock.PassiveClock
+
+	// watched records the Postgres and Valkey kinds SetupWithManager could
+	// watch, whose status changes then requeue their Gitea. One whose CRD
+	// was installed after the operator started isn't watched, and is polled.
+	watched map[string]bool
 }
+
+// pollUnlessWatched is the result for waiting on a kind: nothing when the
+// kind is watched, so its status change requeues the Gitea, and a short
+// poll otherwise.
+func (r *GiteaReconciler) pollUnlessWatched(kind string) ctrl.Result {
+	if r.watched[kind] {
+		return ctrl.Result{}
+	}
+	return ctrl.Result{RequeueAfter: 5 * time.Second}
+}
+
+// Kinds the Gitea reconciler waits on, for pollUnlessWatched.
+const (
+	kindZalando = "postgresql"
+	kindCNPG    = "cnpg"
+	kindValkey  = "valkey"
+)
 
 // +kubebuilder:rbac:groups=hyperspike.io,resources=gitea,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=hyperspike.io,resources=valkeys,verbs=get;list;watch;create;update;patch;delete
@@ -139,7 +161,7 @@ type GiteaReconciler struct {
 // +kubebuilder:rbac:groups=hyperspike.io,resources=gitea/finalizers,verbs=update
 // +kubebuilder:rbac:groups=cert-manager.io,resources=clusterissuers;issuers,verbs=get;list;watch
 // +kubebuilder:rbac:groups=cert-manager.io,resources=certificates,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups="",resources=serviceaccounts;secrets;services,verbs=create;delete;get;list;watch;update
+// +kubebuilder:rbac:groups="",resources=serviceaccounts;secrets;services,verbs=create;delete;get;list;watch;update;patch
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;patch;update;watch;delete
 // +kubebuilder:rbac:groups="",resources=endpoints,verbs=create;delete;deletecollection;get;list;patch;update;watch
 // +kubebuilder:rbac:groups=apps,resources=statefulsets,verbs=create;delete;get;list;watch;update
@@ -235,7 +257,7 @@ func (r *GiteaReconciler) reconcileGitea(ctx context.Context, gitea *hyperv1.Git
 		if !vkUp {
 			markGitea(gitea, conditionCacheReady, metav1.ConditionFalse, "Provisioning", "valkey still provisioning")
 			markReady(gitea, false, reasonCacheNotReady, "waiting for Valkey")
-			return ctrl.Result{RequeueAfter: time.Second * 5}, nil
+			return r.pollUnlessWatched(kindValkey), nil
 		}
 		if !meta.IsStatusConditionTrue(gitea.Status.Conditions, conditionCacheReady) {
 			r.Recorder.Eventf(gitea, nil, corev1.EventTypeNormal, "Running",
@@ -245,7 +267,6 @@ func (r *GiteaReconciler) reconcileGitea(ctx context.Context, gitea *hyperv1.Git
 	} else {
 		meta.RemoveStatusCondition(&gitea.Status.Conditions, conditionCacheReady)
 	}
-	// spool up valkey and postgres in parallel
 	pgUp, err := r.pgRunning(ctx, gitea)
 	if err != nil {
 		return ctrl.Result{}, err
@@ -253,7 +274,11 @@ func (r *GiteaReconciler) reconcileGitea(ctx context.Context, gitea *hyperv1.Git
 	if !pgUp {
 		markGitea(gitea, conditionDatabaseReady, metav1.ConditionFalse, "Provisioning", "database still provisioning")
 		markReady(gitea, false, reasonDatabaseNotReady, "waiting for Postgres")
-		return ctrl.Result{RequeueAfter: time.Second * 5}, nil
+		kind := kindZalando
+		if gitea.Spec.Postgres.Provider == Cnpg {
+			kind = kindCNPG
+		}
+		return r.pollUnlessWatched(kind), nil
 	}
 	if !meta.IsStatusConditionTrue(gitea.Status.Conditions, conditionDatabaseReady) {
 		r.Recorder.Eventf(gitea, nil, corev1.EventTypeNormal, "Running",
@@ -574,7 +599,8 @@ fi`,
 	if !up {
 		markGitea(gitea, conditionInstanceReady, metav1.ConditionFalse, "PodNotReady", "waiting for the Gitea pod")
 		markReady(gitea, false, reasonInstanceNotReady, "waiting for the Gitea pod")
-		return ctrl.Result{RequeueAfter: time.Second * 5}, nil
+		// The StatefulSet is owned; its pod becoming ready requeues the Gitea.
+		return ctrl.Result{}, nil
 	}
 	markGitea(gitea, conditionInstanceReady, metav1.ConditionTrue, "PodReady", "pod up")
 	// The pod is up, so its init containers, including the restore, ran.
@@ -1506,28 +1532,6 @@ func (r *GiteaReconciler) upsertMetricsServicePG(ctx context.Context, gitea *hyp
 	return nil
 }
 
-func matchSecrets(base, match corev1.Secret) bool {
-	for k, v := range base.Data {
-		val, ok := match.Data[k]
-		if !ok {
-			return false
-		}
-		if !bytes.Equal(val, v) {
-			return false
-		}
-	}
-	for k, v := range match.Data {
-		val, ok := base.Data[k]
-		if !ok {
-			return false
-		}
-		if !bytes.Equal(val, v) {
-			return false
-		}
-	}
-	return true
-}
-
 // objectStorageRegion returns the object storage region: the spec's, or for
 // GCS "auto", and for S3 AWS_REGION or else us-east-1.
 func objectStorageRegion(gitea *hyperv1.Gitea) string {
@@ -1586,49 +1590,63 @@ func (r *GiteaReconciler) finalizeGitea(ctx context.Context, gitea *hyperv1.Gite
 	return r.Update(ctx, gitea)
 }
 
+// upsertSecret creates the Secret name with strData, or, unless once is set,
+// makes an existing one's data strData. An update patches only the
+// operator's labels, owner reference and data, so labels and annotations
+// other tools add are kept.
 func (r *GiteaReconciler) upsertSecret(ctx context.Context, gitea *hyperv1.Gitea, name string, strData map[string]string, once bool) error {
 	logger := log.FromContext(ctx)
 	data := map[string][]byte{}
 	for k, v := range strData {
 		data[k] = []byte(v)
 	}
-	secret := corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: gitea.Namespace,
-			Labels:    labels(gitea.Name),
-		},
-		Data: data,
-		Type: "Opaque",
-	}
-	fetched := secret
-	if err := controllerutil.SetControllerReference(gitea, &secret, r.Scheme); err != nil {
-		return err
-	}
-	if err := controllerutil.SetControllerReference(gitea, &fetched, r.Scheme); err != nil {
-		return err
-	}
-	err := r.Get(ctx, types.NamespacedName{Name: name, Namespace: gitea.Namespace}, &fetched)
-	if err != nil && errors.IsNotFound(err) {
+	existing := &corev1.Secret{}
+	err := r.Get(ctx, types.NamespacedName{Name: name, Namespace: gitea.Namespace}, existing)
+	if errors.IsNotFound(err) {
+		secret := &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      name,
+				Namespace: gitea.Namespace,
+				Labels:    labels(gitea.Name),
+			},
+			Data: data,
+			Type: corev1.SecretTypeOpaque,
+		}
+		if err := controllerutil.SetControllerReference(gitea, secret, r.Scheme); err != nil {
+			return err
+		}
 		r.Recorder.Eventf(gitea, nil, corev1.EventTypeNormal, "Creating",
 			"SecretCreate", "Secret %s is being created", name)
-		if err := r.Create(ctx, &secret); err != nil {
+		if err := r.Create(ctx, secret); err != nil {
 			logger.Error(err, "failed to create secret")
 			return err
 		}
-	} else if err == nil && !once {
-		if !matchSecrets(fetched, secret) {
-			logger.Info("secrets unmatched, updating")
-			r.Recorder.Eventf(gitea, &fetched, corev1.EventTypeNormal, "Updating",
-				"SecretUpdate", "Secret %s is being updated", name)
-			if err := r.Update(ctx, &secret); err != nil {
-				logger.Error(err, "failed to update secret")
-				return err
-			}
-		}
-	} else {
+		return nil
+	}
+	if err != nil || once {
 		return err
 	}
+	base := existing.DeepCopy()
+	if existing.Labels == nil {
+		existing.Labels = map[string]string{}
+	}
+	maps.Copy(existing.Labels, labels(gitea.Name))
+	// The data is the operator's: a key it no longer renders, such as a
+	// config section removed from the spec, is removed.
+	existing.Data = data
+	if err := controllerutil.SetControllerReference(gitea, existing, r.Scheme); err != nil {
+		return err
+	}
+	if equality.Semantic.DeepEqual(base, existing) {
+		return nil
+	}
+	logger.Info("secret differs from the spec, updating", "secret", name)
+	if err := r.Patch(ctx, existing, client.MergeFrom(base)); err != nil {
+		logger.Error(err, "failed to update secret")
+		return err
+	}
+	r.Recorder.Eventf(gitea, existing, corev1.EventTypeNormal, "Updated",
+		"SecretUpdate", "Secret %s updated", name)
 	return nil
 }
 
@@ -2478,6 +2496,8 @@ func (r *GiteaReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			"Gitea instances will report PostgresOperatorMissing")
 	}
 
+	r.watched = map[string]bool{kindZalando: zalandoEnabled, kindCNPG: cnpgEnabled}
+
 	b := ctrl.NewControllerManagedBy(mgr).
 		WithOptions(controller.Options{MaxConcurrentReconciles: 3}).
 		Owns(&corev1.Service{}).
@@ -2488,6 +2508,10 @@ func (r *GiteaReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	}
 	if cnpgEnabled {
 		b = b.Owns(&cnpgv1.Cluster{})
+	}
+	if kindServed(mgr.GetRESTMapper(), valkeyv1.GroupVersion.WithKind("Valkey")) {
+		r.watched[kindValkey] = true
+		b = b.Owns(&valkeyv1.Valkey{})
 	}
 	b, err := watchSecretRefs(mgr, b, &hyperv1.Gitea{}, &hyperv1.GiteaList{}, giteaSecretRefs)
 	if err != nil {

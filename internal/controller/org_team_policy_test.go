@@ -47,8 +47,8 @@ var _ = Describe("Team member policy and units", func() {
 		unitCode  = string(g.RepoUnitCode)
 		unitWiki  = string(g.RepoUnitWiki)
 	)
-	reconciler := func(f *fakeGitea) *OrgReconciler {
-		return &OrgReconciler{Recorder: events.NewFakeRecorder(20), h: &hclient.Client{Client: f.client()}}
+	reconciler := func(f *fakeGitea) *orgSync {
+		return &orgSync{OrgReconciler: &OrgReconciler{Recorder: events.NewFakeRecorder(20)}, h: &hclient.Client{Client: f.client()}}
 	}
 	org := func(team hyperspikeiov1.Team) *hyperspikeiov1.Org {
 		return &hyperspikeiov1.Org{ObjectMeta: metav1.ObjectMeta{Name: testOrgName}, Spec: hyperspikeiov1.OrgSpec{Teams: []hyperspikeiov1.Team{team}}}

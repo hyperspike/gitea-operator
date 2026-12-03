@@ -22,7 +22,6 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
@@ -52,29 +51,20 @@ var _ = Describe("Org Controller", func() {
 		cleanup(ctx, &hyperspikeiov1.Gitea{ObjectMeta: metav1.ObjectMeta{Name: giteaName, Namespace: DEFAULT}})
 	})
 
-	It("polls for a Gitea instance that does not exist, and says so in status", func() {
+	It("waits for a Gitea instance that does not exist, and says so in status", func() {
 		newOrg(ctx, key.Name, "missing")
 		res, err := reconcileOrg()
-		Expect(err).NotTo(HaveOccurred())
-		Expect(res.RequeueAfter).To(BeNumerically(">", 0))
-
-		cond := meta.FindStatusCondition(getOrg().Status.Conditions, conditionReady)
-		Expect(cond).NotTo(BeNil())
-		Expect(cond.Status).To(Equal(metav1.ConditionFalse))
-		Expect(cond.Reason).To(Equal("GiteaNotFound"))
+		expectWaiting(res, err, getOrg().Status.Conditions, reasonGiteaNotFound)
 	})
 
 	It("adds its finalizer and waits while the Gitea instance is not ready", func() {
 		newGitea(ctx, giteaName)
 		newOrg(ctx, key.Name, giteaName)
 		res, err := reconcileOrg()
-		Expect(err).NotTo(HaveOccurred())
-		Expect(res.RequeueAfter).To(BeNumerically(">", 0))
 
 		org := getOrg()
 		Expect(controllerutil.ContainsFinalizer(org, orgFinalizer)).To(BeTrue())
-		cond := meta.FindStatusCondition(org.Status.Conditions, conditionReady)
-		Expect(cond.Reason).To(Equal("GiteaNotReady"))
+		expectWaiting(res, err, org.Status.Conditions, reasonGiteaNotReady)
 		Expect(org.Status.Provisioned).To(BeFalse())
 	})
 

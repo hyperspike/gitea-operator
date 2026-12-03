@@ -95,7 +95,7 @@ var _ = Describe("Group-synced teams", func() {
 			// No members route: listing members would 404 and fail the test.
 		})
 		defer f.Close()
-		r := &OrgReconciler{Recorder: events.NewFakeRecorder(10), h: &hclient.Client{Client: f.client()}}
+		r := &orgSync{OrgReconciler: &OrgReconciler{Recorder: events.NewFakeRecorder(10)}, h: &hclient.Client{Client: f.client()}}
 		org := &hyperspikeiov1.Org{ObjectMeta: metav1.ObjectMeta{Name: testOrgName}, Spec: hyperspikeiov1.OrgSpec{
 			Teams: []hyperspikeiov1.Team{{Name: platform, Permission: "write", Members: []string{"alice"}}},
 		}}

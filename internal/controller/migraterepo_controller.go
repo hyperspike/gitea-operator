@@ -23,10 +23,10 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 
 	g "code.gitea.io/sdk/gitea"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -55,16 +55,22 @@ type MigrateRepoReconciler struct {
 // Reconcile migrates the repository at spec.url into Gitea under the
 // referenced User or Org, keeps the description and visibility of the
 // migrated repo in sync with the spec, and deletes it when the MigrateRepo is
-// deleted. Progress and problems are reported as conditions and events.
-//
-//nolint:gocyclo
+// deleted. Progress and problems are reported as conditions and events. The
+// status is built in memory and written once, at the end.
 func (r *MigrateRepoReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	logger := log.FromContext(ctx)
-
 	repo := &hyperv1.MigrateRepo{}
 	if err := r.Get(ctx, req.NamespacedName, repo); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+	before := repo.DeepCopy()
+	err := r.reconcileMigrateRepo(ctx, repo)
+	changed := !equality.Semantic.DeepEqual(before.Status, repo.Status)
+	return finishStatus(ctx, r.Client, repo, before, changed, ctrl.Result{}, err)
+}
+
+//nolint:gocyclo
+func (r *MigrateRepoReconciler) reconcileMigrateRepo(ctx context.Context, repo *hyperv1.MigrateRepo) error {
+	logger := log.FromContext(ctx)
 	deleting := repo.GetDeletionTimestamp() != nil
 
 	owner, h, err := resolveRepoOwner(ctx, r.Client, repo.Spec.User, repo.Spec.Org, repo.Namespace)
@@ -72,24 +78,29 @@ func (r *MigrateRepoReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		switch {
 		case deleting && apierrors.IsNotFound(err):
 			logger.Info("repo owner no longer exists, releasing finalizer")
-			return ctrl.Result{}, r.removeFinalizer(ctx, repo)
+			return r.removeFinalizer(ctx, repo)
 		case errors.Is(err, errNoRepoOwner), errors.Is(err, errTwoRepoOwners):
 			// Retrying can't fix the spec; editing it triggers a new reconcile.
-			r.warn(repo, "InvalidOwner", "Validate", err.Error())
-			return ctrl.Result{}, r.setCondition(ctx, repo, conditionReady, metav1.ConditionFalse, "InvalidOwner", err.Error())
+			// Warn once; status writes requeue, and a repeat says nothing new.
+			if c := meta.FindStatusCondition(repo.Status.Conditions, conditionReady); c == nil || c.Reason != "InvalidOwner" {
+				r.warn(repo, "InvalidOwner", "Validate", err.Error())
+			}
+			r.setCondition(repo, conditionReady, metav1.ConditionFalse, "InvalidOwner", err.Error())
+			return nil
 		case apierrors.IsNotFound(err):
-			// Owners aren't watched, so poll for the owner to appear.
-			msg := "repo owner not found: " + err.Error()
-			return ctrl.Result{RequeueAfter: 30 * time.Second},
-				r.setCondition(ctx, repo, conditionReady, metav1.ConditionFalse, "OwnerNotFound", msg)
+			// The owner is watched; its creation requeues the MigrateRepo.
+			r.setCondition(repo, conditionReady, metav1.ConditionFalse, "OwnerNotFound", "repo owner not found: "+err.Error())
+			return nil
 		}
-		return ctrl.Result{}, err
+		r.setCondition(repo, conditionReady, metav1.ConditionFalse, reasonSyncFailed, err.Error())
+		return err
 	}
 	if h == nil {
-		msg := fmt.Sprintf("waiting for %s %q and its Gitea instance to be ready", owner.kind(), owner.name)
-		logger.Info(msg)
-		return ctrl.Result{RequeueAfter: 10 * time.Second},
-			r.setCondition(ctx, repo, conditionReady, metav1.ConditionFalse, "OwnerNotReady", msg)
+		// The owner and its Gitea are watched; their becoming ready requeues
+		// the MigrateRepo.
+		r.setCondition(repo, conditionReady, metav1.ConditionFalse, "OwnerNotReady",
+			fmt.Sprintf("waiting for %s %q and its Gitea instance to be ready", owner.kind(), owner.name))
+		return nil
 	}
 
 	if deleting {
@@ -97,17 +108,17 @@ func (r *MigrateRepoReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 			logger.Info("Deleting migrated repo", "repo", repo.Name)
 			if err := deleteGiteaRepo(h.Client, owner, repo.Name); err != nil {
 				r.warn(repo, "DeleteFailed", "Delete", err.Error())
-				return ctrl.Result{}, err
+				return err
 			}
-			return ctrl.Result{}, r.removeFinalizer(ctx, repo)
+			return r.removeFinalizer(ctx, repo)
 		}
-		return ctrl.Result{}, nil
+		return nil
 	}
 
 	if !controllerutil.ContainsFinalizer(repo, repoFinalizer) {
 		controllerutil.AddFinalizer(repo, repoFinalizer)
 		if err := r.Update(ctx, repo); err != nil {
-			return ctrl.Result{}, err
+			return err
 		}
 	}
 
@@ -118,10 +129,8 @@ func (r *MigrateRepoReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 			reason = "MigrationFailed"
 		}
 		r.warn(repo, reason, "Migrate", err.Error())
-		if serr := r.setCondition(ctx, repo, conditionReady, metav1.ConditionFalse, reason, err.Error()); serr != nil {
-			logger.Error(serr, "failed to update MigrateRepo status")
-		}
-		return ctrl.Result{}, err
+		r.setCondition(repo, conditionReady, metav1.ConditionFalse, reason, err.Error())
+		return err
 	}
 	fullName := owner.name + "/" + repo.Name
 	if res.migrated {
@@ -130,18 +139,18 @@ func (r *MigrateRepoReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	if res.updated {
 		r.Recorder.Eventf(repo, nil, corev1.EventTypeNormal, "Updated", "Update", "updated description and visibility of %s", fullName)
 	}
-	if err := r.setCondition(ctx, repo, conditionReady, metav1.ConditionTrue, "Migrated", fullName+" exists in Gitea"); err != nil {
-		return ctrl.Result{}, err
-	}
+	r.setCondition(repo, conditionReady, metav1.ConditionTrue, "Migrated", fullName+" exists in Gitea")
 	if len(res.drift) > 0 {
 		msg := fmt.Sprintf("%s cannot change after migration; delete and recreate the MigrateRepo to migrate again",
 			strings.Join(res.drift, " and "))
 		if !meta.IsStatusConditionPresentAndEqual(repo.Status.Conditions, conditionSynced, metav1.ConditionFalse) {
 			r.warn(repo, "ImmutableFieldChanged", "Update", msg)
 		}
-		return ctrl.Result{}, r.setCondition(ctx, repo, conditionSynced, metav1.ConditionFalse, "ImmutableFieldChanged", msg)
+		r.setCondition(repo, conditionSynced, metav1.ConditionFalse, "ImmutableFieldChanged", msg)
+		return nil
 	}
-	return ctrl.Result{}, r.setCondition(ctx, repo, conditionSynced, metav1.ConditionTrue, "Synced", fullName+" matches the spec")
+	r.setCondition(repo, conditionSynced, metav1.ConditionTrue, reasonSynced, fullName+" matches the spec")
+	return nil
 }
 
 func (r *MigrateRepoReconciler) removeFinalizer(ctx context.Context, repo *hyperv1.MigrateRepo) error {
@@ -173,9 +182,11 @@ func (r *MigrateRepoReconciler) warn(repo *hyperv1.MigrateRepo, reason, action, 
 	r.Recorder.Eventf(repo, nil, corev1.EventTypeWarning, reason, action, "%s", note)
 }
 
-func (r *MigrateRepoReconciler) setCondition(ctx context.Context, repo *hyperv1.MigrateRepo,
-	conditionType string, status metav1.ConditionStatus, reason, message string) error {
-	return setCondition(ctx, r.Client, repo, &repo.Status.Conditions, conditionType, status, reason, message)
+// setCondition records a condition on the MigrateRepo's status in memory.
+// Reconcile writes the status once, at the end.
+func (r *MigrateRepoReconciler) setCondition(repo *hyperv1.MigrateRepo, conditionType string,
+	status metav1.ConditionStatus, reason, message string) {
+	markCondition(repo, &repo.Status.Conditions, conditionType, status, reason, message)
 }
 
 // migrateResult reports what migrateRepo did.
@@ -324,6 +335,9 @@ func (r *MigrateRepoReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		return err
 	}
 	return b.For(&hyperv1.MigrateRepo{}).
+		Watches(&hyperv1.User{}, reposForOwner(mgr.GetClient(), listMigrateRepos), readinessChanged).
+		Watches(&hyperv1.Org{}, reposForOwner(mgr.GetClient(), listMigrateRepos), readinessChanged).
+		Watches(&hyperv1.Gitea{}, reposOnGitea(mgr.GetClient(), listMigrateRepos), readinessChanged).
 		Named("migraterepo").
 		Complete(r)
 }

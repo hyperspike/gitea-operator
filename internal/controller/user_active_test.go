@@ -50,8 +50,8 @@ var _ = Describe("User activation", func() {
 			},
 		}
 	}
-	reconcilerFor := func(f *fakeGitea) *UserReconciler {
-		return &UserReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), h: &hclient.Client{Client: f.client()}}
+	reconcilerFor := func(f *fakeGitea) *userSync {
+		return &userSync{UserReconciler: &UserReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}, h: &hclient.Client{Client: f.client()}}
 	}
 
 	It("activates an existing inactive user", func() {
