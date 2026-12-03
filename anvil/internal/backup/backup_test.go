@@ -36,8 +36,17 @@ import (
 	"time"
 )
 
-// appINI is where the forge's config sits in its data directory.
-const appINI = "gitea/conf/app.ini"
+// Names shared by the backup and restore tests.
+const (
+	// appINI is where the forge's config sits in its data directory.
+	appINI      = "gitea/conf/app.ini"
+	testDB      = "postgres"
+	headRef     = "ref: refs/heads/main\n"
+	lfsObject   = "lfs object"
+	storeLFS    = "lfs"
+	storeAttach = "attachments"
+	storeAvatar = "avatars"
+)
 
 // memStore is an in-memory object store.
 type memStore struct {
@@ -64,7 +73,17 @@ func (m *memStore) Iterate(fn func(path string, size int64, r io.Reader) error) 
 	return nil
 }
 
-func (m *memStore) Save(path string, r io.Reader) (int64, error) {
+func (m *memStore) Open(path string) (io.ReadCloser, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	b, ok := m.objects[path]
+	if !ok {
+		return nil, os.ErrNotExist
+	}
+	return io.NopCloser(bytes.NewReader(b)), nil
+}
+
+func (m *memStore) Save(path string, r io.Reader, _ int64) (int64, error) {
 	b, err := io.ReadAll(r)
 	if err != nil {
 		return 0, err
@@ -160,7 +179,7 @@ func testLayout(t *testing.T) *Layout {
 		"ssh/gitea.rsa":            "host key",
 		"jwt/private.pem":          "jwt key",
 		"git/.ssh/authorized_keys": "ssh-ed25519 AAAA",
-		"git/gitea-repositories/org/repo.git/HEAD":   "ref: refs/heads/main\n",
+		"git/gitea-repositories/org/repo.git/HEAD":   headRef,
 		"git/gitea-repositories/org/repo.wiki.git/x": "wiki",
 		"log/gitea.log":               "noise",
 		"indexers/issues.bleve/store": "rebuildable",
@@ -172,7 +191,7 @@ func testLayout(t *testing.T) *Layout {
 		t.Fatal(err)
 	}
 	return &Layout{
-		Database: "postgres",
+		Database: testDB,
 		DataPath: data,
 		RepoPath: filepath.Join(data, "git/gitea-repositories"),
 		Exclude: []string{
@@ -184,9 +203,9 @@ func testLayout(t *testing.T) *Layout {
 			"",
 		},
 		Stores: map[string]Store{
-			"lfs":         newMemStore(map[string]string{"ab/cd/oid": "lfs object"}),
-			"attachments": newMemStore(map[string]string{"1/2/uuid": "attachment"}),
-			"avatars":     newMemStore(nil),
+			storeLFS:    newMemStore(map[string]string{"ab/cd/oid": lfsObject}),
+			storeAttach: newMemStore(map[string]string{"1/2/uuid": "attachment"}),
+			storeAvatar: newMemStore(nil),
 		},
 	}
 }
@@ -232,11 +251,11 @@ func TestWrite(t *testing.T) {
 	}
 
 	repos := untar(t, dest.objects[ReposPart])
-	if repos["org/repo.git/HEAD"] != "ref: refs/heads/main\n" || repos["org/repo.wiki.git/x"] != "wiki" {
+	if repos["org/repo.git/HEAD"] != headRef || repos["org/repo.wiki.git/x"] != "wiki" {
 		t.Errorf("repos part = %v", repos)
 	}
 
-	if lfs := untar(t, dest.objects["storage/lfs.tar.gz"]); lfs["ab/cd/oid"] != "lfs object" {
+	if lfs := untar(t, dest.objects["storage/lfs.tar.gz"]); lfs["ab/cd/oid"] != lfsObject {
 		t.Errorf("lfs part = %v", lfs)
 	}
 
@@ -244,7 +263,7 @@ func TestWrite(t *testing.T) {
 	if err := json.Unmarshal(dest.objects[ManifestPart], &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Format != FormatVersion || got.Database != "postgres" || !got.CreatedAt.Equal(now) {
+	if got.Format != FormatVersion || got.Database != testDB || !got.CreatedAt.Equal(now) {
 		t.Errorf("manifest = %+v", got)
 	}
 	if !slices.Equal(got.Stores, []string{"attachments", "avatars", "lfs"}) {

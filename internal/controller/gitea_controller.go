@@ -574,6 +574,10 @@ fi`,
 		return ctrl.Result{RequeueAfter: time.Second * 5}, nil
 	}
 	logger.Info("pod up", "sts", gitea.Name)
+	// The pod is up, so its init containers, including the restore, ran.
+	if err := r.markRestored(ctx, gitea); err != nil {
+		return ctrl.Result{}, err
+	}
 	if !r.apiUP(ctx, gitea) {
 		return ctrl.Result{RequeueAfter: time.Second * 5}, nil
 	}
@@ -2311,6 +2315,13 @@ func (r *GiteaReconciler) upsertGiteaSts(ctx context.Context, gitea *hyperv1.Git
 	}
 	sts.Spec.Template.Spec.Containers[0].Env = append(sts.Spec.Template.Spec.Containers[0].Env, envs...)
 	applyScheduling(gitea, &sts.Spec.Template.Spec)
+	if restoring(gitea) {
+		src, err := r.restoreSource(ctx, gitea)
+		if err != nil {
+			return err
+		}
+		addRestoreContainer(gitea, &sts.Spec.Template.Spec, src)
+	}
 	if gitea.Spec.Rootless {
 		applyRestricted(&sts.Spec.Template.Spec, r.OpenShift)
 	}

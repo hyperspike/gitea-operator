@@ -28,7 +28,7 @@ repositories, runners and login sources inside them.
 - **Backups**: scheduled and on-demand `Backup`s of the database, data
   directory, repositories and object storage, to a separate S3 or GCS bucket
   that Gitea can write but not delete from, and that outlives the instance.
-  Restore is not implemented yet.
+  New instances can be restored from them.
 - **OpenShift**: detected automatically, with configurable ingress classes
   (`openshift-default` for Routes). Not yet verified on a real OpenShift cluster.
 - **In-forge resources**: `User`, `Org` (teams, unit permissions, group sync),
@@ -193,6 +193,47 @@ days). The operator deletes scheduled `Backup`s past `keep`; ones you create
 are yours to delete. Deleting the `Gitea` keeps the backup bucket and its
 `Backup`s.
 
+### Restoring
+
+Restore into a new `Gitea`, of the same forge at the backup's version or
+newer, by naming a completed `Backup`:
+
+```yaml
+apiVersion: hyperspike.io/v1
+kind: Gitea
+metadata:
+  name: gitea-restored
+spec:
+  objectStorage:
+    type: s3
+    region: us-east-2
+  restore:
+    backup: before-upgrade
+```
+
+If the `Backup` is gone (say, in a new cluster), give its files' location
+instead, as its `status.destination` was:
+
+```yaml
+  restore:
+    source:
+      type: s3
+      region: us-east-2
+      bucket: gitea-operator-backup-gitea-default-0b9c4c6e8f6e
+      path: before-upgrade/
+```
+
+The operator gives the new instance read access to the backup bucket and runs
+anvil's `restore` init container before the forge first starts. It restores
+the data directory, the repositories and the object stores, then the database
+in one transaction, checking each file against the manifest. The new
+instance keeps its own `app.ini` but takes the backup's `SECRET_KEY`,
+`INTERNAL_TOKEN` and JWT secrets, which what it restores is encrypted and
+signed with. The forge then migrates the database as usual. Once the pod is up
+the Gitea reports `Restored`, and the read access and the init container are
+removed. `restore` can only be set when a `Gitea` is created, and anvil
+refuses to restore into a database that already has tables.
+
 ## How it works
 
 The operator (this module, `cmd/` and `internal/`) runs the forge and drives
@@ -201,7 +242,7 @@ users, orgs, repos and runners through the forge's API.
 Each forge pod also runs **[anvil](anvil/)**, a sidecar built from this
 repository and released alongside the operator. anvil works against the
 forge's database directly for what the API doesn't cover: the admin password,
-`Auth` login sources and `Backup`s. When a login source's provider settings change, anvil
+`Auth` login sources, `Backup`s and restores. When a login source's provider settings change, anvil
 restarts the forge so it reloads them. anvil is built once per forge
 (`ghcr.io/hyperspike/anvil:<tag>` for Gitea, `:<tag>-forgejo` for Forgejo), and
 the operator picks the variant matching `spec.image`.

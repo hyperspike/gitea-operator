@@ -1921,6 +1921,53 @@ spec:
                   type: string
                 description: Additional Prometheus Labels
                 type: object
+              restore:
+                description: |-
+                  Restore creates the instance from a backup, before the forge first
+                  starts: its database, data directory (keeping this instance's app.ini
+                  but the backup's secret keys), repositories and object storage. It can
+                  only be set when the Gitea is created, and the instance's database must
+                  be empty. Once restored the Gitea reports the Restored condition, and
+                  removing restore has no effect. Needs objectStorage of type s3 or gcs,
+                  with the backup in the same provider.
+                properties:
+                  backup:
+                    description: |-
+                      Backup is a completed Backup in this namespace. Restoring into the
+                      same forge (Gitea or Forgejo) at the backup's version or newer is
+                      supported; the forge migrates the database when it starts.
+                    type: string
+                  source:
+                    description: |-
+                      Source is where a backup's files are, for restoring when its Backup no
+                      longer exists, e.g. into a new cluster: a Backup's
+                      status.destination. The path is the Backup's name followed by "/".
+                    properties:
+                      bucket:
+                        description: Bucket the backup is written to.
+                        type: string
+                      endpoint:
+                        description: Endpoint of the object storage.
+                        type: string
+                      path:
+                        description: Path is the prefix of the backup's files in the
+                          bucket, ending in "/".
+                        type: string
+                      region:
+                        description: Region of the bucket.
+                        type: string
+                      type:
+                        description: 'Type of object storage: s3 or gcs.'
+                        type: string
+                    required:
+                    - bucket
+                    - path
+                    - type
+                    type: object
+                type: object
+                x-kubernetes-validations:
+                - message: set one of backup or source
+                  rule: has(self.backup) != has(self.source)
               rootless:
                 default: false
                 description: |-
@@ -2151,6 +2198,16 @@ spec:
             - message: backup needs objectStorage of type s3 or gcs
               rule: '!has(self.backup) || (has(self.objectStorage) && has(self.objectStorage.type)
                 && self.objectStorage.type in [''s3'', ''gcs''])'
+            - message: restore needs objectStorage of type s3 or gcs
+              rule: '!has(self.restore) || (has(self.objectStorage) && has(self.objectStorage.type)
+                && self.objectStorage.type in [''s3'', ''gcs''])'
+            - message: restore.source must be in the instance's objectStorage type
+              rule: '!has(self.restore) || !has(self.restore.source) || (has(self.objectStorage)
+                && self.restore.source.type == self.objectStorage.type)'
+            - message: restore can only be set when the Gitea is created, and can't
+                change
+              rule: '!has(self.restore) || (has(oldSelf.restore) && self.restore ==
+                oldSelf.restore)'
           status:
             description: GiteaStatus defines the observed state of Gitea
             properties:

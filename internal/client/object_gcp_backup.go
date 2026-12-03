@@ -25,7 +25,23 @@ func (gcp *GCPObjectClient) RevokeBackup(who Principal, bucket string) error {
 	return gcp.setBackupMember(who, bucket, false)
 }
 
+// restoreRoles let Gitea's service account list and read the backup bucket
+// it's restored from.
+var restoreRoles = []gcpiam.RoleName{"roles/storage.objectViewer"}
+
+func (gcp *GCPObjectClient) GrantRestore(who Principal, bucket string) error {
+	return gcp.setBucketMember(who, bucket, restoreRoles, true)
+}
+
+func (gcp *GCPObjectClient) RevokeRestore(who Principal, bucket string) error {
+	return gcp.setBucketMember(who, bucket, restoreRoles, false)
+}
+
 func (gcp *GCPObjectClient) setBackupMember(who Principal, bucket string, grant bool) error {
+	return gcp.setBucketMember(who, bucket, backupRoles, grant)
+}
+
+func (gcp *GCPObjectClient) setBucketMember(who Principal, bucket string, roles []gcpiam.RoleName, grant bool) error {
 	if who.User == "" {
 		return errors.New("gcs backups need a service account")
 	}
@@ -49,7 +65,7 @@ func (gcp *GCPObjectClient) setBackupMember(who Principal, bucket string, grant 
 		return err
 	}
 	changed := false
-	for _, role := range backupRoles {
+	for _, role := range roles {
 		if policy.HasRole(member, role) != grant {
 			if grant {
 				policy.Add(member, role)

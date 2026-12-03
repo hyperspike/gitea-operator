@@ -31,6 +31,9 @@ import (
 // +kubebuilder:validation:XValidation:rule="!has(self.gateway) || !has(self.ingress) || (!has(self.ingress.host) && !has(self.ingress.className) && !has(self.ingress.annotations))",message="ingress and gateway are mutually exclusive"
 // +kubebuilder:validation:XValidation:rule="!has(self.gateway) || !has(self.gateway.certificate) || has(self.gateway.certificate.issuer) || has(self.certIssuer)",message="gateway.certificate needs an issuer, or spec.certIssuer to default to"
 // +kubebuilder:validation:XValidation:rule="!has(self.backup) || (has(self.objectStorage) && has(self.objectStorage.type) && self.objectStorage.type in ['s3', 'gcs'])",message="backup needs objectStorage of type s3 or gcs"
+// +kubebuilder:validation:XValidation:rule="!has(self.restore) || (has(self.objectStorage) && has(self.objectStorage.type) && self.objectStorage.type in ['s3', 'gcs'])",message="restore needs objectStorage of type s3 or gcs"
+// +kubebuilder:validation:XValidation:rule="!has(self.restore) || !has(self.restore.source) || (has(self.objectStorage) && self.restore.source.type == self.objectStorage.type)",message="restore.source must be in the instance's objectStorage type"
+// +kubebuilder:validation:XValidation:rule="!has(self.restore) || (has(oldSelf.restore) && self.restore == oldSelf.restore)",message="restore can only be set when the Gitea is created, and can't change"
 type GiteaSpec struct {
 	// Important: Run "make" to regenerate code after modifying this file
 
@@ -126,11 +129,37 @@ type GiteaSpec struct {
 	// Postgres Configuration
 	Postgres PostgresSpec `json:"postgres,omitempty"`
 
+	// Restore creates the instance from a backup, before the forge first
+	// starts: its database, data directory (keeping this instance's app.ini
+	// but the backup's secret keys), repositories and object storage. It can
+	// only be set when the Gitea is created, and the instance's database must
+	// be empty. Once restored the Gitea reports the Restored condition, and
+	// removing restore has no effect. Needs objectStorage of type s3 or gcs,
+	// with the backup in the same provider.
+	// +optional
+	Restore *GiteaRestoreSpec `json:"restore,omitempty"`
+
 	// Backup enables backups: the operator creates a backup bucket next to
 	// the instance's bucket, lets Gitea write to it, and creates a Backup on
 	// schedule. Needs objectStorage of type s3 or gcs.
 	// +optional
 	Backup *GiteaBackupSpec `json:"backup,omitempty"`
+}
+
+// GiteaRestoreSpec names the backup a new Gitea is restored from.
+// +kubebuilder:validation:XValidation:rule="has(self.backup) != has(self.source)",message="set one of backup or source"
+type GiteaRestoreSpec struct {
+	// Backup is a completed Backup in this namespace. Restoring into the
+	// same forge (Gitea or Forgejo) at the backup's version or newer is
+	// supported; the forge migrates the database when it starts.
+	// +optional
+	Backup string `json:"backup,omitempty"`
+
+	// Source is where a backup's files are, for restoring when its Backup no
+	// longer exists, e.g. into a new cluster: a Backup's
+	// status.destination. The path is the Backup's name followed by "/".
+	// +optional
+	Source *BackupDestination `json:"source,omitempty"`
 }
 
 // GiteaBackupSpec configures backups of a Gitea instance. A backup holds what

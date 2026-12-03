@@ -94,6 +94,12 @@ type BackupAccess interface {
 	// RevokeBackup removes what GrantBackup granted. It tolerates missing
 	// pieces, including a bucket that no longer exists.
 	RevokeBackup(who Principal, bucket string) error
+	// GrantRestore lets who list and read bucket, and decrypt with its key,
+	// for restoring a backup from it.
+	GrantRestore(who Principal, bucket string) error
+	// RevokeRestore removes what GrantRestore granted, tolerating missing
+	// pieces.
+	RevokeRestore(who Principal, bucket string) error
 	// DeletePrefix deletes the objects under prefix in bucket. The bucket
 	// keeps their versions for its noncurrent expiry, so a deleted backup
 	// stays recoverable for that long.
@@ -156,6 +162,9 @@ const (
 
 // allow is a policy statement's Allow effect.
 const allow = "Allow"
+
+// policyVersion is the IAM policy language version.
+const policyVersion = "2012-10-17"
 
 // policyDocument is an AWS IAM or S3 bucket policy.
 type policyDocument struct {

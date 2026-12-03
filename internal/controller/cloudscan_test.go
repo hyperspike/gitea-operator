@@ -337,3 +337,35 @@ func TestObjectSuppliedRole(t *testing.T) {
 		t.Errorf("deleted %v, want the association", env.rec.Deleted())
 	}
 }
+
+// TestCloudScanRestore grants and revokes read access to a backup bucket for
+// each credentials mode, against the fake clouds, so every cloud call a
+// restore makes is one the recorder knows.
+func TestCloudScanRestore(t *testing.T) {
+	fixtures, err := filepath.Glob(filepath.Join("testdata", "cloudscan", "*.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fixture := range fixtures {
+		t.Run(strings.TrimSuffix(filepath.Base(fixture), ".yaml"), func(t *testing.T) {
+			env := newCloudScanEnv(t, fixture)
+			env.upsert(t)
+			// Restore from the instance's own backup bucket, which exists in
+			// the fake cloud.
+			env.gitea.Spec.Restore = &hyperv1.GiteaRestoreSpec{Source: &hyperv1.BackupDestination{
+				Type: env.gitea.Spec.ObjectStorage.Type, Bucket: backupBucketName(env.gitea), Path: "nightly/",
+			}}
+			env.upsert(t)
+			if got := env.sa(t).Annotations[restoreBucketAnnotation]; got != backupBucketName(env.gitea) {
+				t.Fatalf("restore bucket annotation = %q", got)
+			}
+			if err := env.r.markRestored(context.Background(), env.gitea); err != nil {
+				t.Fatal(err)
+			}
+			env.upsert(t)
+			if _, ok := env.sa(t).Annotations[restoreBucketAnnotation]; ok {
+				t.Error("restore access not revoked")
+			}
+		})
+	}
+}

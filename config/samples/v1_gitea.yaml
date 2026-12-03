@@ -59,3 +59,6 @@ spec:
   # backup:
   #   schedule: "0 3 * * *"
   #   keep: 7
+  # Create the instance from a completed Backup (only when creating it):
+  # restore:
+  #   backup: before-upgrade

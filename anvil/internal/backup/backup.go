@@ -36,6 +36,7 @@ package backup
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -72,9 +73,11 @@ type Store interface {
 	// Iterate calls fn for every object in the store with its path, size
 	// and contents.
 	Iterate(fn func(path string, size int64, r io.Reader) error) error
-	// Save writes path from r, of unknown size, and returns the bytes
-	// written.
-	Save(path string, r io.Reader) (int64, error)
+	// Save writes path from r, of size bytes or -1 when unknown, and
+	// returns the bytes written.
+	Save(path string, r io.Reader, size int64) (int64, error)
+	// Open reads path.
+	Open(path string) (io.ReadCloser, error)
 }
 
 // Layout is where the forge keeps what a backup holds.
@@ -187,7 +190,7 @@ func Write(ctx context.Context, f Forge, dest Store, now time.Time) (*Manifest, 
 	if err != nil {
 		return nil, err
 	}
-	if _, err := dest.Save(ManifestPart, strings.NewReader(string(b))); err != nil {
+	if _, err := dest.Save(ManifestPart, bytes.NewReader(b), int64(len(b))); err != nil {
 		return nil, fmt.Errorf("%s: %w", ManifestPart, err)
 	}
 	return m, nil
@@ -221,7 +224,7 @@ func savePart(dest Store, name string, write func(w io.Writer) (int64, error)) (
 		_ = pw.CloseWithError(err)
 		done <- n
 	}()
-	if _, err := dest.Save(name, pr); err != nil {
+	if _, err := dest.Save(name, pr, -1); err != nil {
 		// Unblock the writer if Save gave up early.
 		_ = pr.CloseWithError(err)
 		return Part{}, err

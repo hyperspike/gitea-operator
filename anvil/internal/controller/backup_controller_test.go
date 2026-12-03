@@ -39,7 +39,9 @@ type fakeStore struct{ saved map[string]int }
 
 func (s *fakeStore) Iterate(func(string, int64, io.Reader) error) error { return nil }
 
-func (s *fakeStore) Save(path string, r io.Reader) (int64, error) {
+func (s *fakeStore) Open(string) (io.ReadCloser, error) { return nil, io.EOF }
+
+func (s *fakeStore) Save(path string, r io.Reader, _ int64) (int64, error) {
 	b, err := io.ReadAll(r)
 	s.saved[path] = len(b)
 	return int64(len(b)), err
