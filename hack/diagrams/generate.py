@@ -12,9 +12,14 @@ change the diagram here instead.
 
 The draw.io binary is found on PATH (drawio, draw.io) or at the macOS app
 path; set DRAWIO to point elsewhere. `make docs-diagrams` runs this.
+
+Boxes carry vendor icons: Kubernetes, AWS, Google Cloud and Azure ones from
+draw.io's built-in shape libraries, and the logos in hack/diagrams/icons/
+(which draw.io has no stencil for) embedded as data URIs.
 """
 
 import argparse
+import base64
 import os
 import shutil
 import subprocess
@@ -24,6 +29,7 @@ from xml.sax.saxutils import escape
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "docs" / "img"
+ICONS = Path(__file__).resolve().parent / "icons"
 
 # A small palette, so the diagrams read as one set.
 OPERATOR = "fillColor=#dae8fc;strokeColor=#6c8ebf;"
@@ -42,6 +48,38 @@ EDGE = ("edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;"
 DASHED = EDGE + "dashed=1;"
 
 
+def _logo(name):
+    data = base64.b64encode((ICONS / f"{name}.svg").read_bytes()).decode()
+    return f"shape=image;imageAspect=1;aspect=fixed;image=data:image/svg+xml,{data};"
+
+
+def _k8s(icon):
+    return ("shape=mxgraph.kubernetes.icon2;aspect=fixed;fillColor=#2875E2;"
+            f"strokeColor=#ffffff;prIcon={icon};")
+
+
+# Icon styles, by what they stand for.
+ICON = {
+    "gitea": _logo("gitea"),
+    "forgejo": _logo("forgejo"),
+    "postgres": _logo("postgresql"),
+    "valkey": _logo("valkey"),
+    "s3": ("shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.s3;aspect=fixed;"
+           "gradientColor=#60A917;gradientDirection=north;fillColor=#277116;strokeColor=#ffffff;"),
+    "gcs": "shape=mxgraph.gcp3.cloud_storage;aspect=fixed;fillColor=#4285f4;strokeColor=none;",
+    "azure": "shape=image;aspect=fixed;image=img/lib/azure2/storage/Storage_Accounts.svg;",
+    "deploy": _k8s("deploy"),
+    "controller": _k8s("c_m"),
+    "crd": _k8s("crd"),
+    "ns": _k8s("ns"),
+    "pod": _k8s("pod"),
+    "ingress": _k8s("ing"),
+    "user": _k8s("user"),
+    "init": _k8s("job"),
+}
+ICON_GAP = 6
+
+
 class Diagram:
     """Collects cells and renders a single-page draw.io file."""
 
@@ -55,17 +93,38 @@ class Diagram:
         self.next_id += 1
         return f"c{self.next_id}"
 
-    def box(self, label, x, y, w, h, style, parent="1"):
+    def box(self, label, x, y, w, h, style, icons=(), size=28, place="left"):
+        """Adds a box, with icons at its left, centred vertically ("left"),
+        across its top ("top"), or at its top-left corner ("corner", for
+        groups); the label is padded to clear them."""
+        if icons:
+            span = len(icons) * size + (len(icons) - 1) * ICON_GAP
+            if place == "top":
+                style += f"spacingTop={size + 8};"
+                ix, iy = x + (w - span) / 2, y + 10
+            elif place == "corner":
+                style += f"spacingLeft={span + 16};spacingTop=8;"
+                ix, iy = x + 8, y + 6
+            else:
+                style += f"spacingLeft={span + 14};"
+                ix, iy = x + 10, y + (h - size) / 2
+        cid = self._cell(label, x, y, w, h,
+                         (BOX if "verticalAlign=top" not in style else "") + style)
+        for i, icon in enumerate(icons):
+            self._cell("", ix + i * (size + ICON_GAP), iy, size, size,
+                       "html=1;" + ICON[icon])
+        return cid
+
+    def _cell(self, label, x, y, w, h, style):
         cid = self._id()
         self.cells.append(
             f'<mxCell id="{cid}" value="{escape(label, {chr(34): "&quot;"})}" '
-            f'style="{BOX if "verticalAlign=top" not in style else ""}{style}" '
-            f'vertex="1" parent="{parent}">'
+            f'style="{style}" vertex="1" parent="1">'
             f'<mxGeometry x="{x}" y="{y}" width="{w}" height="{h}" as="geometry"/></mxCell>')
         return cid
 
-    def group(self, label, x, y, w, h, colors):
-        return self.box(label, x, y, w, h, GROUP + colors)
+    def group(self, label, x, y, w, h, colors, icons=()):
+        return self.box(label, x, y, w, h, GROUP + colors, icons, size=26, place="corner")
 
     def edge(self, src, dst, label="", style=EDGE, exit=None, entry=None):
         cid = self._id()
@@ -100,32 +159,38 @@ def architecture():
     d = Diagram("architecture", "How it works")
     # Operator, across the top.
     d.group("gitea-operator-system: the manager Deployment (leader-elected)",
-            260, 20, 720, 160, OPERATOR)
+            260, 20, 720, 160, OPERATOR, icons=["deploy"])
     ctrl = d.box("<b>Gitea</b> controller<br>StatefulSet, Services, Ingress or routes,<br>"
-                 "certificates, NetworkPolicies, buckets, backups", 280, 60, 320, 90, OPERATOR)
-    api = d.box("<b>User, Org, Repo, MigrateRepo, Runner</b><br>controllers", 630, 60, 330, 90,
-                OPERATOR)
+                 "certificates, NetworkPolicies, buckets, backups", 280, 60, 335, 90, OPERATOR,
+                 icons=["controller"])
+    api = d.box("<b>User, Org, Repo, MigrateRepo, Runner</b><br>controllers", 640, 60, 320, 90,
+                OPERATOR, icons=["controller"])
 
     # Clients, down the left.
-    users = d.box("users, git clients", 20, 220, 200, 45, EXTERNAL)
-    ing = d.box("Ingress or Gateway<br>HTTPRoute / TCPRoute", 20, 330, 200, 60, EXTERNAL)
+    users = d.box("users, git clients", 20, 220, 200, 45, EXTERNAL, icons=["user"])
+    ing = d.box("Ingress or Gateway<br>HTTPRoute / TCPRoute", 20, 330, 200, 60, EXTERNAL,
+                icons=["ingress"])
 
     # The instance's namespace.
-    d.group("your namespace", 250, 220, 760, 400, FORGE)
-    d.group("Gitea pod (StatefulSet &lt;name&gt;)", 280, 260, 440, 345, FORGE)
-    forge = d.box("<b>gitea</b> or <b>forgejo</b><br>HTTP 3000, SSH 2222", 300, 300, 400, 90, FORGE)
+    d.group("your namespace", 250, 220, 760, 400, FORGE, icons=["ns"])
+    d.group("Gitea pod (StatefulSet &lt;name&gt;)", 280, 260, 440, 345, FORGE, icons=["pod"])
+    forge = d.box("<b>gitea</b> or <b>forgejo</b><br>HTTP 3000, SSH 2222", 300, 300, 400, 90, FORGE,
+                  icons=["gitea", "forgejo"], size=36)
     d.box("init containers: prepare data and app.ini,<br>restore a backup, migrate the database",
-          300, 410, 400, 70, FORGE)
+          300, 410, 400, 70, FORGE, icons=["init"])
     anvil = d.box("<b>anvil</b> sidecar, on the forge's database:<br>admin password, Auth login "
                   "sources,<br>Backups; restarts the forge on login-source changes",
                   300, 505, 400, 85, ANVIL)
-    pg = d.box("<b>Postgres</b><br>Zalando or CloudNativePG", 780, 330, 200, 60, BACKING)
-    vk = d.box("<b>Valkey</b> (optional)<br>cache, sessions, queues", 780, 420, 200, 60, BACKING)
-    crs = d.box("Auth, Backup resources", 780, 545, 200, 45, CR)
+    pg = d.box("<b>Postgres</b><br>Zalando or<br>CloudNativePG", 780, 320, 200, 70, BACKING,
+               icons=["postgres"], size=32)
+    vk = d.box("<b>Valkey</b> (optional)<br>cache, sessions,<br>queues", 780, 415, 200, 70,
+               BACKING, icons=["valkey"], size=32)
+    crs = d.box("Auth, Backup resources", 780, 545, 200, 45, CR, icons=["crd"])
 
     # The cloud, on the right.
     cloud = d.box("<b>Object storage</b><br>S3, GCS or Azure<br><br>instance bucket<br>"
-                  "backup bucket", 1060, 260, 200, 280, CLOUD)
+                  "backup bucket", 1060, 260, 200, 280, CLOUD,
+                  icons=["s3", "gcs", "azure"], size=40, place="top")
 
     d.edge(users, ing)
     d.edge(ing, forge, "HTTPS, SSH", exit=(1, 0.5), entry=(0, 0.667))
@@ -143,14 +208,15 @@ def architecture():
 
 def resources():
     d = Diagram("resources", "How the kinds refer to each other")
-    gitea = d.box("<b>Gitea</b><br>instance", 300, 20, 460, 60, CR)
-    user = d.box("<b>User</b>", 20, 165, 160, 50, CR)
-    org = d.box("<b>Org</b><br>teams", 300, 160, 180, 60, CR)
-    auth = d.box("<b>Auth</b><br>OIDC login source", 620, 160, 180, 60, CR)
-    backup = d.box("<b>Backup</b>", 880, 165, 140, 50, CR)
-    repo = d.box("<b>Repo</b>", 100, 320, 160, 50, CR)
-    mig = d.box("<b>MigrateRepo</b>", 310, 320, 160, 50, CR)
-    runner = d.box("<b>Runner</b><br>act_runner pods", 540, 315, 180, 60, CR)
+    gitea = d.box("<b>Gitea</b><br>instance: Gitea or Forgejo", 300, 20, 460, 60, CR,
+                  icons=["crd", "gitea", "forgejo"])
+    user = d.box("<b>User</b>", 20, 165, 160, 50, CR, icons=["crd"])
+    org = d.box("<b>Org</b><br>teams", 300, 160, 180, 60, CR, icons=["crd"])
+    auth = d.box("<b>Auth</b><br>OIDC login source", 620, 160, 180, 60, CR, icons=["crd"])
+    backup = d.box("<b>Backup</b>", 880, 165, 140, 50, CR, icons=["crd"])
+    repo = d.box("<b>Repo</b>", 100, 320, 160, 50, CR, icons=["crd"])
+    mig = d.box("<b>MigrateRepo</b>", 300, 320, 180, 50, CR, icons=["crd"])
+    runner = d.box("<b>Runner</b><br>act_runner pods", 540, 315, 180, 60, CR, icons=["crd"])
 
     d.edge(user, gitea, "spec.instance", exit=(0.5, 0), entry=(0, 0.5))
     d.edge(org, gitea, "spec.instance", exit=(0.5, 0), entry=(0.196, 1))
@@ -169,12 +235,14 @@ def resources():
 
 def backup_restore():
     d = Diagram("backup-restore", "Backup and restore")
-    gitea = d.box("<b>Gitea</b><br>spec.backup.schedule", 20, 40, 190, 60, CR)
-    op = d.box("operator", 320, 40, 140, 60, OPERATOR)
-    backup = d.box("<b>Backup</b><br>Pending → Running →<br>Completed / Failed", 560, 30, 200, 80, CR)
-    anvil = d.box("<b>anvil</b> in the forge pod", 560, 180, 200, 60, ANVIL)
+    gitea = d.box("<b>Gitea</b><br>spec.backup.schedule", 20, 40, 190, 60, CR, icons=["crd"])
+    op = d.box("operator", 320, 40, 140, 60, OPERATOR, icons=["deploy"])
+    backup = d.box("<b>Backup</b><br>Pending → Running →<br>Completed / Failed", 560, 30, 200, 80, CR,
+                    icons=["crd"])
+    anvil = d.box("<b>anvil</b> in the<br>forge pod", 560, 180, 200, 60, ANVIL, icons=["pod"])
     bucket = d.box("<b>backup bucket</b><br>gitea-operator-backup-…<br>Gitea: list, read, write,<br>"
-                   "no delete; versioned 30 days", 860, 160, 230, 100, CLOUD)
+                   "no delete; versioned 30 days", 860, 130, 230, 150, CLOUD,
+                   icons=["s3", "gcs", "azure"], size=32, place="top")
     d.box("&lt;backup&gt;/<br>&nbsp;database.sql.gz<br>&nbsp;data.tar.gz<br>&nbsp;repos.tar.gz<br>"
           "&nbsp;storage/*.tar.gz<br>&nbsp;manifest.json (last)",
           1120, 150, 190, 120,
@@ -184,11 +252,12 @@ def backup_restore():
     d.edge(backup, anvil, "picks up", exit=(0.5, 1), entry=(0.5, 0))
     d.edge(anvil, bucket, "writes", exit=(1, 0.5), entry=(0, 0.5))
 
-    newg = d.box("<b>new Gitea</b><br>spec.restore.backup<br>or restore.source", 20, 330, 190, 70, CR)
-    init = d.box("<b>restore</b> init container<br>(anvil), before the forge starts",
-                 560, 330, 200, 70, ANVIL)
-    forge = d.box("the forge migrates the database<br>and starts; Restored = True",
-                  560, 460, 200, 60, FORGE)
+    newg = d.box("<b>new Gitea</b><br>spec.restore.backup<br>or restore.source", 20, 330, 190, 70, CR,
+                 icons=["crd"])
+    init = d.box("<b>restore</b> init container<br>(anvil), before the<br>forge starts",
+                 560, 330, 200, 70, ANVIL, icons=["init"])
+    forge = d.box("the forge migrates the<br>database and starts;<br>Restored = True",
+                  530, 460, 260, 70, FORGE, icons=["gitea", "forgejo"])
     d.edge(newg, init, "the operator adds it, and<br>read access to the bucket",
            exit=(1, 0.5), entry=(0, 0.5))
     d.edge(bucket, init, "reads, checks SHA-256s", exit=(0.5, 1), entry=(1, 0.5))
