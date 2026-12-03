@@ -56,17 +56,27 @@ type UserSpec struct {
 
 // UserStatus defines the observed state of User
 type UserStatus struct {
-	// INSERT ADDITIONAL STATUS FIELD - define observed state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
+	// Provisioned is true once the user exists in the forge.
+	// It is deprecated in favour of the Ready condition: it is still set,
+	// and will be removed in a later release.
+	// +optional
+	Provisioned bool `json:"provisioned,omitempty"`
 
-	Provisioned bool `json:"provisioned"`
+	// Conditions report the user's state. "Ready" is True once the account exists in the forge and matches the spec,
+	// and False, with a reason, while it waits for its Gitea instance or
+	// the last attempt failed.
+	// +listType=map
+	// +listMapKey=type
+	// +optional
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
 }
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 
 // User is the Schema for the users API
-// +kubebuilder:printcolumn:name="Ready",type="boolean",JSONPath=`.status.provisioned`
+// +kubebuilder:printcolumn:name="Ready",type="string",JSONPath=`.status.conditions[?(@.type=="Ready")].status`
+// +kubebuilder:printcolumn:name="Reason",type="string",priority=1,JSONPath=`.status.conditions[?(@.type=="Ready")].reason`
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp"
 type User struct {
 	metav1.TypeMeta   `json:",inline"`

@@ -38,9 +38,9 @@ var _ = Describe("Org Gitea calls", func() {
 	)
 	var recorder *events.FakeRecorder
 
-	reconcilerFor := func(f *fakeGitea) *OrgReconciler {
+	reconcilerFor := func(f *fakeGitea) *orgSync {
 		recorder = events.NewFakeRecorder(20)
-		return &OrgReconciler{Recorder: recorder, h: &hclient.Client{Client: f.client()}}
+		return &orgSync{OrgReconciler: &OrgReconciler{Recorder: recorder}, h: &hclient.Client{Client: f.client()}}
 	}
 	orgWithTeams := func(teams ...hyperspikeiov1.Team) *hyperspikeiov1.Org {
 		return &hyperspikeiov1.Org{ObjectMeta: metav1.ObjectMeta{Name: testOrgName}, Spec: hyperspikeiov1.OrgSpec{Teams: teams}}

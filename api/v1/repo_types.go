@@ -90,9 +90,19 @@ type MirrorSpec struct {
 
 // RepoStatus defines the observed state of Repo
 type RepoStatus struct {
-	// INSERT ADDITIONAL STATUS FIELD - define observed state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
-	Provisioned bool `json:"provisioned"`
+	// Provisioned is true once the repository exists in the forge.
+	// It is deprecated in favour of the Ready condition: it is still set,
+	// and will be removed in a later release.
+	// +optional
+	Provisioned bool `json:"provisioned,omitempty"`
+
+	// Conditions report the repository's state. "Ready" is True once it exists in the forge and matches the spec,
+	// and False, with a reason, while it waits for its Gitea instance or
+	// the last attempt failed.
+	// +listType=map
+	// +listMapKey=type
+	// +optional
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
 }
 
 // +kubebuilder:object:root=true
@@ -100,7 +110,8 @@ type RepoStatus struct {
 // +kubebuilder:validation:XValidation:rule="(has(self.spec) && has(self.spec.name) && self.spec.name != '' ? self.spec.name : self.metadata.name) == (has(oldSelf.spec) && has(oldSelf.spec.name) && oldSelf.spec.name != '' ? oldSelf.spec.name : oldSelf.metadata.name)",message="the Gitea name (spec.name, or metadata.name when unset) is immutable"
 
 // Repo is the Schema for the repoes API
-// +kubebuilder:printcolumn:name="Ready",type="boolean",JSONPath=`.status.provisioned`
+// +kubebuilder:printcolumn:name="Ready",type="string",JSONPath=`.status.conditions[?(@.type=="Ready")].status`
+// +kubebuilder:printcolumn:name="Reason",type="string",priority=1,JSONPath=`.status.conditions[?(@.type=="Ready")].reason`
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp"
 type Repo struct {
 	metav1.TypeMeta   `json:",inline"`

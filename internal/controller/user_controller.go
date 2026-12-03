@@ -21,11 +21,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"time"
 
 	g "code.gitea.io/sdk/gitea"
 	hclient "hyperspike.io/gitea-operator/internal/client"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
@@ -43,7 +44,13 @@ type UserReconciler struct {
 	client.Client
 	Scheme   *runtime.Scheme
 	Recorder events.EventRecorder
-	h        *hclient.Client
+}
+
+// userSync is one reconcile of a User, with the API client for its Gitea
+// instance. The client is per request, so it isn't kept on the reconciler.
+type userSync struct {
+	*UserReconciler
+	h *hclient.Client
 }
 
 const userFinalizer = "user.hyperspike.io/finalizer"
@@ -52,80 +59,111 @@ const userFinalizer = "user.hyperspike.io/finalizer"
 // +kubebuilder:rbac:groups=hyperspike.io,resources=users/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=hyperspike.io,resources=users/finalizers,verbs=update
 
-// Reconcile is part of the main kubernetes reconciliation loop which aims to
-// move the current state of the cluster closer to the desired state.
-// TODO(user): Modify the Reconcile function to compare the state specified by
-// the User object against the actual cluster state, and then
-// perform operations to make the cluster state reflect the state specified by
-// the user.
-//
-// For more details, check Reconcile and its Result here:
-// - https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.18.2/pkg/reconcile
+// Reconcile creates the User's account in its Gitea instance and keeps it in
+// line with the spec, and deletes it when the User is deleted. The status is
+// built in memory and written once, at the end.
 func (r *UserReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	logger := log.FromContext(ctx)
-
 	user := &hyperv1.User{}
 	if err := r.Get(ctx, req.NamespacedName, user); err != nil {
-		logger.Error(err, "failed to get user")
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
-	h, gitea, err := hclient.Build(ctx, r.Client, &user.Spec.Instance, user.Namespace)
-	if err != nil {
-		return ctrl.Result{}, err
-	}
-	if h == nil && gitea == nil {
-		return ctrl.Result{RequeueAfter: time.Second * 5}, nil
-	}
-	r.h = h
-	isUserMarkedToBeDeleted := user.GetDeletionTimestamp() != nil
-	if isUserMarkedToBeDeleted {
-		if controllerutil.ContainsFinalizer(user, userFinalizer) {
-			if err := r.deleteUser(ctx, user); err != nil {
-				return ctrl.Result{}, err
-			}
-			controllerutil.RemoveFinalizer(user, userFinalizer)
-			err := r.Update(ctx, user)
-			if err != nil {
-				return ctrl.Result{}, err
-			}
-		}
-		return ctrl.Result{}, nil
-	}
+	before := user.DeepCopy()
+	res, err := r.reconcileUser(ctx, user)
+	changed := !equality.Semantic.DeepEqual(before.Status, user.Status)
+	return finishStatus(ctx, r.Client, user, before, changed, res, err)
+}
 
-	if err := r.upsertUser(ctx, user); err != nil {
-		return ctrl.Result{}, err
-	}
-	if !controllerutil.ContainsFinalizer(user, userFinalizer) {
-		controllerutil.AddFinalizer(user, userFinalizer)
+func (r *UserReconciler) reconcileUser(ctx context.Context, user *hyperv1.User) (ctrl.Result, error) {
+	deleting := user.GetDeletionTimestamp() != nil
+	// The finalizer goes on before the account is created, so a crash in
+	// between can't leave an account the operator won't delete.
+	if !deleting && controllerutil.AddFinalizer(user, userFinalizer) {
 		if err := r.Update(ctx, user); err != nil {
-			logger.Error(err, "failed to add finalizers")
 			return ctrl.Result{}, err
 		}
 	}
-	users, err := r.listUsers(ctx)
+
+	h, _, err := hclient.Build(ctx, r.Client, &user.Spec.Instance, user.Namespace)
+	if err != nil {
+		if apierrors.IsNotFound(err) && giteaGone(ctx, r.Client, user.Spec.Instance, user.Namespace) {
+			if deleting {
+				// No instance, so no account left to delete.
+				return ctrl.Result{}, r.removeFinalizer(ctx, user)
+			}
+			// The Gitea is watched; its creation requeues the User.
+			markCondition(user, &user.Status.Conditions, conditionReady, metav1.ConditionFalse, reasonGiteaNotFound, err.Error())
+			return ctrl.Result{}, nil
+		}
+		markReadyCondition(user, &user.Status.Conditions, err, "", "", "")
+		return ctrl.Result{}, err
+	}
+	if h == nil {
+		if deleting && !user.Status.Provisioned {
+			// The account was never created, so there's nothing to delete;
+			// don't hold the User for a Gitea that may never be ready.
+			return ctrl.Result{}, r.removeFinalizer(ctx, user)
+		}
+		markCondition(user, &user.Status.Conditions, conditionReady, metav1.ConditionFalse, reasonGiteaNotReady,
+			fmt.Sprintf("waiting for gitea instance %q to be ready", user.Spec.Instance.Name))
+		return waitForGitea(ctx, r.Client, instanceKey(user.Spec.Instance, user.Namespace)), nil
+	}
+	s := &userSync{UserReconciler: r, h: h}
+
+	if deleting {
+		if !controllerutil.ContainsFinalizer(user, userFinalizer) {
+			return ctrl.Result{}, nil
+		}
+		if err := s.deleteUser(ctx, user); err != nil {
+			return ctrl.Result{}, err
+		}
+		return ctrl.Result{}, r.removeFinalizer(ctx, user)
+	}
+
+	err = s.upsertUser(ctx, user)
+	if err == nil {
+		user.Status.Provisioned = true
+	}
+	markReadyCondition(user, &user.Status.Conditions, err, metav1.ConditionTrue, reasonSynced,
+		"the account exists in the forge and matches the spec")
 	if err != nil {
 		return ctrl.Result{}, err
+	}
+	return ctrl.Result{}, s.importUsers(ctx, user)
+}
+
+// importUsers creates a User for each forge account that has none, in the
+// namespace of usr.
+func (r *userSync) importUsers(ctx context.Context, usr *hyperv1.User) error {
+	users, err := r.listUsers(ctx)
+	if err != nil {
+		return err
 	}
 	gitUsers, err := r.listGitUsers(ctx)
 	if err != nil {
-		return ctrl.Result{}, err
+		return err
 	}
 	for _, u := range gitUsers {
 		found := false
-		for _, usr := range users {
-			if usr.Name == u.UserName {
+		for _, existing := range users {
+			if existing.Name == u.UserName {
 				found = true
 				break
 			}
 		}
 		if !found {
-			if err := r.createUser(ctx, user, u); err != nil {
-				return ctrl.Result{}, err
+			if err := r.createUser(ctx, usr, u); err != nil {
+				return err
 			}
 		}
 	}
+	return nil
+}
 
-	return ctrl.Result{}, nil
+func (r *UserReconciler) removeFinalizer(ctx context.Context, user *hyperv1.User) error {
+	if !controllerutil.RemoveFinalizer(user, userFinalizer) {
+		return nil
+	}
+	return r.Update(ctx, user)
 }
 
 func (r *UserReconciler) password(ctx context.Context, user *hyperv1.User) (string, error) {
@@ -166,18 +204,7 @@ func compareUsers(u1, u2 *g.User) bool {
 	return true
 }
 
-func (r *UserReconciler) userReady(ctx context.Context, user *hyperv1.User) error {
-	if user.Status.Provisioned {
-		return nil
-	}
-	user.Status.Provisioned = true
-	if err := r.Client.Status().Update(ctx, user); err != nil {
-		return err
-	}
-	return nil
-}
-
-func (r *UserReconciler) upsertUser(ctx context.Context, user *hyperv1.User) error {
+func (r *userSync) upsertUser(ctx context.Context, user *hyperv1.User) error {
 	logger := log.FromContext(ctx)
 	fetched, res, err := r.h.GetUserInfo(user.Name)
 	if err != nil && res.StatusCode != 404 {
@@ -247,10 +274,7 @@ func (r *UserReconciler) upsertUser(ctx context.Context, user *hyperv1.User) err
 		logger.Error(err, "failed to add ssh keys", "user", user.Name)
 		return err
 	}
-	if err := r.userReady(ctx, user); err != nil {
-		return err
-	}
-	return err
+	return nil
 }
 
 func (r *UserReconciler) createUser(ctx context.Context, usr *hyperv1.User, gitUser *g.User) error {
@@ -275,7 +299,7 @@ func (r *UserReconciler) createUser(ctx context.Context, usr *hyperv1.User, gitU
 	return nil
 }
 
-func (r *UserReconciler) listGitUsers(ctx context.Context) ([]*g.User, error) {
+func (r *userSync) listGitUsers(ctx context.Context) ([]*g.User, error) {
 	logger := log.FromContext(ctx)
 	users, _, err := r.h.AdminListUsers(g.AdminListUsersOptions{})
 	if err != nil {
@@ -293,7 +317,7 @@ func (r *UserReconciler) listUsers(ctx context.Context) ([]hyperv1.User, error) 
 	return users.Items, nil
 }
 
-func (r *UserReconciler) reconcileSSHKeys(user *hyperv1.User) error {
+func (r *userSync) reconcileSSHKeys(user *hyperv1.User) error {
 	keys, _, err := r.h.ListPublicKeys(user.Name, g.ListPublicKeysOptions{})
 	if err != nil {
 		return err
@@ -343,7 +367,7 @@ func (r *UserReconciler) reconcileSSHKeys(user *hyperv1.User) error {
 // while the user owns repositories, and won't remove an org's last owner;
 // those are left for a person to resolve. Each refusal is a Warning event on
 // the User and an error, so the finalizer is kept and the delete retried.
-func (r *UserReconciler) deleteUser(ctx context.Context, user *hyperv1.User) error {
+func (r *userSync) deleteUser(ctx context.Context, user *hyperv1.User) error {
 	if err := r.leaveOrgs(ctx, user.Name); err != nil {
 		r.warn(user, "DeleteRefused", "the forge account can't leave its orgs: %v", err)
 		return err
@@ -360,7 +384,7 @@ func (r *UserReconciler) deleteUser(ctx context.Context, user *hyperv1.User) err
 
 // leaveOrgs removes the user from every org it belongs to. A user the forge
 // doesn't have belongs to none.
-func (r *UserReconciler) leaveOrgs(ctx context.Context, name string) error {
+func (r *userSync) leaveOrgs(ctx context.Context, name string) error {
 	var orgs []*g.Organization
 	for page := 1; ; page++ {
 		batch, resp, err := r.h.ListUserOrgs(name, g.ListOrgsOptions{
@@ -401,5 +425,6 @@ func (r *UserReconciler) warn(user *hyperv1.User, reason, note string, args ...a
 func (r *UserReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&hyperv1.User{}).
+		Watches(&hyperv1.Gitea{}, usersOnGitea(mgr.GetClient()), readinessChanged).
 		Complete(r)
 }

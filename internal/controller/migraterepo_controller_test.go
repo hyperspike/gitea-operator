@@ -92,11 +92,11 @@ var _ = Describe("MigrateRepo Controller", func() {
 		Expect(readyCondition().Message).To(Equal(errTwoRepoOwners.Error()))
 	})
 
-	It("polls for an owner that does not exist yet", func() {
+	It("waits for an owner that does not exist yet, without polling", func() {
 		newMigrateRepo(&hyperspikeiov1.UserRef{Name: userName}, nil)
 		res, err := reconcileMigrate()
 		Expect(err).NotTo(HaveOccurred())
-		Expect(res.RequeueAfter).To(BeNumerically(">", 0))
+		Expect(res.RequeueAfter).To(BeZero(), "the owner and its Gitea are watched")
 		Expect(readyCondition().Reason).To(Equal("OwnerNotFound"))
 	})
 
@@ -106,7 +106,7 @@ var _ = Describe("MigrateRepo Controller", func() {
 		newMigrateRepo(&hyperspikeiov1.UserRef{Name: userName}, nil)
 		res, err := reconcileMigrate()
 		Expect(err).NotTo(HaveOccurred())
-		Expect(res.RequeueAfter).To(BeNumerically(">", 0))
+		Expect(res.RequeueAfter).To(BeZero(), "the owner and its Gitea are watched")
 
 		cond := readyCondition()
 		Expect(cond.Reason).To(Equal("OwnerNotReady"))
@@ -120,7 +120,7 @@ var _ = Describe("MigrateRepo Controller", func() {
 		newMigrateRepo(nil, &hyperspikeiov1.OrgRef{Name: orgName})
 		res, err := reconcileMigrate()
 		Expect(err).NotTo(HaveOccurred())
-		Expect(res.RequeueAfter).To(BeNumerically(">", 0))
+		Expect(res.RequeueAfter).To(BeZero(), "the owner and its Gitea are watched")
 		Expect(readyCondition().Reason).To(Equal("OwnerNotReady"))
 	})
 

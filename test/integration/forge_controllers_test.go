@@ -183,6 +183,7 @@ var _ = Describe("Forge controllers", func() {
 					user := &hyperv1.User{}
 					Expect(k8sClient.Get(ctx, key(userName), user)).To(Succeed())
 					Expect(user.Status.Provisioned).To(BeTrue())
+					Expect(meta.IsStatusConditionTrue(user.Status.Conditions, "Ready")).To(BeTrue())
 					Expect(user.Finalizers).NotTo(BeEmpty())
 
 					// The password from the Secret signs the user in.
@@ -481,6 +482,7 @@ var _ = Describe("Forge controllers", func() {
 					repo := &hyperv1.Repo{}
 					Expect(k8sClient.Get(ctx, key("widgets"), repo)).To(Succeed())
 					Expect(repo.Status.Provisioned).To(BeTrue())
+					Expect(meta.IsStatusConditionTrue(repo.Status.Conditions, "Ready")).To(BeTrue())
 				})
 
 				It("syncs description, visibility and archived state", func() {
@@ -525,6 +527,7 @@ var _ = Describe("Forge controllers", func() {
 					runner := &hyperv1.Runner{}
 					Expect(k8sClient.Get(ctx, key("acme-runners"), runner)).To(Succeed())
 					Expect(runner.Status.Provisioned).To(BeTrue())
+					Expect(meta.IsStatusConditionTrue(runner.Status.Conditions, "Ready")).To(BeTrue())
 				})
 
 				It("reports why there is no token for an org the forge doesn't have", func() {

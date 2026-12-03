@@ -28,6 +28,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
@@ -35,6 +36,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	hyperspikeiov1 "hyperspike.io/gitea-operator/api/v1"
 
@@ -209,4 +211,17 @@ func cleanup(ctx context.Context, obj client.Object) {
 		Expect(k8sClient.Update(ctx, obj)).To(Succeed())
 	}
 	Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, obj))).To(Succeed())
+}
+
+// expectWaiting checks a reconcile that waits on a watched dependency: it
+// neither fails nor polls, and the object's Ready condition is False with
+// reason.
+func expectWaiting(res reconcile.Result, err error, conditions []metav1.Condition, reason string) {
+	GinkgoHelper()
+	Expect(err).NotTo(HaveOccurred())
+	Expect(res.RequeueAfter).To(BeZero(), "a watched dependency requeues the object, so it doesn't poll")
+	cond := meta.FindStatusCondition(conditions, conditionReady)
+	Expect(cond).NotTo(BeNil())
+	Expect(cond.Status).To(Equal(metav1.ConditionFalse))
+	Expect(cond.Reason).To(Equal(reason))
 }

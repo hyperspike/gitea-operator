@@ -28,11 +28,11 @@ import (
 	g "code.gitea.io/sdk/gitea"
 	hclient "hyperspike.io/gitea-operator/internal/client"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -48,7 +48,13 @@ type OrgReconciler struct {
 	client.Client
 	Scheme   *runtime.Scheme
 	Recorder events.EventRecorder
-	h        *hclient.Client
+}
+
+// orgSync is one reconcile of an Org, with the API client for its Gitea
+// instance. The client is per request, so it isn't kept on the reconciler.
+type orgSync struct {
+	*OrgReconciler
+	h *hclient.Client
 }
 
 const orgFinalizer = "org.hyperspike.io/finalizer"
@@ -72,16 +78,22 @@ const giteaPageSize = 50
 
 // Reconcile creates the org in Gitea and keeps it and its teams in line with
 // the spec. Progress and problems, such as a team member that doesn't exist,
-// are reported as conditions and events.
-//
-//nolint:gocyclo
+// are reported as conditions and events. The status is built in memory and
+// written once, at the end.
 func (r *OrgReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	logger := log.FromContext(ctx)
-
 	org := &hyperv1.Org{}
 	if err := r.Get(ctx, req.NamespacedName, org); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+	before := org.DeepCopy()
+	res, err := r.reconcileOrg(ctx, org)
+	changed := !equality.Semantic.DeepEqual(before.Status, org.Status)
+	return finishStatus(ctx, r.Client, org, before, changed, res, err)
+}
+
+//nolint:gocyclo
+func (r *OrgReconciler) reconcileOrg(ctx context.Context, org *hyperv1.Org) (ctrl.Result, error) {
+	logger := log.FromContext(ctx)
 	deleting := org.GetDeletionTimestamp() != nil
 
 	if !deleting && !controllerutil.ContainsFinalizer(org, orgFinalizer) {
@@ -93,27 +105,33 @@ func (r *OrgReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 
 	h, gitea, err := hclient.Build(ctx, r.Client, &org.Spec.Instance, org.Namespace)
 	if err != nil {
-		if apierrors.IsNotFound(err) {
-			if deleting && r.giteaGone(ctx, org) {
+		if apierrors.IsNotFound(err) && giteaGone(ctx, r.Client, org.Spec.Instance, org.Namespace) {
+			if deleting {
 				logger.Info("gitea instance no longer exists, releasing finalizer")
 				return ctrl.Result{}, r.removeFinalizer(ctx, org)
 			}
-			// Gitea instances aren't watched, so poll for this one.
-			return ctrl.Result{RequeueAfter: 30 * time.Second},
-				r.setCondition(ctx, org, conditionReady, metav1.ConditionFalse, "GiteaNotFound", err.Error())
+			// The Gitea is watched; its creation requeues the Org.
+			r.setCondition(org, conditionReady, metav1.ConditionFalse, reasonGiteaNotFound, err.Error())
+			return ctrl.Result{}, nil
 		}
+		r.setCondition(org, conditionReady, metav1.ConditionFalse, reasonSyncFailed, err.Error())
 		return ctrl.Result{}, err
 	}
 	if h == nil {
+		if deleting && !org.Status.Provisioned {
+			// The org was never created, so there's nothing to delete; don't
+			// hold the Org for a Gitea that may never be ready.
+			return ctrl.Result{}, r.removeFinalizer(ctx, org)
+		}
 		msg := fmt.Sprintf("waiting for gitea instance %q to be ready", org.Spec.Instance.Name)
-		return ctrl.Result{RequeueAfter: 5 * time.Second},
-			r.setCondition(ctx, org, conditionReady, metav1.ConditionFalse, "GiteaNotReady", msg)
+		r.setCondition(org, conditionReady, metav1.ConditionFalse, reasonGiteaNotReady, msg)
+		return waitForGitea(ctx, r.Client, instanceKey(org.Spec.Instance, org.Namespace)), nil
 	}
-	r.h = h
+	s := &orgSync{OrgReconciler: r, h: h}
 
 	if deleting {
 		if controllerutil.ContainsFinalizer(org, orgFinalizer) {
-			if err := r.deleteOrg(org); err != nil {
+			if err := s.deleteOrg(org); err != nil {
 				r.warn(org, "DeleteFailed", "Delete", err.Error())
 				return ctrl.Result{}, err
 			}
@@ -122,12 +140,10 @@ func (r *OrgReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 		return ctrl.Result{}, nil
 	}
 
-	created, updated, err := r.upsertOrg(org, gitea)
+	created, updated, err := s.upsertOrg(org, gitea)
 	if err != nil {
 		r.warn(org, "SyncFailed", "Sync", err.Error())
-		if serr := r.setCondition(ctx, org, conditionReady, metav1.ConditionFalse, "SyncFailed", err.Error()); serr != nil {
-			logger.Error(serr, "failed to update Org status")
-		}
+		r.setCondition(org, conditionReady, metav1.ConditionFalse, reasonSyncFailed, err.Error())
 		return ctrl.Result{}, err
 	}
 	if created {
@@ -136,28 +152,19 @@ func (r *OrgReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 	if updated {
 		r.Recorder.Eventf(org, nil, corev1.EventTypeNormal, "Updated", "Update", "updated org %s in Gitea", org.GiteaName())
 	}
-	// Mark the org provisioned before touching teams, so repos owned by it
+	// The org is ready whatever happens to its teams, so repos owned by it
 	// can proceed even if a team is waiting on a missing user.
-	if !org.Status.Provisioned {
-		org.Status.Provisioned = true
-		if err := r.Status().Update(ctx, org); err != nil {
-			return ctrl.Result{}, err
-		}
-	}
-	if err := r.setCondition(ctx, org, conditionReady, metav1.ConditionTrue, "Synced", "org exists in Gitea and matches the spec"); err != nil {
-		return ctrl.Result{}, err
-	}
+	org.Status.Provisioned = true
+	r.setCondition(org, conditionReady, metav1.ConditionTrue, reasonSynced, "org exists in Gitea and matches the spec")
 
 	mapped, err := r.groupMappedTeams(ctx, org)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	problems, err := r.reconcileTeams(ctx, org, mapped)
+	problems, err := s.reconcileTeams(ctx, org, mapped)
 	if err != nil {
 		r.warn(org, "TeamSyncFailed", "Sync", err.Error())
-		if serr := r.setCondition(ctx, org, conditionTeamsSynced, metav1.ConditionFalse, "SyncFailed", err.Error()); serr != nil {
-			logger.Error(serr, "failed to update Org status")
-		}
+		r.setCondition(org, conditionTeamsSynced, metav1.ConditionFalse, reasonSyncFailed, err.Error())
 		return ctrl.Result{}, err
 	}
 	// A unit the forge doesn't know is a spec error, not something to wait
@@ -167,7 +174,8 @@ func (r *OrgReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 		if !meta.IsStatusConditionPresentAndEqual(org.Status.Conditions, conditionTeamsSynced, metav1.ConditionFalse) {
 			r.warn(org, "UnknownUnit", "Sync", msg)
 		}
-		return ctrl.Result{}, r.setCondition(ctx, org, conditionTeamsSynced, metav1.ConditionFalse, "UnknownUnit", msg)
+		r.setCondition(org, conditionTeamsSynced, metav1.ConditionFalse, "UnknownUnit", msg)
+		return ctrl.Result{}, nil
 	}
 	if len(problems) > 0 {
 		msg := strings.Join(problems, "; ")
@@ -175,21 +183,18 @@ func (r *OrgReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 			r.warn(org, "MemberNotFound", "Sync", msg)
 		}
 		// Users aren't watched, so poll until the missing ones exist.
-		return ctrl.Result{RequeueAfter: 30 * time.Second},
-			r.setCondition(ctx, org, conditionTeamsSynced, metav1.ConditionFalse, "MemberNotFound", msg)
+		r.setCondition(org, conditionTeamsSynced, metav1.ConditionFalse, "MemberNotFound", msg)
+		return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
 	}
-	return ctrl.Result{}, r.setCondition(ctx, org, conditionTeamsSynced, metav1.ConditionTrue, "Synced",
+	r.setCondition(org, conditionTeamsSynced, metav1.ConditionTrue, reasonSynced,
 		fmt.Sprintf("%d team(s) in sync", len(org.Spec.Teams)))
+	return ctrl.Result{}, nil
 }
 
-// giteaGone reports whether the Org's Gitea instance has been deleted, as
-// opposed to some other object hclient.Build needs being missing.
-func (r *OrgReconciler) giteaGone(ctx context.Context, org *hyperv1.Org) bool {
-	ns := org.Spec.Instance.Namespace
-	if ns == "" {
-		ns = org.Namespace
-	}
-	err := r.Get(ctx, types.NamespacedName{Name: org.Spec.Instance.Name, Namespace: ns}, &hyperv1.Gitea{})
+// giteaGone reports whether the Gitea instance has been deleted, as opposed
+// to some other object hclient.Build needs being missing.
+func giteaGone(ctx context.Context, c client.Client, instance hyperv1.InstanceType, ns string) bool {
+	err := c.Get(ctx, instanceKey(instance, ns), &hyperv1.Gitea{})
 	return apierrors.IsNotFound(err)
 }
 
@@ -204,9 +209,10 @@ func (r *OrgReconciler) warn(org *hyperv1.Org, reason, action, note string) {
 	r.Recorder.Eventf(org, nil, corev1.EventTypeWarning, reason, action, "%s", note)
 }
 
-func (r *OrgReconciler) setCondition(ctx context.Context, org *hyperv1.Org,
-	conditionType string, status metav1.ConditionStatus, reason, message string) error {
-	return setCondition(ctx, r.Client, org, &org.Status.Conditions, conditionType, status, reason, message)
+// setCondition records a condition on the Org's status in memory.
+// Reconcile writes the status once, at the end.
+func (r *OrgReconciler) setCondition(org *hyperv1.Org, conditionType string, status metav1.ConditionStatus, reason, message string) {
+	markCondition(org, &org.Status.Conditions, conditionType, status, reason, message)
 }
 
 func orgVisibility(v string) g.VisibleType {
@@ -222,7 +228,7 @@ func orgVisibility(v string) g.VisibleType {
 
 // upsertOrg creates the org in Gitea or brings its settings in line with the
 // spec, reporting which it did.
-func (r *OrgReconciler) upsertOrg(org *hyperv1.Org, gitea *hyperv1.Gitea) (created, updated bool, err error) {
+func (r *orgSync) upsertOrg(org *hyperv1.Org, gitea *hyperv1.Gitea) (created, updated bool, err error) {
 	vis := orgVisibility(org.Spec.Visibility)
 	website := org.Spec.Website
 	if website == "" && gitea.Spec.Ingress.Host != "" {
@@ -346,7 +352,7 @@ func unitsMatch(existing *g.Team, team *hyperv1.Team, perm g.AccessMode) bool {
 }
 
 // listTeams returns every team in the org, following pagination.
-func (r *OrgReconciler) listTeams(orgName string) ([]*g.Team, error) {
+func (r *orgSync) listTeams(orgName string) ([]*g.Team, error) {
 	var all []*g.Team
 	for page := 1; ; page++ {
 		teams, _, err := r.h.SearchOrgTeams(orgName, &g.SearchTeamsOptions{
@@ -366,7 +372,7 @@ func (r *OrgReconciler) listTeams(orgName string) ([]*g.Team, error) {
 // It returns a description of each problem that needs a change outside the
 // org to resolve (such as a member that doesn't exist yet); err is reserved
 // for failures worth retrying.
-func (r *OrgReconciler) reconcileTeams(ctx context.Context, org *hyperv1.Org, mapped groupMappedTeams) ([]string, error) {
+func (r *orgSync) reconcileTeams(ctx context.Context, org *hyperv1.Org, mapped groupMappedTeams) ([]string, error) {
 	teams, err := r.listTeams(org.GiteaName())
 	if err != nil {
 		return nil, err
@@ -438,7 +444,7 @@ var teamUnits = []g.RepoUnitType{
 
 // upsertTeam creates or updates one team (existing is nil when it doesn't
 // exist yet) and reconciles its members.
-func (r *OrgReconciler) upsertTeam(ctx context.Context, org *hyperv1.Org, team *hyperv1.Team, existing *g.Team,
+func (r *orgSync) upsertTeam(ctx context.Context, org *hyperv1.Org, team *hyperv1.Team, existing *g.Team,
 	policy hyperv1.TeamMemberPolicy) ([]string, error) {
 	perm := teamPermission(team.Permission)
 	var id int64
@@ -479,7 +485,7 @@ func (r *OrgReconciler) upsertTeam(ctx context.Context, org *hyperv1.Org, team *
 }
 
 // listMembers returns every member of a team, following pagination.
-func (r *OrgReconciler) listMembers(id int64) ([]*g.User, error) {
+func (r *orgSync) listMembers(id int64) ([]*g.User, error) {
 	var all []*g.User
 	for page := 1; ; page++ {
 		users, _, err := r.h.ListTeamMembers(id, g.ListTeamMembersOptions{
@@ -499,7 +505,7 @@ func (r *OrgReconciler) listMembers(id int64) ([]*g.User, error) {
 // the members match the spec, Additive only adds, and Ignore leaves them
 // alone. Members
 // that don't exist in Gitea are returned as problems rather than errors.
-func (r *OrgReconciler) reconcileMembers(ctx context.Context, org *hyperv1.Org, team *hyperv1.Team, id int64,
+func (r *orgSync) reconcileMembers(ctx context.Context, org *hyperv1.Org, team *hyperv1.Team, id int64,
 	policy hyperv1.TeamMemberPolicy) ([]string, error) {
 	logger := log.FromContext(ctx)
 	if policy == hyperv1.TeamMembersIgnore {
@@ -552,7 +558,7 @@ func (r *OrgReconciler) reconcileMembers(ctx context.Context, org *hyperv1.Org, 
 
 // deleteOrg deletes the org from Gitea, treating an already-missing org as
 // success.
-func (r *OrgReconciler) deleteOrg(org *hyperv1.Org) error {
+func (r *orgSync) deleteOrg(org *hyperv1.Org) error {
 	resp, err := r.h.DeleteOrg(org.GiteaName())
 	if err != nil && resp != nil && resp.StatusCode == http.StatusNotFound {
 		return nil
@@ -575,5 +581,6 @@ func (r *OrgReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		// An Auth's groupTeamMap decides which teams' members are left to
 		// group sync.
 		Watches(&hyperv1.Auth{}, handler.EnqueueRequestsFromMapFunc(r.orgsForAuth)).
+		Watches(&hyperv1.Gitea{}, orgsOnGitea(mgr.GetClient()), readinessChanged).
 		Complete(r)
 }

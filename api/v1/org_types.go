@@ -59,10 +59,11 @@ type OrgSpec struct {
 
 // OrgStatus defines the observed state of Org
 type OrgStatus struct {
-	// INSERT ADDITIONAL STATUS FIELD - define observed state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
-
-	Provisioned bool `json:"provisioned"`
+	// Provisioned is true once the org exists in the forge.
+	// It is deprecated in favour of the Ready condition: it is still set,
+	// and will be removed in a later release.
+	// +optional
+	Provisioned bool `json:"provisioned,omitempty"`
 
 	// Conditions report the state of the org in Gitea. "Ready" is True once
 	// the org exists and matches the spec; "TeamsSynced" is True once every
@@ -136,8 +137,6 @@ const (
 // +kubebuilder:validation:XValidation:rule="(has(self.spec) && has(self.spec.name) && self.spec.name != '' ? self.spec.name : self.metadata.name) == (has(oldSelf.spec) && has(oldSelf.spec.name) && oldSelf.spec.name != '' ? oldSelf.spec.name : oldSelf.metadata.name)",message="the Gitea name (spec.name, or metadata.name when unset) is immutable"
 
 // Org is the Schema for the orgs API
-// +kubebuilder:printcolumn:name="Ready",type="boolean",JSONPath=`.status.provisioned`
-// +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp"
 type Org struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`

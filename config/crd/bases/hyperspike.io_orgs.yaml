@@ -28,12 +28,6 @@ spec:
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
-    - jsonPath: .status.provisioned
-      name: Ready
-      type: boolean
-    - jsonPath: .metadata.creationTimestamp
-      name: Age
-      type: date
     name: v1
     schema:
       openAPIV3Schema:
@@ -239,9 +233,11 @@ spec:
                 - type
                 x-kubernetes-list-type: map
               provisioned:
+                description: |-
+                  Provisioned is true once the org exists in the forge.
+                  It is deprecated in favour of the Ready condition: it is still set,
+                  and will be removed in a later release.
                 type: boolean
-            required:
-            - provisioned
             type: object
         type: object
         x-kubernetes-validations:

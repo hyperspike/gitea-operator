@@ -18,12 +18,13 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
-	"time"
 
 	g "code.gitea.io/sdk/gitea"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/equality"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -47,29 +48,42 @@ const repoFinalizer = "repo.hyperspike.io/finalizer"
 
 // Reconcile creates the Gitea repository described by a Repo under the
 // referenced User or Org, keeps its description and visibility in sync, and
-// deletes it when the Repo is deleted.
+// deletes it when the Repo is deleted. The status is built in memory and
+// written once, at the end.
 func (r *RepoReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	logger := log.FromContext(ctx)
-
 	repo := &hyperv1.Repo{}
 	if err := r.Get(ctx, req.NamespacedName, repo); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+	before := repo.DeepCopy()
+	res, err := r.reconcileRepo(ctx, repo)
+	changed := !equality.Semantic.DeepEqual(before.Status, repo.Status)
+	return finishStatus(ctx, r.Client, repo, before, changed, res, err)
+}
+
+func (r *RepoReconciler) reconcileRepo(ctx context.Context, repo *hyperv1.Repo) (ctrl.Result, error) {
+	logger := log.FromContext(ctx)
 	deleting := repo.GetDeletionTimestamp() != nil
 
 	owner, h, err := resolveRepoOwner(ctx, r.Client, repo.Spec.User, repo.Spec.Org, repo.Namespace)
 	if err != nil {
-		if deleting && apierrors.IsNotFound(err) {
-			// The owner is gone, so there is no Gitea account left to delete
-			// the repo from.
-			logger.Info("repo owner no longer exists, releasing finalizer")
+		if deleting && ownerOrGiteaGone(ctx, r.Client, owner, err) {
+			// There is no Gitea account left to delete the repo from.
+			logger.Info("repo owner or its gitea instance no longer exists, releasing finalizer")
 			return ctrl.Result{}, r.removeFinalizer(ctx, repo)
 		}
+		if errors.Is(err, errOwnerNotFound) {
+			// The owner is watched; its creation requeues the Repo.
+			markCondition(repo, &repo.Status.Conditions, conditionReady, metav1.ConditionFalse, "OwnerNotFound", err.Error())
+			return ctrl.Result{}, nil
+		}
+		markReadyCondition(repo, &repo.Status.Conditions, err, "", "", "")
 		return ctrl.Result{}, err
 	}
 	if h == nil {
-		logger.Info("repo owner or gitea instance not ready, requeueing", owner.kind(), owner.name)
-		return ctrl.Result{RequeueAfter: time.Second * 5}, nil
+		markCondition(repo, &repo.Status.Conditions, conditionReady, metav1.ConditionFalse, "OwnerNotReady",
+			fmt.Sprintf("waiting for %s %q and its gitea instance to be ready", owner.kind(), owner.name))
+		return waitForOwner(ctx, r.Client, owner), nil
 	}
 
 	if deleting {
@@ -91,18 +105,13 @@ func (r *RepoReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 		}
 	}
 
-	if err := ensureRepo(ctx, h.Client, owner, repo); err != nil {
-		return ctrl.Result{}, err
-	}
-
-	if !repo.Status.Provisioned {
+	err = ensureRepo(ctx, h.Client, owner, repo)
+	if err == nil {
 		repo.Status.Provisioned = true
-		if err := r.Status().Update(ctx, repo); err != nil {
-			logger.Error(err, "Failed to update Repo status")
-			return ctrl.Result{}, err
-		}
 	}
-	return ctrl.Result{}, nil
+	markReadyCondition(repo, &repo.Status.Conditions, err, metav1.ConditionTrue, reasonSynced,
+		"the repository exists in the forge and matches the spec")
+	return ctrl.Result{}, err
 }
 
 func (r *RepoReconciler) removeFinalizer(ctx context.Context, repo *hyperv1.Repo) error {
@@ -230,5 +239,8 @@ func repoEdits(existing *g.Repository, repo *hyperv1.Repo) (g.EditRepoOption, bo
 func (r *RepoReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&hyperv1.Repo{}).
+		Watches(&hyperv1.User{}, reposForOwner(mgr.GetClient(), listRepos), readinessChanged).
+		Watches(&hyperv1.Org{}, reposForOwner(mgr.GetClient(), listRepos), readinessChanged).
+		Watches(&hyperv1.Gitea{}, reposOnGitea(mgr.GetClient(), listRepos), readinessChanged).
 		Complete(r)
 }

@@ -60,12 +60,21 @@ var _ = Describe("Runner Controller", func() {
 		Expect(err).To(MatchError(ContainSubstring("org reference is required")))
 	})
 
-	It("requeues while the Gitea instance is not ready", func() {
+	It("waits while the Gitea instance is not ready", func() {
 		newGitea(ctx, giteaName)
 		newOrg(ctx, orgName, giteaName)
 		newRunner(&hyperspikeiov1.OrgRef{Name: orgName})
 		res, err := reconciler().Reconcile(ctx, reconcile.Request{NamespacedName: key})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(res.RequeueAfter).To(BeNumerically(">", 0))
+		runner := &hyperspikeiov1.Runner{}
+		Expect(k8sClient.Get(ctx, key, runner)).To(Succeed())
+		expectWaiting(res, err, runner.Status.Conditions, reasonGiteaNotReady)
+	})
+
+	It("waits for an org that does not exist", func() {
+		newRunner(&hyperspikeiov1.OrgRef{Name: orgName})
+		res, err := reconciler().Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		runner := &hyperspikeiov1.Runner{}
+		Expect(k8sClient.Get(ctx, key, runner)).To(Succeed())
+		expectWaiting(res, err, runner.Status.Conditions, "OrgNotFound")
 	})
 })

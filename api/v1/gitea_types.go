@@ -476,10 +476,18 @@ type IngressSpec struct {
 
 // GiteaStatus defines the observed state of Gitea
 type GiteaStatus struct {
-	// INSERT ADDITIONAL STATUS FIELD - define observed state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
-	Conditions []metav1.Condition `json:"conditions,omitempty" patchStrategy:"merge" patchMergeKey:"type" protobuf:"bytes,1,rep,name=conditions"`
-	Ready      bool               `json:"ready"`
+	// Conditions report the instance's state. "Ready" is True once Gitea's
+	// API answers; DatabaseReady, CacheReady and InstanceReady report the
+	// parts it waits for.
+	// +listType=map
+	// +listMapKey=type
+	// +optional
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
+
+	// Ready mirrors the Ready condition.
+	// It is deprecated in favour of the Ready condition: it is still set,
+	// and will be removed in a later release.
+	Ready bool `json:"ready"`
 
 	// Backup reports the instance's backups.
 	// +optional
@@ -509,7 +517,8 @@ type GiteaBackupStatus struct {
 // +kubebuilder:subresource:status
 
 // Gitea is the Schema for the gitea API
-// +kubebuilder:printcolumn:name="Ready",type="boolean",JSONPath=`.status.ready`
+// +kubebuilder:printcolumn:name="Ready",type="string",JSONPath=`.status.conditions[?(@.type=="Ready")].status`
+// +kubebuilder:printcolumn:name="Reason",type="string",priority=1,JSONPath=`.status.conditions[?(@.type=="Ready")].reason`
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp"
 // +kubebuilder:printcolumn:name="Hostname",type="string",priority=1,JSONPath=".spec.hostname"
 // +kubebuilder:printcolumn:name="Rootless",type="boolean",priority=1,JSONPath=".spec.rootless"
