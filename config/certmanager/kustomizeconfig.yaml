@@ -1,0 +1,8 @@
+# Lets kustomize's namePrefix follow the Certificate's reference to the Issuer.
+nameReference:
+- kind: Issuer
+  group: cert-manager.io
+  fieldSpecs:
+  - kind: Certificate
+    group: cert-manager.io
+    path: spec/issuerRef/name

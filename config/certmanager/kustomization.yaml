@@ -1,0 +1,9 @@
+# A cert-manager certificate for the metrics endpoint, so scrapers can verify
+# it instead of skipping verification. Enable it with the [CERTMANAGER]
+# sections in config/default/kustomization.yaml.
+resources:
+- issuer.yaml
+- certificate-metrics.yaml
+
+configurations:
+- kustomizeconfig.yaml

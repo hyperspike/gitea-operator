@@ -516,7 +516,7 @@ var _ = Describe("Forge controllers", func() {
 				It("stores an org's runner registration token from the forge", func() {
 					Expect(k8sClient.Create(ctx, &hyperv1.Runner{
 						ObjectMeta: metav1.ObjectMeta{Name: "acme-runners", Namespace: ns},
-						Spec:       hyperv1.RunnerSpec{Replicas: 1, Org: &hyperv1.OrgRef{Name: orgName}},
+						Spec:       hyperv1.RunnerSpec{Replicas: new(int32(1)), Org: &hyperv1.OrgRef{Name: orgName}},
 					})).To(Succeed())
 
 					mustReconcile(ctx, runrs, key("acme-runners"))
@@ -537,7 +537,7 @@ var _ = Describe("Forge controllers", func() {
 					})).To(Succeed())
 					Expect(k8sClient.Create(ctx, &hyperv1.Runner{
 						ObjectMeta: metav1.ObjectMeta{Name: "orphan-runners", Namespace: ns},
-						Spec:       hyperv1.RunnerSpec{Replicas: 1, Org: &hyperv1.OrgRef{Name: "not-in-forge"}},
+						Spec:       hyperv1.RunnerSpec{Replicas: new(int32(1)), Org: &hyperv1.OrgRef{Name: "not-in-forge"}},
 					})).To(Succeed())
 
 					_, err := runrs.Reconcile(ctx, ctrl.Request{NamespacedName: key("orphan-runners")})

@@ -70,8 +70,10 @@ jobs:
     - name: golangci-lint
       uses: golangci/golangci-lint-action@v9
       with:
-        # Optional: version of golangci-lint to use in form of v1.2 or v1.2.3 or `latest` to use the latest version
-        version: latest
+        # The action builds the .custom-gcl.yml plugins (kube-api-linter,
+        # logcheck) into this version; keep it in step with that file and
+        # GOLANGCI_LINT_VERSION in the Makefile.
+        version: v2.15.0
 
         # Optional: working directory, useful for monorepos
         # working-directory: somedir

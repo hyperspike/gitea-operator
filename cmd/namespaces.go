@@ -15,7 +15,7 @@ const certManagerNamespace = "cert-manager"
 // namespace. A restricted list always includes the cert-manager namespace.
 func cacheNamespaces(list string) map[string]cache.Config {
 	var namespaces map[string]cache.Config
-	for _, ns := range strings.Split(list, ",") {
+	for ns := range strings.SplitSeq(list, ",") {
 		ns = strings.TrimSpace(ns)
 		if ns == "" {
 			continue

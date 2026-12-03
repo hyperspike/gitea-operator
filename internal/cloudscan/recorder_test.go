@@ -33,8 +33,7 @@ func TestUnmappedCallFails(t *testing.T) {
 	if err == nil {
 		t.Fatal("PutBucketLogging succeeded against the recorder")
 	}
-	var unmapped errUnmapped
-	if !errors.As(rec.Err(), &unmapped) {
+	if _, ok := errors.AsType[errUnmapped](rec.Err()); !ok {
 		t.Fatalf("Err() = %v, want an unmapped call", rec.Err())
 	}
 }

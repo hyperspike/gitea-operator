@@ -18,7 +18,8 @@ package controller
 
 import (
 	"context"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
@@ -173,9 +174,7 @@ func mutateSSHService(gitea *hyperv1.Gitea, svc *corev1.Service) {
 	if svc.Labels == nil {
 		svc.Labels = map[string]string{}
 	}
-	for k, v := range labels(gitea.Name) {
-		svc.Labels[k] = v
-	}
+	maps.Copy(svc.Labels, labels(gitea.Name))
 	applyManagedAnnotations(svc, spec.Annotations)
 
 	svc.Spec.Type = corev1.ServiceTypeLoadBalancer
@@ -212,7 +211,7 @@ func applyManagedAnnotations(obj metav1.Object, want map[string]string) {
 	}
 	defer func() { obj.SetAnnotations(annotations) }()
 	if prev, ok := annotations[managedAnnotationsKey]; ok && prev != "" {
-		for _, k := range strings.Split(prev, ",") {
+		for k := range strings.SplitSeq(prev, ",") {
 			if _, keep := want[k]; !keep {
 				delete(annotations, k)
 			}
@@ -227,7 +226,7 @@ func applyManagedAnnotations(obj metav1.Object, want map[string]string) {
 		delete(annotations, managedAnnotationsKey)
 		return
 	}
-	sort.Strings(keys)
+	slices.Sort(keys)
 	annotations[managedAnnotationsKey] = strings.Join(keys, ",")
 }
 

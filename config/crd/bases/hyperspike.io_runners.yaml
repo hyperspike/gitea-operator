@@ -52,83 +52,92 @@ spec:
           metadata:
             type: object
           spec:
-            description: RunnerSpec defines the desired state of Runner
+            description: spec is the desired state of the Runner.
             properties:
               instance:
-                description: the gitea instance to create global runners in
+                description: 'instance is not read: runners are registered in org,
+                  on its Gitea.'
                 properties:
                   labels:
                     additionalProperties:
                       type: string
+                    description: labels is not read.
                     type: object
                   name:
+                    description: name of the Gitea.
                     type: string
                   namespace:
+                    description: namespace of the Gitea. Defaults to the referring
+                      object's namespace.
                     type: string
                 required:
                 - name
                 type: object
               org:
-                description: The Gitea Org to create org runners in
+                description: org to register the runners in.
                 properties:
                   labels:
                     additionalProperties:
                       type: string
+                    description: labels is not read.
                     type: object
                   name:
+                    description: name of the Org.
                     type: string
                   namespace:
+                    description: namespace of the Org. Defaults to the referring object's
+                      namespace.
                     type: string
                 required:
                 - name
                 type: object
               replicas:
                 default: 1
+                description: replicas is the number of runners. Defaults to 1.
+                format: int32
+                minimum: 0
                 type: integer
               rootless:
                 default: false
                 description: |-
-                  Rootless runs the Docker daemon as UID 1000 inside a user namespace
+                  rootless runs the Docker daemon as UID 1000 inside a user namespace
                   (the act_runner "dind-rootless" image) instead of as root in a separate
                   privileged sidecar, so a job that escapes its container lands as an
                   unprivileged user. On its own the pod is still privileged, which
                   rootless Docker needs to set up its namespaces; see userNamespaces.
                 type: boolean
               storage:
-                description: Storage sets the size of each runner's volume.
+                description: storage sets the size of each runner's volume.
                 properties:
                   size:
                     anyOf:
                     - type: integer
                     - type: string
                     description: |-
-                      Size of each runner's volume (Docker images, build caches). Defaults
+                      size of each runner's volume (Docker images, build caches). Defaults
                       to 10Gi.
                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                     x-kubernetes-int-or-string: true
                 type: object
               userNamespaces:
                 description: |-
-                  UserNamespaces runs the runner pod in its own user namespace
+                  userNamespaces runs the runner pod in its own user namespace
                   (hostUsers: false) and drops privileged mode: the pod gets an unmasked
                   /proc, unconfined seccomp and AppArmor profiles, the SETUID and SETGID
                   capabilities, and /dev/net/tun from the node. Requires rootless, and
                   nodes that support user namespaces (Kubernetes 1.33+, a Linux 6.3+
                   kernel and containerd 2.0+ or CRI-O 1.25+).
                 type: boolean
-            required:
-            - replicas
-            - rootless
             type: object
             x-kubernetes-validations:
             - message: userNamespaces requires rootless
               rule: '!has(self.userNamespaces) || !self.userNamespaces || self.rootless'
           status:
-            description: RunnerStatus defines the observed state of Runner
+            description: status is the observed state of the Runner.
             properties:
               conditions:
                 description: |-
-                  Conditions report the runner's state. "Ready" is True once its registration token, ServiceAccount and StatefulSet are in place,
+                  conditions report the runner's state. "Ready" is True once its registration token, ServiceAccount and StatefulSet are in place,
                   and False, with a reason, while it waits for its Gitea instance or
                   the last attempt failed.
                 items:
@@ -191,12 +200,12 @@ spec:
                 x-kubernetes-list-type: map
               provisioned:
                 description: |-
-                  Provisioned is true once the runner StatefulSet has been created.
+                  provisioned is true once the runner StatefulSet has been created.
                   It is deprecated in favour of the Ready condition: it is still set,
                   and will be removed in a later release.
                 type: boolean
               tls:
-                description: TLS is true when the runner's Gitea instance serves TLS.
+                description: tls is true when the runner's Gitea instance serves TLS.
                 type: boolean
             type: object
         type: object

@@ -20,15 +20,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// EDIT THIS FILE!  THIS IS SCAFFOLDING FOR YOU TO OWN!
-// NOTE: json tags are required.  Any new fields you add must have json tags for the fields to be serialized.
-
 // OrgSpec defines the desired state of Org
 type OrgSpec struct {
-	// INSERT ADDITIONAL SPEC FIELDS - desired state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
-
-	// Name is the organization's name in Gitea. It defaults to
+	// name is the organization's name in Gitea. It defaults to
 	// metadata.name; set it when the Gitea name isn't a valid Kubernetes name
 	// (for example, it has capital letters). It can't change after creation.
 	// +kubebuilder:validation:MaxLength=40
@@ -36,36 +30,45 @@ type OrgSpec struct {
 	// +optional
 	Name string `json:"name,omitempty"`
 
-	// The human readable name of the organization.
+	// fullname is the organization's display name.
+	// +optional
 	FullName string `json:"fullname,omitempty"`
 
-	// A brief explanation of the organization.
+	// description of the organization.
+	// +optional
 	Description string `json:"description,omitempty"`
 
-	// The url of the website associated with this org.
+	// website of the organization.
+	// +optional
 	Website string `json:"website,omitempty"`
 
-	// The physical location of the org, if any
+	// location of the organization.
+	// +optional
 	Location string `json:"location,omitempty"`
 
-	// users list to
+	// teams in the organization.
+	// +listType=atomic
+	// +optional
 	Teams []Team `json:"teams,omitempty"`
 
-	// The ACL name of the org. public, private, etc.
+	// visibility of the organization: public, limited or private. Anything
+	// else is private.
+	// +optional
 	Visibility string `json:"visibility,omitempty"`
-	// the gitea instance to build the org in
+	// instance is the Gitea to create the organization in.
+	// +required
 	Instance InstanceType `json:"instance"`
 }
 
 // OrgStatus defines the observed state of Org
 type OrgStatus struct {
-	// Provisioned is true once the org exists in the forge.
+	// provisioned is true once the org exists in the forge.
 	// It is deprecated in favour of the Ready condition: it is still set,
 	// and will be removed in a later release.
 	// +optional
 	Provisioned bool `json:"provisioned,omitempty"`
 
-	// Conditions report the state of the org in Gitea. "Ready" is True once
+	// conditions report the state of the org in Gitea. "Ready" is True once
 	// the org exists and matches the spec; "TeamsSynced" is True once every
 	// team and its members are applied. A team member that doesn't exist in
 	// Gitea leaves TeamsSynced False with reason MemberNotFound until the
@@ -78,17 +81,36 @@ type OrgStatus struct {
 
 // +kubebuilder:validation:XValidation:rule="!has(self.unitsMap) || !has(self.permission) || self.permission in ['none', 'read', 'write']",message="unitsMap needs a permission of none, read or write; admin and owner teams get every unit"
 type Team struct {
-	Name        string `json:"name"`
+	// name of the team.
+	// +kubebuilder:validation:MinLength=1
+	// +required
+	Name string `json:"name"`
+	// description of the team.
+	// +optional
 	Description string `json:"description,omitempty"`
 
+	// permission the team has on the organization's repositories.
 	// +kubebuilder:validation:Enum=none;read;write;admin;owner
-	Permission      string   `json:"permission,omitempty"`
-	CreateOrgRepo   bool     `json:"createOrgRepo,omitempty"`
-	IncludeAllRepos bool     `json:"includeAllRepos,omitempty"`
-	Members         []string `json:"members,omitempty"`
-	Units           []string `json:"units,omitempty"`
+	// +optional
+	Permission string `json:"permission,omitempty"`
+	// createOrgRepo lets the team's members create repositories in the
+	// organization.
+	// +optional
+	CreateOrgRepo bool `json:"createOrgRepo,omitempty"`
+	// includeAllRepos gives the team access to every repository in the
+	// organization, including ones created later.
+	// +optional
+	IncludeAllRepos bool `json:"includeAllRepos,omitempty"`
+	// members are the usernames in the team.
+	// +listType=atomic
+	// +optional
+	Members []string `json:"members,omitempty"`
+	// units is not read: use unitsMap.
+	// +listType=atomic
+	// +optional
+	Units []string `json:"units,omitempty"`
 
-	// UnitsMap sets the access to each repository unit, as the web UI's
+	// unitsMap sets the access to each repository unit, as the web UI's
 	// per-unit table does, for example {"repo.code": "write", "repo.wiki":
 	// "read"}. Units it leaves out get no access. When unset, the team gets
 	// its permission on every unit. Units are repo.code, repo.issues,
@@ -100,7 +122,7 @@ type Team struct {
 	// +optional
 	UnitsMap map[string]TeamUnitAccess `json:"unitsMap,omitempty"`
 
-	// MemberPolicy says how members are managed. Exact makes the team's
+	// memberPolicy says how members are managed. Exact makes the team's
 	// members match members, removing anyone else. Additive adds the listed
 	// members and never removes one, so members added in Gitea or by an
 	// identity provider's group sync stay. Ignore leaves membership alone.
@@ -138,10 +160,16 @@ const (
 
 // Org is the Schema for the orgs API
 type Org struct {
-	metav1.TypeMeta   `json:",inline"`
+	metav1.TypeMeta `json:",inline"`
+	// metadata is the standard object metadata.
+	// +optional
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
-	Spec   OrgSpec   `json:"spec,omitempty"`
+	// spec is the desired state of the Org.
+	// +optional
+	Spec OrgSpec `json:"spec,omitempty"`
+	// status is the observed state of the Org.
+	// +optional
 	Status OrgStatus `json:"status,omitempty"`
 }
 
@@ -151,7 +179,9 @@ type Org struct {
 type OrgList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`
-	Items           []Org `json:"items"`
+	// items is the list of Orgs.
+	// +required
+	Items []Org `json:"items"`
 }
 
 // GiteaName is the organization's name in Gitea: spec.name, or metadata.name

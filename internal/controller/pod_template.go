@@ -90,7 +90,7 @@ func applyRestricted(pod *corev1.PodSpec, openShift bool) {
 		RunAsUser:           nonRootID(),
 		RunAsGroup:          nonRootID(),
 		FSGroup:             nonRootID(),
-		RunAsNonRoot:        ptrBool(true),
+		RunAsNonRoot:        new(true),
 		FSGroupChangePolicy: new(corev1.FSGroupChangeOnRootMismatch),
 		SeccompProfile:      &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 	}
@@ -103,9 +103,9 @@ func applyRestricted(pod *corev1.PodSpec, openShift bool) {
 	for _, list := range [][]corev1.Container{pod.InitContainers, pod.Containers} {
 		for i := range list {
 			list[i].SecurityContext = &corev1.SecurityContext{
-				RunAsNonRoot:             ptrBool(true),
-				AllowPrivilegeEscalation: ptrBool(false),
-				ReadOnlyRootFilesystem:   ptrBool(true),
+				RunAsNonRoot:             new(true),
+				AllowPrivilegeEscalation: new(false),
+				ReadOnlyRootFilesystem:   new(true),
 				Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
 			}
 		}

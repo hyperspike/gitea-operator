@@ -36,8 +36,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
-	"sigs.k8s.io/controller-runtime/pkg/metrics/filters"
-	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
 	certv1 "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
@@ -81,6 +79,7 @@ func main() {
 	var enableLeaderElection bool
 	var probeAddr string
 	var secureMetrics bool
+	var metricsCertPath, metricsCertName, metricsCertKey string
 	var enableHTTP2 bool
 	var watchNamespaces string
 	var eksClusterName, eksClusterRegion, issuer string
@@ -104,6 +103,11 @@ func main() {
 	flag.BoolVar(&secureMetrics, "metrics-secure", true,
 		"Serve the metrics endpoint over HTTPS, allowing only callers authorized to get /metrics. "+
 			"Use --metrics-secure=false to serve it over plain HTTP to anyone.")
+	flag.StringVar(&metricsCertPath, "metrics-cert-path", "",
+		"The directory holding the metrics server's certificate, e.g. a mounted cert-manager Secret. "+
+			"Empty (the default) serves a self-signed certificate generated in memory.")
+	flag.StringVar(&metricsCertName, "metrics-cert-name", "tls.crt", "The certificate file in --metrics-cert-path.")
+	flag.StringVar(&metricsCertKey, "metrics-cert-key", "tls.key", "The key file in --metrics-cert-path.")
 	flag.BoolVar(&enableHTTP2, "enable-http2", false,
 		"If set, HTTP/2 will be enabled for the metrics and webhook servers")
 	// Production logging (JSON, info level) unless --zap-devel and the other
@@ -153,9 +157,21 @@ func main() {
 		}
 	}
 
+	metricsOpts, metricsCertWatcher, err := metricsOptions(metricsConfig{
+		addr:     metricsAddr,
+		secure:   secureMetrics,
+		certPath: metricsCertPath,
+		certName: metricsCertName,
+		keyName:  metricsCertKey,
+	}, tlsOpts)
+	if err != nil {
+		setupLog.Error(err, "unable to load the metrics certificate", "path", metricsCertPath)
+		os.Exit(1)
+	}
+
 	mgr, err := ctrl.NewManager(restConfig, ctrl.Options{
 		Scheme:  scheme,
-		Metrics: metricsOptions(metricsAddr, secureMetrics, tlsOpts),
+		Metrics: metricsOpts,
 		Cache: controller.CacheOptions(cache.Options{
 			DefaultNamespaces: defaultNamespaces,
 		}),
@@ -166,22 +182,20 @@ func main() {
 		HealthProbeBindAddress: probeAddr,
 		LeaderElection:         enableLeaderElection,
 		LeaderElectionID:       "2eaf144b.hyperspike.io",
-		// LeaderElectionReleaseOnCancel defines if the leader should step down voluntarily
-		// when the Manager ends. This requires the binary to immediately end when the
-		// Manager is stopped, otherwise, this setting is unsafe. Setting this significantly
-		// speeds up voluntary leader transitions as the new leader don't have to wait
-		// LeaseDuration time first.
-		//
-		// In the default scaffold provided, the program ends immediately after
-		// the manager stops, so would be fine to enable this option. However,
-		// if you are doing or is intended to do any operation such as perform cleanups
-		// after the manager stops then its usage might be unsafe.
-		// main exits as soon as the manager stops, so it's safe here.
+		// Step down as soon as the manager stops, so the other replica takes
+		// over without waiting out the lease. Safe because main exits as soon
+		// as the manager stops.
 		LeaderElectionReleaseOnCancel: true,
 	})
 	if err != nil {
 		setupLog.Error(err, "unable to start manager")
 		os.Exit(1)
+	}
+	if metricsCertWatcher != nil {
+		if err := mgr.Add(metricsCertWatcher); err != nil {
+			setupLog.Error(err, "unable to add the metrics certificate watcher")
+			os.Exit(1)
+		}
 	}
 
 	if err = (&controller.GiteaReconciler{
@@ -272,22 +286,6 @@ func main() {
 		setupLog.Error(err, "problem running manager")
 		os.Exit(1)
 	}
-}
-
-// metricsOptions serves metrics on addr. Served securely, the endpoint uses
-// HTTPS and allows only callers the API server authenticates and authorizes
-// to get /metrics (the metrics-reader ClusterRole); the manager needs the
-// metrics-auth ClusterRole to ask it.
-func metricsOptions(addr string, secure bool, tlsOpts []func(*tls.Config)) metricsserver.Options {
-	opts := metricsserver.Options{
-		BindAddress:   addr,
-		SecureServing: secure,
-		TLSOpts:       tlsOpts,
-	}
-	if secure {
-		opts.FilterProvider = filters.WithAuthenticationAndAuthorization
-	}
-	return opts
 }
 
 func applyEmbeddedCRDs(mgr ctrl.Manager) error {

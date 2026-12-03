@@ -132,7 +132,7 @@ var _ = Describe("NetworkPolicies", func() {
 	})
 
 	It("labels runner pods with their role, outside the immutable selector", func() {
-		runner := &hyperspikeiov1.Runner{ObjectMeta: metav1.ObjectMeta{Name: "r", Namespace: DEFAULT}, Spec: hyperspikeiov1.RunnerSpec{Replicas: 1}}
+		runner := &hyperspikeiov1.Runner{ObjectMeta: metav1.ObjectMeta{Name: "r", Namespace: DEFAULT}, Spec: hyperspikeiov1.RunnerSpec{Replicas: new(int32(1))}}
 		sts := runnerStatefulSet(runner, "http://git", "git")
 		Expect(sts.Spec.Template.Labels).To(HaveKeyWithValue(roleLabel, roleRunner))
 		Expect(sts.Spec.Selector.MatchLabels).NotTo(HaveKey(roleLabel))

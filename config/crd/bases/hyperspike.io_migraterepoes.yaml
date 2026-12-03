@@ -41,7 +41,7 @@ spec:
             properties:
               authToken:
                 description: |-
-                  AuthToken references a Secret key holding an access token for the
+                  authToken references a Secret key holding an access token for the
                   source. Required for every service except git, since those migrate
                   through the service's API.
                 properties:
@@ -66,29 +66,35 @@ spec:
                 type: object
                 x-kubernetes-map-type: atomic
               description:
-                description: Description is the description of the repository.
+                description: description is the description of the repository.
                 type: string
               mirror:
-                description: Mirror indicates whether to mirror the repository.
+                description: mirror indicates whether to mirror the repository.
                 type: boolean
               org:
+                description: org owns the migrated repository. Set user or org.
                 properties:
                   labels:
                     additionalProperties:
                       type: string
+                    description: labels is not read.
                     type: object
                   name:
+                    description: name of the Org.
                     type: string
                   namespace:
+                    description: namespace of the Org. Defaults to the referring object's
+                      namespace.
                     type: string
                 required:
                 - name
                 type: object
               private:
-                description: Private indicates whether the repository is private.
+                description: private indicates whether the repository is private.
                 type: boolean
               service:
-                description: Service The service to pull from
+                description: service is the kind of server the repository is migrated
+                  from.
                 enum:
                 - git
                 - github
@@ -98,20 +104,25 @@ spec:
                 type: string
               url:
                 description: |-
-                  URL is the source URL of the repository to migrate. Both forges refuse
+                  url is the source URL of the repository to migrate. Both forges refuse
                   a source on a local or private network, such as an in-cluster Service,
                   unless [migrations] ALLOW_LOCALNETWORKS is set, and Forgejo refuses
                   http:// and git:// sources unless [migrations] ALLOW_UNENCRYPTED is.
                 type: string
               user:
+                description: user owns the migrated repository. Set user or org.
                 properties:
                   labels:
                     additionalProperties:
                       type: string
+                    description: labels is not read.
                     type: object
                   name:
+                    description: name of the User.
                     type: string
                   namespace:
+                    description: namespace of the User. Defaults to the referring
+                      object's namespace.
                     type: string
                 required:
                 - name
@@ -124,7 +135,7 @@ spec:
                 services
               rule: '!has(self.service) || self.service == ''git'' || has(self.authToken)'
           status:
-            description: status defines the observed state of MigrateRepo
+            description: status is the observed state of the MigrateRepo.
             properties:
               conditions:
                 description: |-

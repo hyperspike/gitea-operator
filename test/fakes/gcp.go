@@ -17,6 +17,7 @@ limitations under the License.
 package fakes
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -24,7 +25,6 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -246,7 +246,7 @@ func (f *GCP) serveBuckets(w http.ResponseWriter, r *http.Request, name []string
 		for n := range f.buckets {
 			names = append(names, n)
 		}
-		sort.Strings(names)
+		slices.Sort(names)
 		items := make([]map[string]any, 0, len(names))
 		for _, n := range names {
 			items = append(items, bucketJSON(n))
@@ -371,7 +371,10 @@ func (f *GCP) listObjects(w http.ResponseWriter, r *http.Request, bucket string)
 		name, gen, _ := strings.Cut(tok, "\n")
 		after := fakeGCSObject{name, 0}
 		after.generation, _ = strconv.ParseInt(gen, 10, 64)
-		start = sort.Search(len(objs), func(i int) bool { return after.less(objs[i]) })
+		var found bool
+		if start, found = slices.BinarySearchFunc(objs, after, fakeGCSObject.compare); found {
+			start++
+		}
 	}
 	size := gcsObjectPageSize
 	if n, err := strconv.Atoi(q.Get("maxResults")); err == nil && n > 0 {
@@ -432,11 +435,11 @@ func (f *GCP) AddObjects(bucket string, n int) {
 		b.genSeq++
 		b.objects = append(b.objects, fakeGCSObject{fmt.Sprintf("obj/%05d", i), b.genSeq})
 	}
-	sort.Slice(b.objects, func(i, j int) bool { return b.objects[i].less(b.objects[j]) })
+	slices.SortFunc(b.objects, fakeGCSObject.compare)
 }
 
-func (o fakeGCSObject) less(p fakeGCSObject) bool {
-	return o.name < p.name || (o.name == p.name && o.generation < p.generation)
+func (o fakeGCSObject) compare(p fakeGCSObject) int {
+	return cmp.Or(cmp.Compare(o.name, p.name), cmp.Compare(o.generation, p.generation))
 }
 
 // AddServiceAccounts adds service accounts the operator didn't create, as in
@@ -506,7 +509,7 @@ func (f *GCP) hmacKeysOf(email string) []string {
 			ids = append(ids, id)
 		}
 	}
-	sort.Strings(ids)
+	slices.Sort(ids)
 	return ids
 }
 
@@ -576,7 +579,7 @@ func (f *GCP) serveIAM(w http.ResponseWriter, r *http.Request, parts []string) b
 		for e := range f.serviceAccounts {
 			emails = append(emails, e)
 		}
-		sort.Strings(emails)
+		slices.Sort(emails)
 		q := r.URL.Query()
 		start, end, next := pageWindow(len(emails), q.Get("pageToken"), q.Get("pageSize"), gcpServiceAccountPageSize)
 		accounts := make([]map[string]any, 0, end-start)
@@ -649,7 +652,7 @@ func (f *GCP) BucketNames() []string {
 	for n := range f.buckets {
 		names = append(names, n)
 	}
-	sort.Strings(names)
+	slices.Sort(names)
 	return names
 }
 
@@ -674,7 +677,7 @@ func (b *fakeBucket) policyJSON(name string) map[string]any {
 	for r := range b.bindings {
 		roles = append(roles, r)
 	}
-	sort.Strings(roles)
+	slices.Sort(roles)
 	bindings := make([]map[string]any, 0, len(roles))
 	for _, r := range roles {
 		bindings = append(bindings, map[string]any{"role": r, "members": b.bindings[r]})
@@ -859,7 +862,7 @@ func (k *fakeCryptoKey) policyJSON() map[string]any {
 	for r := range k.bindings {
 		roles = append(roles, r)
 	}
-	sort.Strings(roles)
+	slices.Sort(roles)
 	bindings := make([]map[string]any, 0, len(roles))
 	for _, r := range roles {
 		bindings = append(bindings, map[string]any{"role": r, "members": k.bindings[r]})

@@ -220,11 +220,11 @@ func sshRouteName(gitea *hyperv1.Gitea) string {
 
 // newTCPRoute returns an empty TCPRoute object of the served version.
 func newTCPRoute(gv schema.GroupVersion, key types.NamespacedName) client.Object {
-	meta := metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace}
+	objMeta := metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace}
 	if gv == gatewayV1alpha2 {
-		return &gwv1a2.TCPRoute{ObjectMeta: meta}
+		return &gwv1a2.TCPRoute{ObjectMeta: objMeta}
 	}
-	return &gwv1.TCPRoute{ObjectMeta: meta}
+	return &gwv1.TCPRoute{ObjectMeta: objMeta}
 }
 
 // reasonGatewayAPIMissing is the GatewayReady reason when a CRD that

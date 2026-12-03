@@ -208,7 +208,7 @@ func addRestoreContainer(gitea *hyperv1.Gitea, spec *corev1.PodSpec, src *hyperv
 		Command:      []string{"/manager", "restore"},
 		SecurityContext: &corev1.SecurityContext{
 			RunAsUser:                nonRootID(),
-			AllowPrivilegeEscalation: ptrBool(false),
+			AllowPrivilegeEscalation: new(false),
 			Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
 		},
 	}

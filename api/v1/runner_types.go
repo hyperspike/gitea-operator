@@ -21,27 +21,25 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// EDIT THIS FILE!  THIS IS SCAFFOLDING FOR YOU TO OWN!
-// NOTE: json tags are required.  Any new fields you add must have json tags for the fields to be serialized.
-
 // RunnerSpec defines the desired state of Runner
 // +kubebuilder:validation:XValidation:rule="!has(self.userNamespaces) || !self.userNamespaces || self.rootless",message="userNamespaces requires rootless"
 type RunnerSpec struct {
-	// INSERT ADDITIONAL SPEC FIELDS - desired state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
-
+	// replicas is the number of runners. Defaults to 1.
 	// +kubebuilder:default:=1
-	Replicas int `json:"replicas"`
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	Replicas *int32 `json:"replicas,omitempty"`
 
-	// Rootless runs the Docker daemon as UID 1000 inside a user namespace
+	// rootless runs the Docker daemon as UID 1000 inside a user namespace
 	// (the act_runner "dind-rootless" image) instead of as root in a separate
 	// privileged sidecar, so a job that escapes its container lands as an
 	// unprivileged user. On its own the pod is still privileged, which
 	// rootless Docker needs to set up its namespaces; see userNamespaces.
 	// +kubebuilder:default:=false
+	// +optional
 	Rootless bool `json:"rootless"`
 
-	// UserNamespaces runs the runner pod in its own user namespace
+	// userNamespaces runs the runner pod in its own user namespace
 	// (hostUsers: false) and drops privileged mode: the pod gets an unmasked
 	// /proc, unconfined seccomp and AppArmor profiles, the SETUID and SETGID
 	// capabilities, and /dev/net/tun from the node. Requires rootless, and
@@ -50,20 +48,22 @@ type RunnerSpec struct {
 	// +optional
 	UserNamespaces bool `json:"userNamespaces,omitempty"`
 
-	// Storage sets the size of each runner's volume.
+	// storage sets the size of each runner's volume.
 	// +optional
 	Storage *RunnerStorageSpec `json:"storage,omitempty"`
 
-	// The Gitea Org to create org runners in
+	// org to register the runners in.
+	// +optional
 	Org *OrgRef `json:"org,omitempty"`
-	// the gitea instance to create global runners in
+	// instance is not read: runners are registered in org, on its Gitea.
+	// +optional
 	Instance InstanceType `json:"instance,omitempty"`
 }
 
 // RunnerStorageSpec sets the runner volume size. It can grow after creation
 // when the volume's StorageClass allows expansion; it can't shrink.
 type RunnerStorageSpec struct {
-	// Size of each runner's volume (Docker images, build caches). Defaults
+	// size of each runner's volume (Docker images, build caches). Defaults
 	// to 10Gi.
 	// +optional
 	Size *resource.Quantity `json:"size,omitempty"`
@@ -71,16 +71,17 @@ type RunnerStorageSpec struct {
 
 // RunnerStatus defines the observed state of Runner
 type RunnerStatus struct {
-	// TLS is true when the runner's Gitea instance serves TLS.
+	// tls is true when the runner's Gitea instance serves TLS.
+	// +optional
 	TLS bool `json:"tls,omitempty"`
 
-	// Provisioned is true once the runner StatefulSet has been created.
+	// provisioned is true once the runner StatefulSet has been created.
 	// It is deprecated in favour of the Ready condition: it is still set,
 	// and will be removed in a later release.
 	// +optional
 	Provisioned bool `json:"provisioned,omitempty"`
 
-	// Conditions report the runner's state. "Ready" is True once its registration token, ServiceAccount and StatefulSet are in place,
+	// conditions report the runner's state. "Ready" is True once its registration token, ServiceAccount and StatefulSet are in place,
 	// and False, with a reason, while it waits for its Gitea instance or
 	// the last attempt failed.
 	// +listType=map
@@ -98,10 +99,16 @@ type RunnerStatus struct {
 // +kubebuilder:printcolumn:name="Rootless",type="boolean",priority=1,JSONPath=".spec.rootless"
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp"
 type Runner struct {
-	metav1.TypeMeta   `json:",inline"`
+	metav1.TypeMeta `json:",inline"`
+	// metadata is the standard object metadata.
+	// +optional
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
-	Spec   RunnerSpec   `json:"spec,omitempty"`
+	// spec is the desired state of the Runner.
+	// +optional
+	Spec RunnerSpec `json:"spec,omitempty"`
+	// status is the observed state of the Runner.
+	// +optional
 	Status RunnerStatus `json:"status,omitempty"`
 }
 
@@ -111,5 +118,7 @@ type Runner struct {
 type RunnerList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`
-	Items           []Runner `json:"items"`
+	// items is the list of Runners.
+	// +required
+	Items []Runner `json:"items"`
 }

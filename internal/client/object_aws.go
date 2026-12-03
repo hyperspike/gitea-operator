@@ -485,8 +485,7 @@ func (a *AWSObjectClient) DeleteKey(userName, accessID string) error {
 		UserName:    &userName,
 		AccessKeyId: &accessID,
 	})
-	var gone *iamtypes.NoSuchEntityException
-	if errors.As(err, &gone) {
+	if _, ok := errors.AsType[*iamtypes.NoSuchEntityException](err); ok {
 		return nil
 	}
 	return err
@@ -619,8 +618,7 @@ func (a *AWSObjectClient) DeleteBucket(bucketName string) error {
 	}
 	alias := awsKeyAlias(bucketName)
 	out, err := a.kms.DescribeKey(a.ctx, &kms.DescribeKeyInput{KeyId: &alias})
-	var nf *kmstypes.NotFoundException
-	if errors.As(err, &nf) {
+	if _, ok := errors.AsType[*kmstypes.NotFoundException](err); ok {
 		return nil
 	}
 	if err != nil {

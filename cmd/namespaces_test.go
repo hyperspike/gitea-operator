@@ -2,7 +2,7 @@ package main
 
 import (
 	"reflect"
-	"sort"
+	"slices"
 	"testing"
 )
 
@@ -31,7 +31,7 @@ func TestCacheNamespaces(t *testing.T) {
 			for k := range got {
 				keys = append(keys, k)
 			}
-			sort.Strings(keys)
+			slices.Sort(keys)
 			if !reflect.DeepEqual(keys, tt.want) {
 				t.Fatalf("got %v, want %v", keys, tt.want)
 			}

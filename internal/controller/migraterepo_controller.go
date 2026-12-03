@@ -223,7 +223,7 @@ func migrateRepo(ctx context.Context, h *g.Client, owner repoOwner, repo *hyperv
 	if err != nil {
 		return res, err
 	}
-	logger.Info("migrating repo", owner.kind(), owner.name, "repo", repo.Name, "url", repo.Spec.URL)
+	logger.Info("migrating repo", "owner", owner.name, "ownerKind", owner.kind(), "repo", repo.Name, "url", repo.Spec.URL)
 	if _, _, err = h.MigrateRepo(g.MigrateRepoOption{
 		RepoName:    repo.Name,
 		RepoOwner:   owner.name,
@@ -280,7 +280,7 @@ func syncMigratedRepo(ctx context.Context, h *g.Client, owner repoOwner, repo *h
 	if opt.Description == nil && opt.Private == nil {
 		return res, nil
 	}
-	log.FromContext(ctx).Info("updating migrated repo", owner.kind(), owner.name, "repo", repo.Name)
+	log.FromContext(ctx).Info("updating migrated repo", "owner", owner.name, "ownerKind", owner.kind(), "repo", repo.Name)
 	if _, _, err := h.EditRepo(owner.name, repo.Name, opt); err != nil {
 		return res, err
 	}

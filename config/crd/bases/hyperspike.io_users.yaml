@@ -48,33 +48,51 @@ spec:
           metadata:
             type: object
           spec:
-            description: UserSpec defines the desired state of User
+            description: spec is the desired state of the User.
             properties:
               admin:
+                description: admin makes the user a site administrator.
                 type: boolean
               email:
+                description: email is the user's email address.
+                maxLength: 254
+                minLength: 3
+                pattern: ^[^@\s]+@[^@\s]+$
                 type: string
               fullName:
+                description: fullName is the user's display name.
+                maxLength: 100
                 type: string
               instance:
-                description: the gitea instance to add the user to
+                description: instance is the Gitea to create the user in.
                 properties:
                   labels:
                     additionalProperties:
                       type: string
+                    description: labels is not read.
                     type: object
                   name:
+                    description: name of the Gitea.
                     type: string
                   namespace:
+                    description: namespace of the Gitea. Defaults to the referring
+                      object's namespace.
                     type: string
                 required:
                 - name
                 type: object
               loginName:
+                description: |-
+                  loginName is the user's name at the login source. Defaults to
+                  metadata.name.
+                maxLength: 255
                 type: string
               password:
-                description: a secret reference to the secret where the password is
-                  stored
+                description: |-
+                  password is the Secret key holding the user's password, read when the
+                  account is created. If the Secret doesn't exist the operator creates it
+                  with a random password. The name defaults to "<user>-password" and the
+                  key to "password".
                 properties:
                   key:
                     description: The key of the secret to select from.  Must be a
@@ -98,27 +116,34 @@ spec:
                 x-kubernetes-map-type: atomic
               sendNotify:
                 default: false
+                description: sendNotify emails the user when the account is created.
                 type: boolean
               sourceId:
+                description: |-
+                  sourceId is the ID of the login source the user signs in with, when
+                  not the forge's own passwords.
                 format: int64
+                minimum: 0
                 type: integer
               sshkeys:
-                description: a string list of public ssh keys
+                description: sshkeys are public SSH keys added to the account.
                 items:
                   type: string
                 type: array
+                x-kubernetes-list-type: atomic
               visibility:
+                description: visibility is not read.
                 type: string
             required:
             - email
             - instance
             type: object
           status:
-            description: UserStatus defines the observed state of User
+            description: status is the observed state of the User.
             properties:
               conditions:
                 description: |-
-                  Conditions report the user's state. "Ready" is True once the account exists in the forge and matches the spec,
+                  conditions report the user's state. "Ready" is True once the account exists in the forge and matches the spec,
                   and False, with a reason, while it waits for its Gitea instance or
                   the last attempt failed.
                 items:
@@ -181,7 +206,7 @@ spec:
                 x-kubernetes-list-type: map
               provisioned:
                 description: |-
-                  Provisioned is true once the user exists in the forge.
+                  provisioned is true once the user exists in the forge.
                   It is deprecated in favour of the Ready condition: it is still set,
                   and will be removed in a later release.
                 type: boolean

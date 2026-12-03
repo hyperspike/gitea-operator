@@ -20,15 +20,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// EDIT THIS FILE!  THIS IS SCAFFOLDING FOR YOU TO OWN!
-// NOTE: json tags are required.  Any new fields you add must have json tags for the fields to be serialized.
-
 // RepoSpec defines the desired state of Repo
 type RepoSpec struct {
-	// INSERT ADDITIONAL SPEC FIELDS - desired state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
-
-	// Name is the repository's name in Gitea. It defaults to metadata.name,
+	// name is the repository's name in Gitea. It defaults to metadata.name,
 	// so metadata.name can be unique in the namespace (for example
 	// "<org>-<repo>") while repositories in different orgs share a name. It
 	// can't change after creation.
@@ -37,36 +31,51 @@ type RepoSpec struct {
 	// +optional
 	Name string `json:"name,omitempty"`
 
-	// Archived archives the repository in Gitea, making it read-only.
+	// archived archives the repository in Gitea, making it read-only.
 	// Setting it back to false unarchives it.
 	// +optional
 	Archived bool `json:"archived,omitempty"`
 
-	// a brief explanation of the repo
+	// description of the repository.
+	// +optional
 	Description string `json:"description,omitempty"`
-	// Whether the repository is private
+	// private makes the repository private.
+	// +optional
 	Private bool `json:"private,omitempty"`
-	// Issue Label set to use
+	// issue_labels is the issue label set to create the repository with.
+	// +optional
 	IssueLabels string `json:"issue_labels,omitempty"`
-	// Whether the repository should be auto-intialized?
+	// auto_init creates the repository with an initial commit.
+	// +optional
 	AutoInit bool `json:"auto_init,omitempty"`
-	// Whether the repository is template
+	// template makes the repository a template.
+	// +optional
 	Template bool `json:"template,omitempty"`
-	// Gitignores to use
+	// gitignores to use
+	// +optional
 	Gitignores string `json:"gitignores,omitempty"`
-	// License to use
+	// license to use
+	// +optional
 	License string `json:"license,omitempty"`
-	// Readme of the repository to create
+	// readme of the repository to create
+	// +optional
 	Readme string `json:"readme,omitempty"`
-	// DefaultBranch of the repository (used when initializes and in template)
+	// default_branch of the repository (used when initializes and in template)
+	// +optional
 	DefaultBranch string `json:"default_branch,omitempty"`
-	// TrustModel of the repository
+	// trust_model of the repository
+	// +optional
 	TrustModel string `json:"trust_model,omitempty"`
-	// Mirror settings
+	// push_mirror settings
+	// +optional
 	Mirror *MirrorSpec `json:"push_mirror,omitempty"`
 
+	// user owns the repository. Set user or org.
+	// +optional
 	User *UserRef `json:"user,omitempty"`
-	Org  *OrgRef  `json:"org,omitempty"`
+	// org owns the repository. Set user or org.
+	// +optional
+	Org *OrgRef `json:"org,omitempty"`
 }
 
 // MirrorSpec is a push mirror: the forge pushes the repository to
@@ -74,29 +83,35 @@ type RepoSpec struct {
 // when it is added to the spec. Removing it from the spec, or changing its
 // settings other than remote_url, leaves the forge's mirror as it is.
 type MirrorSpec struct {
-	// Enable is not read: a push mirror is set up whenever remote_url is set.
+	// enable is not read: a push mirror is set up whenever remote_url is set.
+	// +optional
 	Enable bool `json:"enable,omitempty"`
-	// Interval for mirroring the repository
+	// interval for mirroring the repository
+	// +optional
 	Interval string `json:"interval,omitempty"`
-	// Remote URL for the mirror
+	// remote_url the mirror pushes to.
+	// +optional
 	RemoteURL string `json:"remote_url,omitempty"`
-	// SyncOnCommit indicates whether to sync on every commit
+	// sync_on_commit indicates whether to sync on every commit
+	// +optional
 	SyncOnCommit bool `json:"sync_on_commit,omitempty"`
-	// UserName for authentication
+	// user_name for authentication
+	// +optional
 	UserName string `json:"user_name,omitempty"`
-	// Password for authentication
+	// password for authentication
+	// +optional
 	Password string `json:"password,omitempty"`
 }
 
 // RepoStatus defines the observed state of Repo
 type RepoStatus struct {
-	// Provisioned is true once the repository exists in the forge.
+	// provisioned is true once the repository exists in the forge.
 	// It is deprecated in favour of the Ready condition: it is still set,
 	// and will be removed in a later release.
 	// +optional
 	Provisioned bool `json:"provisioned,omitempty"`
 
-	// Conditions report the repository's state. "Ready" is True once it exists in the forge and matches the spec,
+	// conditions report the repository's state. "Ready" is True once it exists in the forge and matches the spec,
 	// and False, with a reason, while it waits for its Gitea instance or
 	// the last attempt failed.
 	// +listType=map
@@ -114,10 +129,16 @@ type RepoStatus struct {
 // +kubebuilder:printcolumn:name="Reason",type="string",priority=1,JSONPath=`.status.conditions[?(@.type=="Ready")].reason`
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp"
 type Repo struct {
-	metav1.TypeMeta   `json:",inline"`
+	metav1.TypeMeta `json:",inline"`
+	// metadata is the standard object metadata.
+	// +optional
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
-	Spec   RepoSpec   `json:"spec,omitempty"`
+	// spec is the desired state of the Repo.
+	// +optional
+	Spec RepoSpec `json:"spec,omitempty"`
+	// status is the observed state of the Repo.
+	// +optional
 	Status RepoStatus `json:"status,omitempty"`
 }
 
@@ -127,7 +148,9 @@ type Repo struct {
 type RepoList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`
-	Items           []Repo `json:"items"`
+	// items is the list of Repos.
+	// +required
+	Items []Repo `json:"items"`
 }
 
 // GiteaName is the repository's name in Gitea: spec.name, or metadata.name

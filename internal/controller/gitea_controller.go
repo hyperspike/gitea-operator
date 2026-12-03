@@ -80,7 +80,7 @@ func init() {
 func randString(n int) (string, error) {
 	const letters = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-"
 	ret := make([]byte, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		num, err := rand.Int(rand.Reader, big.NewInt(int64(len(letters))))
 		if err != nil {
 			return "", err
@@ -379,7 +379,6 @@ fi`,
 		"session":    sessionSvc(gitea, password),
 	}
 	if gitea.Spec.ObjectStorage != nil {
-		//inlineConfig["storage.object"] = storageSvc(gitea, access, secret)
 		inlineConfig["storage"] = storageSvc(gitea, access, secret)
 		inlineConfig["storage.lfs"] = storageSvc(gitea, access, secret)
 		inlineConfig["attachment"] = storageSvc(gitea, access, secret)
@@ -393,9 +392,7 @@ fi`,
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	for section, config := range mailer {
-		inlineConfig[section] = config
-	}
+	maps.Copy(inlineConfig, mailer)
 	if err := r.upsertSecret(ctx, gitea, gitea.Name+"-inline-config", inlineConfig, false); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -725,12 +722,12 @@ func (r *GiteaReconciler) upsertPG(ctx context.Context, gitea *hyperv1.Gitea) er
 			NumberOfInstances: int32(2),
 			Resources: &zalandov1.Resources{
 				ResourceRequests: zalandov1.ResourceDescription{
-					CPU:    ptrString("10m"),
-					Memory: ptrString("128Mi"),
+					CPU:    new("10m"),
+					Memory: new("128Mi"),
 				},
 				ResourceLimits: zalandov1.ResourceDescription{
-					CPU:    ptrString("1500m"),
-					Memory: ptrString("1280Mi"),
+					CPU:    new("1500m"),
+					Memory: new("1280Mi"),
 				},
 			},
 			Users: map[string]zalandov1.UserFlags{
@@ -1102,13 +1099,13 @@ func (r *GiteaReconciler) getCACertificate(ctx context.Context, gitea *hyperv1.G
 	if !good {
 		return []byte{}, nil
 	}
-	tls := &corev1.Secret{}
-	err := r.Get(ctx, types.NamespacedName{Namespace: gitea.Namespace, Name: cert.Spec.SecretName}, tls)
+	secret := &corev1.Secret{}
+	err := r.Get(ctx, types.NamespacedName{Namespace: gitea.Namespace, Name: cert.Spec.SecretName}, secret)
 	if err != nil {
 		logger.Error(err, "failed to get tls secret")
 		return []byte{}, err
 	}
-	return tls.Data["ca.crt"], nil
+	return secret.Data["ca.crt"], nil
 }
 
 func (r *GiteaReconciler) upsertCertificate(ctx context.Context, gitea *hyperv1.Gitea) error {
@@ -1327,9 +1324,7 @@ func (r *GiteaReconciler) upsertServiceMonitor(ctx context.Context, gitea *hyper
 
 	l := labels(gitea.Name)
 	l["app.kubernetes.io/component"] = Metrics
-	for k, v := range gitea.Spec.PrometheusLabels {
-		l[k] = v
-	}
+	maps.Copy(l, gitea.Spec.PrometheusLabels)
 
 	sm := &monitoringv1.ServiceMonitor{
 		ObjectMeta: metav1.ObjectMeta{
@@ -1427,9 +1422,7 @@ func (r *GiteaReconciler) upsertServiceMonitorPG(ctx context.Context, gitea *hyp
 
 	l := labels(gitea.Name)
 	l["app.kubernetes.io/component"] = Metrics
-	for k, v := range gitea.Spec.PrometheusLabels {
-		l[k] = v
-	}
+	maps.Copy(l, gitea.Spec.PrometheusLabels)
 
 	sm := &monitoringv1.ServiceMonitor{
 		ObjectMeta: metav1.ObjectMeta{
@@ -1645,14 +1638,6 @@ const dataVolume = "data"
 func ptrInt32(num int) *int32 {
 	num32 := int32(num) // #nosec G115
 	return &num32
-}
-
-func ptrBool(bol bool) *bool {
-	return &bol
-}
-
-func ptrString(str string) *string {
-	return &str
 }
 
 var ENV = map[string]string{
@@ -1946,7 +1931,7 @@ func (r *GiteaReconciler) upsertGiteaSts(ctx context.Context, gitea *hyperv1.Git
 							RunAsUser:    nonRootID(),
 							RunAsGroup:   nonRootID(),
 							FSGroup:      nonRootID(),
-							RunAsNonRoot: ptrBool(true),
+							RunAsNonRoot: new(true),
 						}, */
 					InitContainers: []corev1.Container{
 						{
@@ -2065,7 +2050,7 @@ func (r *GiteaReconciler) upsertGiteaSts(ctx context.Context, gitea *hyperv1.Git
 							},
 							SecurityContext: &corev1.SecurityContext{
 								RunAsUser:                nonRootID(),
-								AllowPrivilegeEscalation: ptrBool(false),
+								AllowPrivilegeEscalation: new(false),
 								Capabilities: &corev1.Capabilities{
 									Drop: []corev1.Capability{
 										"ALL",
@@ -2347,14 +2332,14 @@ func giteaIngress(gitea *hyperv1.Gitea) *netv1.Ingress {
 	if gitea.Spec.TLS {
 		annotations["nginx.ingress.kubernetes.io/backend-protocol"] = "HTTPS"
 	}
-	tls := []netv1.IngressTLS{{Hosts: []string{hostname}, SecretName: gitea.Name + "-ingress-tls"}}
+	ingressTLS := []netv1.IngressTLS{{Hosts: []string{hostname}, SecretName: gitea.Name + "-ingress-tls"}}
 	if className == openShiftIngressClass {
 		// Nothing creates <gitea>-ingress-tls on OpenShift, and the router
 		// skips an Ingress whose TLS Secret is missing. Without a TLS section
 		// and with an edge termination, it creates a Route served with the
 		// router's default certificate. Edge suits spec.tls false (Gitea
 		// serves HTTP); with spec.tls true, set the termination yourself.
-		tls = nil
+		ingressTLS = nil
 		if _, set := annotations[routeTerminationAnnotation]; !set && !gitea.Spec.TLS {
 			annotations[routeTerminationAnnotation] = "edge"
 		}
@@ -2371,7 +2356,7 @@ func giteaIngress(gitea *hyperv1.Gitea) *netv1.Ingress {
 			Annotations: annotations,
 		},
 		Spec: netv1.IngressSpec{
-			IngressClassName: ptrString(className),
+			IngressClassName: new(className),
 			Rules: []netv1.IngressRule{
 				{
 					Host: hostname,
@@ -2395,7 +2380,7 @@ func giteaIngress(gitea *hyperv1.Gitea) *netv1.Ingress {
 					},
 				},
 			},
-			TLS: tls,
+			TLS: ingressTLS,
 		},
 	}
 }

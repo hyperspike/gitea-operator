@@ -1,32 +1,28 @@
 # Adds namespace to all resources.
 namespace: gitea-operator-system
 
-# Value of this field is prepended to the
-# names of all resources, e.g. a deployment named
-# "wordpress" becomes "alices-wordpress".
-# Note that it should also match with the prefix (text before '-') of the namespace
-# field above.
+# Prepended to the names of all resources. It should match the namespace's
+# prefix (the text before '-') above.
 namePrefix: gitea-operator-
-
-# Labels to add to all resources and selectors.
-#labels:
-#- includeSelectors: true
-#  pairs:
-#    someName: someValue
 
 resources:
 - ../crd
 - ../rbac
 - ../manager
-# [WEBHOOK] To enable webhook, uncomment all the sections with [WEBHOOK] prefix including the one in
-# crd/kustomization.yaml
-#- ../webhook
-# [CERTMANAGER] To enable cert-manager, uncomment all sections with 'CERTMANAGER'. 'WEBHOOK' components are required.
-#- ../certmanager
-# [PROMETHEUS] To enable prometheus monitor, uncomment all sections with 'PROMETHEUS'.
-#- ../prometheus
 # [METRICS] The controller manager metrics service.
 - metrics_service.yaml
+# [NETWORK-POLICY] Lets only namespaces labelled metrics=enabled reach the
+# manager, and only on the metrics port. Label the namespace your scraper runs
+# in before enabling it, or scrapes from it stop.
+#- ../network-policy
+# [PROMETHEUS] A ServiceMonitor for the manager's metrics. Needs the
+# Prometheus operator; bind the metrics-reader ClusterRole to Prometheus.
+#- ../prometheus
+# [CERTMANAGER] A cert-manager certificate for the metrics endpoint, instead
+# of a self-signed one. Needs cert-manager; also uncomment the [CERTMANAGER]
+# patch and replacements below, and, with [PROMETHEUS], the TLS patch in
+# config/prometheus/kustomization.yaml.
+#- ../certmanager
 
 patches:
 # [METRICS] Serves the metrics endpoint on :8443 over HTTPS, to callers allowed
@@ -35,112 +31,69 @@ patches:
 - path: manager_metrics_patch.yaml
   target:
     kind: Deployment
+# [CERTMANAGER] Serves metrics with the certificate from config/certmanager.
+#- path: cert_metrics_manager_patch.yaml
+#  target:
+#    kind: Deployment
 
-# [WEBHOOK] To enable webhook, uncomment all the sections with [WEBHOOK] prefix including the one in
-# crd/kustomization.yaml
-#- path: manager_webhook_patch.yaml
-
-# [CERTMANAGER] To enable cert-manager, uncomment all sections with 'CERTMANAGER'.
-# Uncomment 'CERTMANAGER' sections in crd/kustomization.yaml to enable the CA injection in the admission webhooks.
-# 'CERTMANAGER' needs to be enabled to use ca injection
-#- path: webhookcainjection_patch.yaml
-
-# [CERTMANAGER] To enable cert-manager, uncomment all sections with 'CERTMANAGER' prefix.
-# Uncomment the following replacements to add the cert-manager CA injection annotations
+# [CERTMANAGER] Fills in the metrics certificate's DNS names, and the name
+# the ServiceMonitor verifies, from the metrics Service's name and namespace.
 #replacements:
-#  - source: # Add cert-manager annotation to ValidatingWebhookConfiguration, MutatingWebhookConfiguration and CRDs
+#- source:
+#    kind: Service
+#    version: v1
+#    name: controller-manager-metrics-service
+#    fieldPath: metadata.name
+#  targets:
+#  - select:
 #      kind: Certificate
 #      group: cert-manager.io
 #      version: v1
-#      name: serving-cert # this name should match the one in certificate.yaml
-#      fieldPath: .metadata.namespace # namespace of the certificate CR
-#    targets:
-#      - select:
-#          kind: ValidatingWebhookConfiguration
-#        fieldPaths:
-#          - .metadata.annotations.[cert-manager.io/inject-ca-from]
-#        options:
-#          delimiter: '/'
-#          index: 0
-#          create: true
-#      - select:
-#          kind: MutatingWebhookConfiguration
-#        fieldPaths:
-#          - .metadata.annotations.[cert-manager.io/inject-ca-from]
-#        options:
-#          delimiter: '/'
-#          index: 0
-#          create: true
-#      - select:
-#          kind: CustomResourceDefinition
-#        fieldPaths:
-#          - .metadata.annotations.[cert-manager.io/inject-ca-from]
-#        options:
-#          delimiter: '/'
-#          index: 0
-#          create: true
-#  - source:
+#      name: metrics-certs
+#    fieldPaths:
+#    - spec.dnsNames.0
+#    - spec.dnsNames.1
+#    options:
+#      delimiter: '.'
+#      index: 0
+#      create: true
+#  - select:
+#      kind: ServiceMonitor
+#      group: monitoring.coreos.com
+#      version: v1
+#      name: controller-manager-metrics-monitor
+#    fieldPaths:
+#    - spec.endpoints.0.tlsConfig.serverName
+#    options:
+#      delimiter: '.'
+#      index: 0
+#      create: true
+#- source:
+#    kind: Service
+#    version: v1
+#    name: controller-manager-metrics-service
+#    fieldPath: metadata.namespace
+#  targets:
+#  - select:
 #      kind: Certificate
 #      group: cert-manager.io
 #      version: v1
-#      name: serving-cert # this name should match the one in certificate.yaml
-#      fieldPath: .metadata.name
-#    targets:
-#      - select:
-#          kind: ValidatingWebhookConfiguration
-#        fieldPaths:
-#          - .metadata.annotations.[cert-manager.io/inject-ca-from]
-#        options:
-#          delimiter: '/'
-#          index: 1
-#          create: true
-#      - select:
-#          kind: MutatingWebhookConfiguration
-#        fieldPaths:
-#          - .metadata.annotations.[cert-manager.io/inject-ca-from]
-#        options:
-#          delimiter: '/'
-#          index: 1
-#          create: true
-#      - select:
-#          kind: CustomResourceDefinition
-#        fieldPaths:
-#          - .metadata.annotations.[cert-manager.io/inject-ca-from]
-#        options:
-#          delimiter: '/'
-#          index: 1
-#          create: true
-#  - source: # Add cert-manager annotation to the webhook Service
-#      kind: Service
+#      name: metrics-certs
+#    fieldPaths:
+#    - spec.dnsNames.0
+#    - spec.dnsNames.1
+#    options:
+#      delimiter: '.'
+#      index: 1
+#      create: true
+#  - select:
+#      kind: ServiceMonitor
+#      group: monitoring.coreos.com
 #      version: v1
-#      name: webhook-service
-#      fieldPath: .metadata.name # namespace of the service
-#    targets:
-#      - select:
-#          kind: Certificate
-#          group: cert-manager.io
-#          version: v1
-#        fieldPaths:
-#          - .spec.dnsNames.0
-#          - .spec.dnsNames.1
-#        options:
-#          delimiter: '.'
-#          index: 0
-#          create: true
-#  - source:
-#      kind: Service
-#      version: v1
-#      name: webhook-service
-#      fieldPath: .metadata.namespace # namespace of the service
-#    targets:
-#      - select:
-#          kind: Certificate
-#          group: cert-manager.io
-#          version: v1
-#        fieldPaths:
-#          - .spec.dnsNames.0
-#          - .spec.dnsNames.1
-#        options:
-#          delimiter: '.'
-#          index: 1
-#          create: true
+#      name: controller-manager-metrics-monitor
+#    fieldPaths:
+#    - spec.endpoints.0.tlsConfig.serverName
+#    options:
+#      delimiter: '.'
+#      index: 1
+#      create: true

@@ -110,8 +110,7 @@ func (a *AWSObjectClient) deletePolicy(who Principal, rolePolicy, userPolicy str
 		_, err := a.iam.DeleteRolePolicy(a.ctx, &iam.DeleteRolePolicyInput{
 			RoleName: &who.Role, PolicyName: aws.String(rolePolicy),
 		})
-		var missing *iamtypes.NoSuchEntityException
-		if errors.As(err, &missing) {
+		if _, ok := errors.AsType[*iamtypes.NoSuchEntityException](err); ok {
 			return nil
 		}
 		return err

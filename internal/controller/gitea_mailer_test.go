@@ -27,7 +27,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
-	"k8s.io/utils/ptr"
 
 	hyperspikeiov1 "hyperspike.io/gitea-operator/api/v1"
 )
@@ -70,7 +69,7 @@ FORCE_TRUST_SERVER_CERT=true`))
 
 		It("enables mail notifications unless turned off", func() {
 			Expect(serviceSvc(&hyperspikeiov1.SMTPSpec{})).To(Equal("ENABLE_NOTIFY_MAIL=true"))
-			Expect(serviceSvc(&hyperspikeiov1.SMTPSpec{NotifyMail: ptr.To(false)})).To(Equal("ENABLE_NOTIFY_MAIL=false"))
+			Expect(serviceSvc(&hyperspikeiov1.SMTPSpec{NotifyMail: new(false)})).To(Equal("ENABLE_NOTIFY_MAIL=false"))
 		})
 
 		DescribeTable("rejects values the config format can't hold",
