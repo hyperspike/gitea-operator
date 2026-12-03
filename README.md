@@ -80,6 +80,7 @@ spec:
   certIssuer: letsencrypt-prod
   ingress:
     host: git.example.com
+    certificate: {}  # issue the public certificate from certIssuer
 ```
 
 Setting `spec.image` to a Forgejo image (e.g. `codeberg.org/forgejo/forgejo:17.0.2`)

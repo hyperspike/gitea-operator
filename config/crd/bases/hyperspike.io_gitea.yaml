@@ -1591,6 +1591,27 @@ spec:
                       type: string
                     description: annotations added to the Ingress.
                     type: object
+                  certificate:
+                    description: |-
+                      certificate requests a cert-manager Certificate for host into the
+                      Secret <name>-ingress-tls, which the Ingress serves. Unset, that Secret
+                      is yours to provide, for example through cert-manager's ingress-shim
+                      annotations. Not used with className openshift-default, whose router
+                      serves its own certificate.
+                    properties:
+                      issuer:
+                        description: |-
+                          issuer is the name of the cert-manager Issuer or ClusterIssuer.
+                          Defaults to spec.certIssuer.
+                        type: string
+                      issuerKind:
+                        description: issuerKind is ClusterIssuer or Issuer. Defaults
+                          to spec.certIssuerType.
+                        enum:
+                        - ClusterIssuer
+                        - Issuer
+                        type: string
+                    type: object
                   className:
                     description: |-
                       className is the IngressClass that serves the Ingress. Defaults to
@@ -2921,10 +2942,15 @@ spec:
             x-kubernetes-validations:
             - message: ingress and gateway are mutually exclusive
               rule: '!has(self.gateway) || !has(self.ingress) || (!has(self.ingress.host)
-                && !has(self.ingress.className) && !has(self.ingress.annotations))'
+                && !has(self.ingress.className) && !has(self.ingress.annotations)
+                && !has(self.ingress.certificate))'
             - message: gateway.certificate needs an issuer, or spec.certIssuer to
                 default to
               rule: '!has(self.gateway) || !has(self.gateway.certificate) || has(self.gateway.certificate.issuer)
+                || has(self.certIssuer)'
+            - message: ingress.certificate needs an issuer, or spec.certIssuer to
+                default to
+              rule: '!has(self.ingress) || !has(self.ingress.certificate) || has(self.ingress.certificate.issuer)
                 || has(self.certIssuer)'
             - message: backup needs objectStorage of type s3, gcs or azure
               rule: '!has(self.backup) || (has(self.objectStorage) && has(self.objectStorage.type)

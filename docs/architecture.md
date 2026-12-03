@@ -57,6 +57,7 @@ For a `Gitea` named `<name>`, in its namespace:
 | Postgres cluster (`Cluster`) | `<name>-db` | `postgres.provider: cnpg` |
 | Valkey | `<name>-valkey` | `valkey: true` |
 | Ingress, serving TLS from the Secret `<name>-ingress-tls` | `<name>` | unless `gateway` is set |
+| Certificate for the Ingress | `<name>-ingress-tls` | `ingress.certificate` |
 | HTTPRoute | `<name>` | `gateway` |
 | TCPRoute | `<name>-ssh` | `gateway.ssh.enabled` |
 | BackendTLSPolicy, and ConfigMap with the issuer's CA | `<name>`, `<name>-gateway-ca` | `gateway` and `tls: true` |

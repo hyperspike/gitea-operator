@@ -52,13 +52,13 @@ var _ = Describe("Gitea Gateway API TLS", func() {
 		It("defaults the issuer to spec.certIssuer", func() {
 			g := withGateway("gw")
 			g.Spec.CertIssuer = "internal-ca"
-			g.Spec.Gateway.Certificate = &hyperspikeiov1.GatewayCertificateSpec{}
+			g.Spec.Gateway.Certificate = &hyperspikeiov1.CertificateIssuerSpec{}
 			spec := giteaGatewayCertificateSpec(g)
 			Expect(spec.SecretName).To(Equal("gw-gateway-tls"))
 			Expect(spec.DNSNames).To(ConsistOf(testGatewayHost))
 			Expect(spec.IssuerRef).To(Equal(cmetav1.IssuerReference{Name: "internal-ca", Kind: "ClusterIssuer"}))
 
-			g.Spec.Gateway.Certificate = &hyperspikeiov1.GatewayCertificateSpec{Issuer: "letsencrypt", IssuerKind: "Issuer"}
+			g.Spec.Gateway.Certificate = &hyperspikeiov1.CertificateIssuerSpec{Issuer: "letsencrypt", IssuerKind: "Issuer"}
 			Expect(giteaGatewayCertificateSpec(g).IssuerRef).To(Equal(cmetav1.IssuerReference{Name: "letsencrypt", Kind: "Issuer"}))
 		})
 
@@ -80,7 +80,7 @@ var _ = Describe("Gitea Gateway API TLS", func() {
 
 		It("needs an issuer", func() {
 			g := withGateway("gw-noissuer")
-			g.Spec.Gateway.Certificate = &hyperspikeiov1.GatewayCertificateSpec{}
+			g.Spec.Gateway.Certificate = &hyperspikeiov1.CertificateIssuerSpec{}
 			err := k8sClient.Create(ctx, g)
 			Expect(apierrors.IsInvalid(err)).To(BeTrue(), "%v", err)
 			Expect(err.Error()).To(ContainSubstring("needs an issuer"))
@@ -191,7 +191,7 @@ var _ = Describe("Gitea Gateway API TLS", func() {
 
 		It("requests the listener certificate and grants it to the Gateway's namespace", func() {
 			update(func(g *hyperspikeiov1.Gitea) {
-				g.Spec.Gateway.Certificate = &hyperspikeiov1.GatewayCertificateSpec{Issuer: "letsencrypt"}
+				g.Spec.Gateway.Certificate = &hyperspikeiov1.CertificateIssuerSpec{Issuer: "letsencrypt"}
 			})
 			Expect(r.upsertGateway(ctx, gitea)).To(Succeed())
 

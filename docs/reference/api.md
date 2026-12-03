@@ -354,6 +354,27 @@ _Appears in:_
 | `protectedFilePatterns` _string_ | protectedFilePatterns are semicolon-separated globs of files that<br />can't be changed by a push, even when pushing is allowed. |  | MaxLength: 1024 <br />Optional: \{\} <br /> |
 
 
+#### CertificateIssuerSpec
+
+
+
+CertificateIssuerSpec selects the cert-manager issuer of the public
+certificate for spec.ingress or the Gateway listener. It is usually a
+public issuer such as ACME, unlike spec.certIssuer, which signs Gitea's
+in-cluster certificate.
+
+
+
+_Appears in:_
+- [GatewaySpec](#gatewayspec)
+- [IngressSpec](#ingressspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `issuer` _string_ | issuer is the name of the cert-manager Issuer or ClusterIssuer.<br />Defaults to spec.certIssuer. |  | Optional: \{\} <br /> |
+| `issuerKind` _string_ | issuerKind is ClusterIssuer or Issuer. Defaults to spec.certIssuerType. |  | Enum: [ClusterIssuer Issuer] <br />Optional: \{\} <br /> |
+
+
 #### ConfigFromSource
 
 
@@ -408,25 +429,6 @@ _Appears in:_
 | `publicKeySecretRef` _[SecretKeySelector](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#secretkeyselector-v1-core)_ | publicKeySecretRef is the key of a Secret, in the same namespace,<br />holding the public key, such as one written next to its private key. |  | Optional: \{\} <br /> |
 
 
-#### GatewayCertificateSpec
-
-
-
-GatewayCertificateSpec selects the cert-manager issuer of the Gateway
-listener's certificate. It is usually a public issuer such as ACME, unlike
-spec.certIssuer, which signs Gitea's in-cluster certificate.
-
-
-
-_Appears in:_
-- [GatewaySpec](#gatewayspec)
-
-| Field | Description | Default | Validation |
-| --- | --- | --- | --- |
-| `issuer` _string_ | issuer is the name of the cert-manager Issuer or ClusterIssuer.<br />Defaults to spec.certIssuer. |  | Optional: \{\} <br /> |
-| `issuerKind` _string_ | issuerKind is ClusterIssuer or Issuer. Defaults to spec.certIssuerType. |  | Enum: [ClusterIssuer Issuer] <br />Optional: \{\} <br /> |
-
-
 #### GatewaySSHSpec
 
 
@@ -468,7 +470,7 @@ _Appears in:_
 | `parentRefs` _ParentReference array_ | parentRefs are the Gateways, or Gateway listeners (sectionName), the<br />HTTPRoute attaches to. A Gateway in another namespace must allow<br />routes from this one in its listener's allowedRoutes. |  | MaxItems: 32 <br />MinItems: 1 <br />Required: \{\} <br /> |
 | `host` _string_ | host is the external hostname of the instance. It sets the HTTPRoute's<br />hostname and Gitea's ROOT_URL, DOMAIN and (unless sshHostname is set)<br />SSH_DOMAIN. |  | MinLength: 1 <br />Required: \{\} <br /> |
 | `annotations` _object (keys:string, values:string)_ | annotations added to the routes. |  | Optional: \{\} <br /> |
-| `certificate` _[GatewayCertificateSpec](#gatewaycertificatespec)_ | certificate requests a cert-manager Certificate for host, stored in the<br />Secret <name>-gateway-tls in this namespace. Reference that Secret from<br />the Gateways' HTTPS listener (certificateRefs); for Gateways in other<br />namespaces the operator creates a ReferenceGrant allowing it. Unset,<br />the listener's certificate is the Gateway owner's to provide. |  | Optional: \{\} <br /> |
+| `certificate` _[CertificateIssuerSpec](#certificateissuerspec)_ | certificate requests a cert-manager Certificate for host, stored in the<br />Secret <name>-gateway-tls in this namespace. Reference that Secret from<br />the Gateways' HTTPS listener (certificateRefs); for Gateways in other<br />namespaces the operator creates a ReferenceGrant allowing it. Unset,<br />the listener's certificate is the Gateway owner's to provide. |  | Optional: \{\} <br /> |
 | `ssh` _[GatewaySSHSpec](#gatewaysshspec)_ | ssh exposes git-over-SSH through a TCPRoute, an alternative to<br />externalSSH. It needs the TCPRoute CRD (standard channel from Gateway<br />API v1.5, experimental before) and a TCP listener on the Gateways. |  | Optional: \{\} <br /> |
 
 
@@ -681,6 +683,7 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `host` _string_ | host is the instance's external hostname. |  | Optional: \{\} <br /> |
 | `annotations` _object (keys:string, values:string)_ | annotations added to the Ingress. |  | Optional: \{\} <br /> |
+| `certificate` _[CertificateIssuerSpec](#certificateissuerspec)_ | certificate requests a cert-manager Certificate for host into the<br />Secret <name>-ingress-tls, which the Ingress serves. Unset, that Secret<br />is yours to provide, for example through cert-manager's ingress-shim<br />annotations. Not used with className openshift-default, whose router<br />serves its own certificate. |  | Optional: \{\} <br /> |
 | `className` _string_ | className is the IngressClass that serves the Ingress. Defaults to<br />"nginx". With "openshift-default", the OpenShift router serves it as<br />an edge Route with the router's default certificate: the TLS section<br />is left out, and when spec.tls is false the<br />route.openshift.io/termination: edge annotation is added (set that<br />annotation yourself to choose another termination). |  | Optional: \{\} <br /> |
 
 

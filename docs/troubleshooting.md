@@ -66,9 +66,10 @@ doesn't match; anvil only takes `Auth`s for its own instance and namespace.
 must talk HTTPS to it. ingress-nginx is configured automatically; other
 controllers need their annotation in `spec.ingress.annotations`.
 
-**Ingress has no certificate.** The operator doesn't issue the public
-certificate for an Ingress. Add `cert-manager.io/cluster-issuer` to
-`spec.ingress.annotations`, or create the Secret `<name>-ingress-tls`.
+**Ingress serves the controller's default certificate.** Nothing has
+written the Secret `<name>-ingress-tls`. Set `spec.ingress.certificate`, or
+provide the Secret yourself. With `certificate` set, check the Certificate
+`<name>-ingress-tls` with `kubectl describe certificate`.
 
 **`GatewayAPIMissing`.** Install the Gateway API CRDs; for `ssh`, the
 TCPRoute CRD too (experimental channel before v1.5).

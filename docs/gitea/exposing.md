@@ -16,16 +16,19 @@ spec:
   ingress:
     host: git.example.com
     className: nginx            # default
+    certificate:                # issue the public certificate
+      issuer: letsencrypt-prod  # defaults to spec.certIssuer
+      # issuerKind: ClusterIssuer
     annotations:
-      cert-manager.io/cluster-issuer: letsencrypt-prod
       nginx.ingress.kubernetes.io/proxy-body-size: "0"   # large pushes and LFS
 ```
 
 The Ingress `<name>` serves `host` with TLS from the Secret
-`<name>-ingress-tls`. The operator doesn't create that Secret: annotate the
-Ingress for cert-manager's ingress-shim, as above, or create it yourself.
-Annotations you add with `kubectl` are kept; the ones in the spec are
-applied on top.
+`<name>-ingress-tls`. With `certificate`, the operator has cert-manager issue
+it; without, the Secret is yours to provide, by creating it or through
+cert-manager's ingress-shim annotations (`cert-manager.io/cluster-issuer`).
+Use one or the other: both would write the same Certificate. Annotations you
+add with `kubectl` are kept; the ones in the spec are applied on top.
 
 With `spec.tls`, Gitea serves HTTPS on its Service too, and the operator adds
 `nginx.ingress.kubernetes.io/backend-protocol: HTTPS`. Other ingress

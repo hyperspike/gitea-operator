@@ -25,8 +25,9 @@ import (
 )
 
 // GiteaSpec is the desired state of a Gitea or Forgejo instance.
-// +kubebuilder:validation:XValidation:rule="!has(self.gateway) || !has(self.ingress) || (!has(self.ingress.host) && !has(self.ingress.className) && !has(self.ingress.annotations))",message="ingress and gateway are mutually exclusive"
+// +kubebuilder:validation:XValidation:rule="!has(self.gateway) || !has(self.ingress) || (!has(self.ingress.host) && !has(self.ingress.className) && !has(self.ingress.annotations) && !has(self.ingress.certificate))",message="ingress and gateway are mutually exclusive"
 // +kubebuilder:validation:XValidation:rule="!has(self.gateway) || !has(self.gateway.certificate) || has(self.gateway.certificate.issuer) || has(self.certIssuer)",message="gateway.certificate needs an issuer, or spec.certIssuer to default to"
+// +kubebuilder:validation:XValidation:rule="!has(self.ingress) || !has(self.ingress.certificate) || has(self.ingress.certificate.issuer) || has(self.certIssuer)",message="ingress.certificate needs an issuer, or spec.certIssuer to default to"
 // +kubebuilder:validation:XValidation:rule="!has(self.backup) || (has(self.objectStorage) && has(self.objectStorage.type) && self.objectStorage.type in ['s3', 'gcs', 'azure'])",message="backup needs objectStorage of type s3, gcs or azure"
 // +kubebuilder:validation:XValidation:rule="!has(self.restore) || (has(self.objectStorage) && has(self.objectStorage.type) && self.objectStorage.type in ['s3', 'gcs', 'azure'])",message="restore needs objectStorage of type s3, gcs or azure"
 // +kubebuilder:validation:XValidation:rule="!has(self.restore) || !has(self.restore.source) || (has(self.objectStorage) && self.restore.source.type == self.objectStorage.type)",message="restore.source must be in the instance's objectStorage type"
@@ -659,7 +660,7 @@ type GatewaySpec struct {
 	// namespaces the operator creates a ReferenceGrant allowing it. Unset,
 	// the listener's certificate is the Gateway owner's to provide.
 	// +optional
-	Certificate *GatewayCertificateSpec `json:"certificate,omitempty"`
+	Certificate *CertificateIssuerSpec `json:"certificate,omitempty"`
 
 	// ssh exposes git-over-SSH through a TCPRoute, an alternative to
 	// externalSSH. It needs the TCPRoute CRD (standard channel from Gateway
@@ -668,10 +669,11 @@ type GatewaySpec struct {
 	SSH *GatewaySSHSpec `json:"ssh,omitempty"`
 }
 
-// GatewayCertificateSpec selects the cert-manager issuer of the Gateway
-// listener's certificate. It is usually a public issuer such as ACME, unlike
-// spec.certIssuer, which signs Gitea's in-cluster certificate.
-type GatewayCertificateSpec struct {
+// CertificateIssuerSpec selects the cert-manager issuer of the public
+// certificate for spec.ingress or the Gateway listener. It is usually a
+// public issuer such as ACME, unlike spec.certIssuer, which signs Gitea's
+// in-cluster certificate.
+type CertificateIssuerSpec struct {
 	// issuer is the name of the cert-manager Issuer or ClusterIssuer.
 	// Defaults to spec.certIssuer.
 	// +optional
@@ -713,6 +715,14 @@ type IngressSpec struct {
 	// annotations added to the Ingress.
 	// +optional
 	Annotations map[string]string `json:"annotations,omitempty"`
+
+	// certificate requests a cert-manager Certificate for host into the
+	// Secret <name>-ingress-tls, which the Ingress serves. Unset, that Secret
+	// is yours to provide, for example through cert-manager's ingress-shim
+	// annotations. Not used with className openshift-default, whose router
+	// serves its own certificate.
+	// +optional
+	Certificate *CertificateIssuerSpec `json:"certificate,omitempty"`
 
 	// className is the IngressClass that serves the Ingress. Defaults to
 	// "nginx". With "openshift-default", the OpenShift router serves it as

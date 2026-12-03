@@ -421,6 +421,9 @@ func (r *GiteaReconciler) reconcileGitea(ctx context.Context, gitea *hyperv1.Git
 	if err := r.upsertPDB(ctx, gitea); err != nil {
 		return ctrl.Result{}, err
 	}
+	if err := r.reconcileIngressCertificate(ctx, gitea); err != nil {
+		return ctrl.Result{}, err
+	}
 	if err := r.upsertGiteaIngress(ctx, gitea); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -2286,7 +2289,7 @@ func giteaIngress(gitea *hyperv1.Gitea) *netv1.Ingress {
 	if gitea.Spec.TLS {
 		annotations["nginx.ingress.kubernetes.io/backend-protocol"] = "HTTPS"
 	}
-	ingressTLS := []netv1.IngressTLS{{Hosts: []string{hostname}, SecretName: gitea.Name + "-ingress-tls"}}
+	ingressTLS := []netv1.IngressTLS{{Hosts: []string{hostname}, SecretName: ingressCertName(gitea)}}
 	if className == openShiftIngressClass {
 		// Nothing creates <gitea>-ingress-tls on OpenShift, and the router
 		// skips an Ingress whose TLS Secret is missing. Without a TLS section
@@ -2386,6 +2389,36 @@ func (r *GiteaReconciler) upsertGiteaIngress(ctx context.Context, gitea *hyperv1
 	r.Recorder.Eventf(gitea, nil, corev1.EventTypeNormal, "Updated",
 		"IngressUpdate", "Ingress %s updated", gitea.Name)
 	return nil
+}
+
+// ingressCertName names the Secret the Ingress serves TLS from, and the
+// Certificate spec.ingress.certificate writes it with.
+func ingressCertName(gitea *hyperv1.Gitea) string {
+	return gitea.Name + "-ingress-tls"
+}
+
+// reconcileIngressCertificate requests the Ingress's Certificate with
+// spec.ingress.certificate, and deletes the one it requested otherwise. A
+// Certificate cert-manager's ingress-shim made from the Ingress's
+// annotations is the Ingress's, not the Gitea's, so it's left alone.
+func (r *GiteaReconciler) reconcileIngressCertificate(ctx context.Context, gitea *hyperv1.Gitea) error {
+	cert := &certv1.Certificate{ObjectMeta: metav1.ObjectMeta{Name: ingressCertName(gitea), Namespace: gitea.Namespace}}
+	c := gitea.Spec.Ingress.Certificate
+	if gitea.Spec.Gateway != nil || c == nil || gitea.Spec.Ingress.ClassName == openShiftIngressClass {
+		return r.deleteControlled(ctx, gitea, cert, "Certificate")
+	}
+	host := gitea.Spec.Ingress.Host
+	if host == "" {
+		host = externalHost(gitea)
+	}
+	spec := publicCertificateSpec(gitea, c, host, ingressCertName(gitea))
+	err := r.upsertOwned(ctx, gitea, cert, "Certificate", nil, func() { cert.Spec = spec })
+	if meta.IsNoMatchError(err) {
+		r.Recorder.Eventf(gitea, nil, corev1.EventTypeWarning, "CertManagerMissing", "Reconcile",
+			"spec.ingress.certificate is set but cert-manager's Certificate CRD is not installed")
+		return nil
+	}
+	return err
 }
 
 // deleteGiteaIngress deletes the Ingress the operator created, if any.
