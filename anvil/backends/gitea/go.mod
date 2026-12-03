@@ -5,7 +5,7 @@ go 1.27.4
 require (
 	gitea.dev v1.27.3
 	hyperspike.io/gitea-operator/anvil v0.0.0
-	xorm.io/xorm v1.3.11
+	xorm.io/xorm v1.4.3
 )
 
 require (
