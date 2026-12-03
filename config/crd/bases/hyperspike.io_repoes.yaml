@@ -443,7 +443,7 @@ spec:
                     type: string
                   password:
                     description: |-
-                      password, or token, to authenticate to remote_url with. It is stored
+                      password to authenticate to remote_url with, or a token. It is stored
                       in the Repo.
                     type: string
                   remote_url:

@@ -92,7 +92,7 @@ var _ = Describe("User SSH keys", func() {
 	It("reports a key the forge refuses", func() {
 		f := newFakeGitea(map[string]fakeResponse{
 			listKeys: {http.StatusOK, []*g.PublicKey{}},
-			addKey:   {http.StatusUnprocessableEntity, map[string]string{"message": "invalid key"}},
+			addKey:   {http.StatusUnprocessableEntity, nil},
 		})
 		defer f.Close()
 

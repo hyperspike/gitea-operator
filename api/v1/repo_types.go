@@ -173,7 +173,7 @@ type MirrorSpec struct {
 	// user_name to authenticate to remote_url with.
 	// +optional
 	UserName string `json:"user_name,omitempty"`
-	// password, or token, to authenticate to remote_url with. It is stored
+	// password to authenticate to remote_url with, or a token. It is stored
 	// in the Repo.
 	// +optional
 	Password string `json:"password,omitempty"`

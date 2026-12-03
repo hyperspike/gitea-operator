@@ -45,8 +45,8 @@ var _ = Describe("Ingress certificate", func() {
 		newGitea(ctx, name)
 		gitea = &hyperspikeiov1.Gitea{}
 		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: name, Namespace: DEFAULT}, gitea)).To(Succeed())
-		gitea.Spec.Ingress.Host = "git.example.com"
-		gitea.Spec.CertIssuer = "letsencrypt"
+		gitea.Spec.Ingress.Host = "forge.example.org"
+		gitea.Spec.CertIssuer = "acme-issuer"
 	})
 	AfterEach(func() {
 		cleanup(ctx, &certv1.Certificate{ObjectMeta: metav1.ObjectMeta{Name: certKey.Name, Namespace: DEFAULT}})
@@ -60,14 +60,14 @@ var _ = Describe("Ingress certificate", func() {
 		cert := &certv1.Certificate{}
 		Expect(k8sClient.Get(ctx, certKey, cert)).To(Succeed())
 		Expect(cert.Spec.SecretName).To(Equal(name + "-ingress-tls"))
-		Expect(cert.Spec.DNSNames).To(Equal([]string{"git.example.com"}))
-		Expect(cert.Spec.IssuerRef).To(Equal(cmetav1.IssuerReference{Name: "letsencrypt", Kind: "ClusterIssuer"}))
+		Expect(cert.Spec.DNSNames).To(Equal([]string{"forge.example.org"}))
+		Expect(cert.Spec.IssuerRef).To(Equal(cmetav1.IssuerReference{Name: "acme-issuer", Kind: "ClusterIssuer"}))
 		Expect(metav1.IsControlledBy(cert, gitea)).To(BeTrue())
 		Expect(giteaIngress(gitea).Spec.TLS[0].SecretName).To(Equal(cert.Spec.SecretName))
 	})
 
 	It("deletes its Certificate when certificate is unset, but not one it didn't make", func() {
-		gitea.Spec.Ingress.Certificate = &hyperspikeiov1.CertificateIssuerSpec{Issuer: "other", IssuerKind: "Issuer"}
+		gitea.Spec.Ingress.Certificate = &hyperspikeiov1.CertificateIssuerSpec{Issuer: "alt-issuer", IssuerKind: "Issuer"}
 		Expect(r.reconcileIngressCertificate(ctx, gitea)).To(Succeed())
 		gitea.Spec.Ingress.Certificate = nil
 		Expect(r.reconcileIngressCertificate(ctx, gitea)).To(Succeed())
@@ -77,8 +77,8 @@ var _ = Describe("Ingress certificate", func() {
 		// One cert-manager's ingress-shim made isn't the Gitea's.
 		shim := &certv1.Certificate{
 			ObjectMeta: metav1.ObjectMeta{Name: certKey.Name, Namespace: DEFAULT},
-			Spec: certv1.CertificateSpec{SecretName: certKey.Name, DNSNames: []string{"git.example.com"},
-				IssuerRef: cmetav1.IssuerReference{Name: "letsencrypt"}},
+			Spec: certv1.CertificateSpec{SecretName: certKey.Name, DNSNames: []string{"forge.example.org"},
+				IssuerRef: cmetav1.IssuerReference{Name: "acme-issuer"}},
 		}
 		Expect(k8sClient.Create(ctx, shim)).To(Succeed())
 		Expect(r.reconcileIngressCertificate(ctx, gitea)).To(Succeed())
@@ -90,10 +90,10 @@ var _ = Describe("status.host", func() {
 	It("reports the Gateway's or the Ingress's host", func() {
 		g := &hyperspikeiov1.Gitea{}
 		Expect(statusHost(g)).To(BeEmpty())
-		g.Spec.Ingress.Host = "git.example.com"
-		Expect(statusHost(g)).To(Equal("git.example.com"))
+		g.Spec.Ingress.Host = "forge.example.org"
+		Expect(statusHost(g)).To(Equal("forge.example.org"))
 		g.Spec.Ingress = hyperspikeiov1.IngressSpec{}
-		g.Spec.Gateway = &hyperspikeiov1.GatewaySpec{Host: "gw.example.com"}
-		Expect(statusHost(g)).To(Equal("gw.example.com"))
+		g.Spec.Gateway = &hyperspikeiov1.GatewaySpec{Host: "gw.example.org"}
+		Expect(statusHost(g)).To(Equal("gw.example.org"))
 	})
 })

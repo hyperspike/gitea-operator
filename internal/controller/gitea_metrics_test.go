@@ -74,7 +74,9 @@ var _ = Describe("Gitea metrics token", func() {
 
 	It("points the database metrics Service at the provider's pods", func() {
 		svcKey := types.NamespacedName{Name: name + "-db-metrics", Namespace: DEFAULT}
-		DeferCleanup(func() { cleanup(ctx, &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: svcKey.Name, Namespace: DEFAULT}}) })
+		DeferCleanup(func() {
+			cleanup(ctx, &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: svcKey.Name, Namespace: DEFAULT}})
+		})
 
 		Expect(r.upsertMetricsServicePG(ctx, gitea)).To(Succeed())
 		svc := &corev1.Service{}

@@ -810,7 +810,7 @@ _Appears in:_
 | `remote_url` _string_ | remote_url the mirror pushes to. |  | Optional: \{\} <br /> |
 | `sync_on_commit` _boolean_ | sync_on_commit also pushes after every commit. |  | Optional: \{\} <br /> |
 | `user_name` _string_ | user_name to authenticate to remote_url with. |  | Optional: \{\} <br /> |
-| `password` _string_ | password, or token, to authenticate to remote_url with. It is stored<br />in the Repo. |  | Optional: \{\} <br /> |
+| `password` _string_ | password to authenticate to remote_url with, or a token. It is stored<br />in the Repo. |  | Optional: \{\} <br /> |
 
 
 #### NetworkPolicySpec
