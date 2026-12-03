@@ -1,9 +1,22 @@
 # A cert-manager certificate for the metrics endpoint, so scrapers can verify
-# it instead of skipping verification. Enable it with the [CERTMANAGER]
-# sections in config/default/kustomization.yaml.
+# it instead of skipping verification. Needs cert-manager. Uncomment it in
+# config/default/kustomization.yaml, and with config/prometheus also its TLS
+# patch; the Helm chart turns it on with certManager.enabled. The overlay
+# that uses it also needs the replacements in config/helm, which fill in the
+# DNS names once the overlay's namespace and name prefix are applied.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
 resources:
 - issuer.yaml
 - certificate-metrics.yaml
 
 configurations:
 - kustomizeconfig.yaml
+
+patches:
+# Mount the certificate and pass --metrics-cert-path.
+- path: manager_metrics_certs_patch.yaml
+  target:
+    kind: Deployment
+

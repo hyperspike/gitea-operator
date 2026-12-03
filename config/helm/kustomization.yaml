@@ -1,0 +1,78 @@
+# The input to the Helm chart (make helm-chart): config/default plus the
+# optional pieces the chart turns on and off through values. The Kubebuilder
+# Helm plugin wraps the cert-manager resources and the manager's certificate
+# mount in certManager.enabled; the chart adds its own ServiceMonitor
+# (prometheus.enabled). Keep the rest in step with config/default.
+namespace: gitea-operator-system
+namePrefix: gitea-operator-
+
+resources:
+- ../rbac
+- ../manager
+- ../network-policy
+
+components:
+- ../metrics
+- ../certmanager
+
+# Fill in the certificate's DNS names, and the name a ServiceMonitor
+# verifies, from the metrics Service's name and namespace.
+replacements:
+- source:
+    kind: Service
+    version: v1
+    name: controller-manager-metrics-service
+    fieldPath: metadata.name
+  targets:
+  - select:
+      kind: Certificate
+      group: cert-manager.io
+      version: v1
+      name: metrics-certs
+    fieldPaths:
+    - spec.dnsNames.0
+    - spec.dnsNames.1
+    options:
+      delimiter: '.'
+      index: 0
+      create: true
+  - select:
+      kind: ServiceMonitor
+      group: monitoring.coreos.com
+      version: v1
+      name: controller-manager-metrics-monitor
+    fieldPaths:
+    - spec.endpoints.0.tlsConfig.serverName
+    options:
+      delimiter: '.'
+      index: 0
+      create: true
+- source:
+    kind: Service
+    version: v1
+    name: controller-manager-metrics-service
+    fieldPath: metadata.namespace
+  targets:
+  - select:
+      kind: Certificate
+      group: cert-manager.io
+      version: v1
+      name: metrics-certs
+    fieldPaths:
+    - spec.dnsNames.0
+    - spec.dnsNames.1
+    options:
+      delimiter: '.'
+      index: 1
+      create: true
+  - select:
+      kind: ServiceMonitor
+      group: monitoring.coreos.com
+      version: v1
+      name: controller-manager-metrics-monitor
+    fieldPaths:
+    - spec.endpoints.0.tlsConfig.serverName
+    options:
+      delimiter: '.'
+      index: 1
+      create: true

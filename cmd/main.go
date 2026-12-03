@@ -29,7 +29,6 @@ import (
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
-	"k8s.io/apimachinery/pkg/util/yaml"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
@@ -48,8 +47,8 @@ import (
 	gwv1b1 "sigs.k8s.io/gateway-api/apis/v1beta1"
 
 	hyperspikeiov1 "hyperspike.io/gitea-operator/api/v1"
-	"hyperspike.io/gitea-operator/config/crd/bases"
 	"hyperspike.io/gitea-operator/internal/controller"
+	"hyperspike.io/gitea-operator/internal/crds"
 	// +kubebuilder:scaffold:imports
 )
 
@@ -276,8 +275,16 @@ func main() {
 		os.Exit(1)
 	}
 
-	if err := applyEmbeddedCRDs(mgr); err != nil {
-		setupLog.Error(err, "unable to apply embedded CRDs")
+	// The operator installs its own CRDs; the bundle and chart don't ship
+	// them. A client without the cache, which hasn't started yet.
+	crdClient, err := client.New(mgr.GetConfig(), client.Options{Scheme: scheme})
+	if err != nil {
+		setupLog.Error(err, "unable to create a client for CRDs")
+		os.Exit(1)
+	}
+	crdCtx := ctrl.LoggerInto(context.Background(), setupLog)
+	if err := crds.Apply(crdCtx, crdClient, controller.ReleaseVersion()); err != nil {
+		setupLog.Error(err, "unable to apply CRDs")
 		os.Exit(1)
 	}
 
@@ -286,42 +293,4 @@ func main() {
 		setupLog.Error(err, "problem running manager")
 		os.Exit(1)
 	}
-}
-
-func applyEmbeddedCRDs(mgr ctrl.Manager) error {
-	ctx := context.Background()
-	c, err := client.New(mgr.GetConfig(), client.Options{Scheme: scheme})
-	if err != nil {
-		return err
-	}
-
-	entries, err := bases.CRDs.ReadDir(".")
-	if err != nil {
-		return err
-	}
-
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-
-		data, err := bases.CRDs.ReadFile(entry.Name())
-		if err != nil {
-			return err
-		}
-
-		var crd apiextensionsv1.CustomResourceDefinition
-		if err := yaml.Unmarshal(data, &crd); err != nil {
-			return err
-		}
-
-		setupLog.Info("Applying CRD", "name", crd.Name)
-		// Using client.Apply despite being deprecated because there is
-		// nolint
-		if err := c.Patch(ctx, &crd, client.Apply, client.ForceOwnership, client.FieldOwner("gitea-operator")); err != nil {
-			return err
-		}
-	}
-
-	return nil
 }

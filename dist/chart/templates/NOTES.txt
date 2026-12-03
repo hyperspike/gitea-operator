@@ -1,0 +1,26 @@
+{{- /*
+  The generated RBAC templates can render as namespaced Roles, which would
+  leave the operator unable to manage Gitea elsewhere or apply its CRDs.
+*/}}
+{{- if (.Values.rbac).namespaced }}
+{{- fail "rbac.namespaced is not supported: the operator needs cluster-wide RBAC. Use --watch-namespaces in manager.args to limit where it reconciles." }}
+{{- end -}}
+{{ .Chart.Name }} {{ .Chart.AppVersion }} is installed in namespace {{ .Release.Namespace }}.
+
+The operator applies its CustomResourceDefinitions when it starts; the chart
+doesn't install them, so uninstalling the chart leaves them, and your Gitea
+instances, in place. To check it is running:
+
+  kubectl get pods -n {{ .Release.Namespace }}
+  kubectl get customresourcedefinitions | grep hyperspike.io
+{{- if .Values.metrics.enabled }}
+
+Metrics are served on port {{ .Values.metrics.port }} of the
+{{ include "gitea-operator.resourceName" (dict "suffix" "controller-manager-metrics-service" "context" $) }} Service.
+{{- if .Values.metrics.secure }} Bind the
+{{ include "gitea-operator.resourceName" (dict "suffix" "metrics-reader" "context" $) }} ClusterRole to whatever scrapes them.
+{{- end }}
+{{- if .Values.networkPolicy.enabled }} Label the scraper's namespace
+metrics=enabled so the NetworkPolicy lets it in.
+{{- end }}
+{{- end }}

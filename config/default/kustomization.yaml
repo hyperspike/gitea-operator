@@ -1,3 +1,6 @@
+# dist/install.yaml (make build-installer). No CRDs: the operator applies its
+# own when it starts (internal/crds), as Cilium's does.
+
 # Adds namespace to all resources.
 namespace: gitea-operator-system
 
@@ -6,38 +9,27 @@ namespace: gitea-operator-system
 namePrefix: gitea-operator-
 
 resources:
-- ../crd
 - ../rbac
 - ../manager
-# [METRICS] The controller manager metrics service.
-- metrics_service.yaml
 # [NETWORK-POLICY] Lets only namespaces labelled metrics=enabled reach the
 # manager, and only on the metrics port. Label the namespace your scraper runs
 # in before enabling it, or scrapes from it stop.
 #- ../network-policy
 # [PROMETHEUS] A ServiceMonitor for the manager's metrics. Needs the
 # Prometheus operator; bind the metrics-reader ClusterRole to Prometheus.
-#- ../prometheus
-# [CERTMANAGER] A cert-manager certificate for the metrics endpoint, instead
-# of a self-signed one. Needs cert-manager; also uncomment the [CERTMANAGER]
-# patch and replacements below, and, with [PROMETHEUS], the TLS patch in
+# With [CERTMANAGER], also uncomment the TLS patch in
 # config/prometheus/kustomization.yaml.
+#- ../prometheus
+
+components:
+# [METRICS] The metrics endpoint and its Service.
+- ../metrics
+# [CERTMANAGER] A cert-manager certificate for the metrics endpoint, instead
+# of a self-signed one. Needs cert-manager.
 #- ../certmanager
 
-patches:
-# [METRICS] Serves the metrics endpoint on :8443 over HTTPS, to callers allowed
-# to get /metrics (bind the metrics-reader ClusterRole to them).
-# More info: https://book.kubebuilder.io/reference/metrics
-- path: manager_metrics_patch.yaml
-  target:
-    kind: Deployment
-# [CERTMANAGER] Serves metrics with the certificate from config/certmanager.
-#- path: cert_metrics_manager_patch.yaml
-#  target:
-#    kind: Deployment
-
-# [CERTMANAGER] Fills in the metrics certificate's DNS names, and the name
-# the ServiceMonitor verifies, from the metrics Service's name and namespace.
+# [CERTMANAGER] Fill in the certificate's DNS names, and the name a ServiceMonitor
+# verifies, from the metrics Service's name and namespace.
 #replacements:
 #- source:
 #    kind: Service

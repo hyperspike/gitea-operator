@@ -1,0 +1,13 @@
+# Serves the metrics endpoint on :8443 over HTTPS, to callers allowed to get
+# /metrics (bind the metrics-reader ClusterRole to them), behind a Service.
+# More info: https://book.kubebuilder.io/reference/metrics
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+- metrics_service.yaml
+
+patches:
+- path: manager_metrics_patch.yaml
+  target:
+    kind: Deployment

@@ -91,12 +91,22 @@ rules:
   - customresourcedefinitions
   verbs:
   - create
-  - delete
+- apiGroups:
+  - apiextensions.k8s.io
+  resourceNames:
+  - auths.hyperspike.io
+  - backups.hyperspike.io
+  - gitea.hyperspike.io
+  - migraterepoes.hyperspike.io
+  - orgs.hyperspike.io
+  - repoes.hyperspike.io
+  - runners.hyperspike.io
+  - users.hyperspike.io
+  resources:
+  - customresourcedefinitions
+  verbs:
   - get
-  - list
   - patch
-  - update
-  - watch
 - apiGroups:
   - apps
   resources:

@@ -40,6 +40,15 @@ const (
 // untagged commit (v1.2.3-4-gabc1234), which has no image.
 var releaseTag = regexp.MustCompile(`^v\d+\.\d+\.\d+(-(alpha|beta|rc)(\.?\d+)*)?$`)
 
+// ReleaseVersion returns Version when it is a release tag, and "" for a
+// development or untagged build.
+func ReleaseVersion() string {
+	if releaseTag.MatchString(Version) {
+		return Version
+	}
+	return ""
+}
+
 // anvilImage returns the anvil sidecar image for a Gitea instance: the build
 // matching the operator's release, in its Forgejo variant when spec.image is
 // a Forgejo image (Forgejo's database has diverged from Gitea's). Builds
