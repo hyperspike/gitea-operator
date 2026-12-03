@@ -46,3 +46,23 @@ jobs:
         asset_name: install.yaml
         tag: ${{ github.ref }}
         overwrite: true
+    # The chart's version is the tag without its "v"; its appVersion, the
+    # tag, is the image it runs.
+    - name: Package the Helm chart
+      run: make helm-package VERSION=${{ github.ref_name }}
+    - name: Push the Helm chart to ghcr.io
+      run: |
+        make helm-registry-login
+        make helm-push VERSION=${{ github.ref_name }} CHART_REPO=oci://ghcr.io/${{ github.repository_owner }}/charts
+      env:
+        HELM_REGISTRY: ghcr.io
+        HELM_REGISTRY_USER: ${{ github.actor }}
+        HELM_REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+    - name: Upload the Helm chart to release
+      uses: svenstaro/upload-release-action@v2
+      with:
+        repo_token: ${{ secrets.GITHUB_TOKEN }}
+        file: dist/gitea-operator-*.tgz
+        file_glob: true
+        tag: ${{ github.ref }}
+        overwrite: true

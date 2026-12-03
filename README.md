@@ -249,12 +249,35 @@ the operator picks the variant matching `spec.image`.
 
 ## Installing
 
-Install the operator from a release's bundle:
+Install the operator with Helm:
+
+```sh
+helm install gitea-operator oci://ghcr.io/hyperspike/charts/gitea-operator \
+  --namespace gitea-operator-system --create-namespace
+```
+
+or from a release's bundle:
 
 ```sh
 LATEST=$(curl -s https://api.github.com/repos/hyperspike/gitea-operator/releases/latest | jq -cr .tag_name)
 kubectl apply -f https://github.com/hyperspike/gitea-operator/releases/download/$LATEST/install.yaml
 ```
+
+Neither contains the CustomResourceDefinitions: the operator applies its own
+when it starts, as Cilium does, so they always match the running version, and
+uninstalling the operator leaves them, and your Gitea instances, in place. A
+release never replaces CRDs that a newer release applied. The manager can
+create CRDs, and read and change only its own; it can't delete any. Wait for
+the operator to be ready before creating resources:
+
+```sh
+kubectl -n gitea-operator-system rollout status deployment/gitea-operator-controller-manager
+```
+
+The chart's [values](dist/chart/values.yaml) cover replicas, resources,
+scheduling, metrics (`certManager.enabled` serves them with a cert-manager
+certificate, `prometheus.enabled` adds a ServiceMonitor) and the manager's
+arguments, such as `--watch-namespaces`.
 
 The operator expects the backing operators you use to already be installed:
 a Postgres operator (Zalando or CloudNativePG), and optionally cert-manager,
@@ -347,6 +370,7 @@ make docker-build IMG=localhost:5000/controller:$TAG
 docker push localhost:5000/controller:$TAG
 make build-installer IMG=localhost:5000/controller:$TAG
 kubectl apply -f dist/install.yaml
+kubectl -n gitea-operator-system rollout status deployment/gitea-operator-controller-manager
 
 kubectl apply -f config/samples/v1_gitea.yaml
 make tunnel                # in another shell: reach the ingress
@@ -361,11 +385,16 @@ cert-manager, the Valkey operator, the Prometheus operator and CloudNativePG.
 
 ```sh
 make docker-build docker-push IMG=<registry>/gitea-operator:<tag>
-make install                                  # CRDs only
 make deploy IMG=<registry>/gitea-operator:<tag>
+# or: make helm-deploy IMG=<registry>/gitea-operator:<tag>
 ```
 
-`make undeploy` and `make uninstall` remove them again.
+`make undeploy` (or `make helm-uninstall`) removes it again; the CRDs stay.
+`make install` and `make uninstall` apply and delete just the CRDs.
+
+The Helm chart in `dist/chart` is generated from `config/helm` by
+Kubebuilder's Helm plugin: run `make helm-chart` after changing `config/` or
+RBAC markers, and `make helm-lint` to check it.
 
 ## License
 

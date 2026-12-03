@@ -1,0 +1,31 @@
+name: chart
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  chart:
+    name: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: 1.27
+      # The chart's templates are generated from config/helm; fail if they
+      # weren't regenerated after a change there or to the RBAC markers.
+      - name: Regenerate the chart
+        run: make helm-chart
+      - name: Check the chart is committed
+        run: |
+          git status --porcelain -- dist/chart
+          test -z "$(git status --porcelain -- dist/chart)"
+      # Lints, and renders with every option on and off.
+      - name: Lint the chart
+        run: make helm-lint

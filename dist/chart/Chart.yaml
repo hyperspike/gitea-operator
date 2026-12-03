@@ -1,0 +1,23 @@
+apiVersion: v2
+name: gitea-operator
+description: Deploys Gitea or Forgejo on Kubernetes and manages their users, orgs, teams, repositories and runners.
+type: application
+
+# The release workflow (.github/workflows/publish.yaml) sets version to the
+# tag without its "v" and appVersion to the tag, which is also the image tag.
+# Builds from the repository use the latest image.
+version: 0.0.0
+appVersion: "latest"
+
+home: https://github.com/hyperspike/gitea-operator
+sources:
+  - https://github.com/hyperspike/gitea-operator
+
+keywords:
+  - kubernetes
+  - operator
+  - gitea
+  - forgejo
+
+annotations:
+  kubebuilder.io/generated-by: kubebuilder

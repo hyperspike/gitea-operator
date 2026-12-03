@@ -5,6 +5,10 @@
 domain: hyperspike.io
 layout:
 - go.kubebuilder.io/v4
+plugins:
+  helm.kubebuilder.io/v2-alpha:
+    manifests: dist/chart-manifests.yaml
+    output: dist
 projectName: gitea-operator
 repo: hyperspike.io/gitea-operator
 resources:

@@ -167,10 +167,45 @@ docker-buildx: ## Build and push docker image for the manager for cross-platform
 	rm Dockerfile.cross
 
 .PHONY: build-installer
-build-installer: manifests generate kustomize ## Generate a consolidated YAML with CRDs and deployment.
+build-installer: manifests generate kustomize ## Generate dist/install.yaml (no CRDs: the operator applies them).
 	mkdir -p dist
 	cd config/manager && $(KUSTOMIZE) edit set image controller=${IMG}
 	$(KUSTOMIZE) build config/default > dist/install.yaml
+
+# The chart's templates are regenerated from config/helm by Kubebuilder's
+# helm/v2-alpha plugin; Chart.yaml, values.yaml, NOTES.txt, _helpers.tpl and
+# the ServiceMonitor template are kept, so customise those (or config/).
+.PHONY: helm-chart
+helm-chart: manifests kustomize kubebuilder ## Regenerate the Helm chart in dist/chart from config/helm.
+	mkdir -p dist
+	$(KUSTOMIZE) build config/helm > dist/chart-manifests.yaml
+	$(KUBEBUILDER) edit --plugins=helm/v2-alpha --manifests=dist/chart-manifests.yaml
+
+.PHONY: helm-lint
+helm-lint: helm ## Lint the Helm chart and render it with every option on.
+	$(HELM) lint $(HELM_CHART_DIR)
+	$(HELM) template test $(HELM_CHART_DIR) >/dev/null
+	$(HELM) template test $(HELM_CHART_DIR) --set certManager.enabled=true --set prometheus.enabled=true \
+		--set rbac.helpers.enabled=true >/dev/null
+	$(HELM) template test $(HELM_CHART_DIR) --set metrics.enabled=false --set networkPolicy.enabled=false >/dev/null
+
+# CHART_VERSION is the release's chart version: VERSION without its "v".
+CHART_VERSION = $(patsubst v%,%,$(VERSION))
+# CHART_REPO is the OCI repository releases push the chart to.
+CHART_REPO ?= oci://ghcr.io/hyperspike/charts
+
+.PHONY: helm-package
+helm-package: helm ## Package the chart for a release into dist/: make helm-package VERSION=v1.2.3
+	@test -n "$(VERSION)" || { echo "VERSION is required, e.g. VERSION=v1.2.3"; exit 1; }
+	$(HELM) package $(HELM_CHART_DIR) --version $(CHART_VERSION) --app-version $(VERSION) -d dist
+
+.PHONY: helm-push
+helm-push: helm-package ## Push the packaged chart to CHART_REPO (log in with helm registry login first).
+	$(HELM) push dist/gitea-operator-$(CHART_VERSION).tgz $(CHART_REPO)
+
+.PHONY: helm-registry-login
+helm-registry-login: helm ## Log helm in to a registry: HELM_REGISTRY, HELM_REGISTRY_USER and HELM_REGISTRY_PASSWORD.
+	@echo "$$HELM_REGISTRY_PASSWORD" | $(HELM) registry login $(HELM_REGISTRY) -u "$$HELM_REGISTRY_USER" --password-stdin
 
 ##@ Deployment
 
@@ -270,6 +305,8 @@ GOLANGCI_LINT_BASE = $(LOCALBIN)/golangci-lint-$(GOLANGCI_LINT_VERSION)
 # golangci-lint with the plugins in .custom-gcl.yml built in.
 GOLANGCI_LINT = $(LOCALBIN)/golangci-lint-$(GOLANGCI_LINT_VERSION)-custom
 GOSEC ?= $(LOCALBIN)/gosec-$(GOSEC_VERSION)
+HELM ?= $(LOCALBIN)/helm-$(HELM_VERSION)
+KUBEBUILDER ?= $(LOCALBIN)/kubebuilder-$(KUBEBUILDER_VERSION)
 
 ## Tool Versions
 KUSTOMIZE_VERSION ?= v5.8.3
@@ -277,6 +314,8 @@ CONTROLLER_TOOLS_VERSION ?= v0.23.0
 ENVTEST_VERSION ?= release-0.25
 GOLANGCI_LINT_VERSION ?= v2.15.0
 GOSEC_VERSION ?= v2.30.0
+HELM_VERSION ?= v4.3.2
+KUBEBUILDER_VERSION ?= v4.16.0
 
 .PHONY: kustomize
 kustomize: $(KUSTOMIZE) ## Download kustomize locally if necessary.
@@ -303,6 +342,16 @@ $(GOLANGCI_LINT): $(GOLANGCI_LINT_BASE) .custom-gcl.yml
 	$Q$(GOLANGCI_LINT_BASE) custom --destination $(LOCALBIN) --name $(notdir $(GOLANGCI_LINT))
 	@touch $(GOLANGCI_LINT)
 
+.PHONY: helm
+helm: $(HELM) ## Download helm locally if necessary.
+$(HELM): $(LOCALBIN)
+	$(call go-install-tool,$(HELM),helm.sh/helm/v4/cmd/helm,$(HELM_VERSION))
+
+.PHONY: kubebuilder
+kubebuilder: $(KUBEBUILDER) ## Download kubebuilder locally if necessary.
+$(KUBEBUILDER): $(LOCALBIN)
+	$(call go-install-tool,$(KUBEBUILDER),sigs.k8s.io/kubebuilder/v4,$(KUBEBUILDER_VERSION))
+
 .PHONY: gosec
 gosec: $(GOSEC) ## Download gosec locally if necessary.
 $(GOSEC): $(LOCALBIN)
@@ -321,3 +370,41 @@ GOBIN=$(LOCALBIN) go install $${package} ;\
 mv "$$(echo "$(1)" | sed "s/-$(3)$$//")" $(1) ;\
 }
 endef
+
+##@ Helm Deployment
+
+## Namespace to deploy the Helm release
+HELM_NAMESPACE ?= gitea-operator-system
+## Name of the Helm release
+HELM_RELEASE ?= gitea-operator
+## Path to the Helm chart directory
+HELM_CHART_DIR ?= dist/chart
+## Additional arguments to pass to helm commands
+HELM_EXTRA_ARGS ?=
+
+.PHONY: helm-deploy
+helm-deploy: helm ## Deploy manager to the K8s cluster via Helm. Specify an image with IMG.
+	IMG="$(IMG)"; $(HELM) upgrade --install $(HELM_RELEASE) $(HELM_CHART_DIR) \
+		--namespace $(HELM_NAMESPACE) \
+		--create-namespace \
+		--set manager.image.repository=$${IMG%:*} \
+		--set manager.image.tag=$${IMG##*:} \
+		--wait \
+		--timeout 5m \
+		$(HELM_EXTRA_ARGS)
+
+.PHONY: helm-uninstall
+helm-uninstall: helm ## Uninstall the Helm release from the K8s cluster.
+	$(HELM) uninstall $(HELM_RELEASE) --namespace $(HELM_NAMESPACE)
+
+.PHONY: helm-status
+helm-status: helm ## Show Helm release status.
+	$(HELM) status $(HELM_RELEASE) --namespace $(HELM_NAMESPACE)
+
+.PHONY: helm-history
+helm-history: helm ## Show Helm release history.
+	$(HELM) history $(HELM_RELEASE) --namespace $(HELM_NAMESPACE)
+
+.PHONY: helm-rollback
+helm-rollback: helm ## Rollback to previous Helm release.
+	$(HELM) rollback $(HELM_RELEASE) --namespace $(HELM_NAMESPACE)
