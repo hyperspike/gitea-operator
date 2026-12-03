@@ -221,7 +221,10 @@ spec:
                 minimum: 0
                 type: integer
               sshkeys:
-                description: sshkeys are public SSH keys added to the account.
+                description: |-
+                  sshkeys are public SSH keys added to the account. Keys the operator
+                  added are removed once the list drops them; keys the user added in the
+                  forge are left alone.
                 items:
                   type: string
                 type: array

@@ -68,7 +68,9 @@ type UserSpec struct {
 	// +optional
 	Password corev1.SecretKeySelector `json:"password,omitempty"`
 
-	// sshkeys are public SSH keys added to the account.
+	// sshkeys are public SSH keys added to the account. Keys the operator
+	// added are removed once the list drops them; keys the user added in the
+	// forge are left alone.
 	// +listType=atomic
 	// +optional
 	SSHkeys []string `json:"sshkeys,omitempty"`

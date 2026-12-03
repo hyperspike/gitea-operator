@@ -43,10 +43,9 @@ the field that owns it; see [keys the operator owns](gitea/configuration.md#keys
 **The admin password changed back.** anvil keeps the site administrator's
 password matching `<name>-admin`. Change the Secret, not the web UI.
 
-**SSH keys or teams disappear.** `User.spec.sshkeys` and `Org.spec.teams`
-are exact: keys and teams added in the web UI that aren't in the spec are
-removed. Collaborators and topics on a `Repo` are exact while their lists
-are non-empty.
+**Collaborators or topics disappear.** On a `Repo`, `collaborators` and
+`topics` are exact while their lists are non-empty: ones added in the web UI
+are removed.
 
 **A `User`, `Org` or `Repo` won't delete.** Its finalizer deletes it in the
 forge first, and the forge refused; a Warning event says why (a user who

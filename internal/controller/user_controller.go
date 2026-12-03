@@ -333,44 +333,49 @@ func (r *UserReconciler) listUsers(ctx context.Context) ([]hyperv1.User, error) 
 	return users.Items, nil
 }
 
+// sshKeyTitle is the title the operator gives the keys it adds, which is how
+// it tells them from keys the user added in the forge. Earlier releases used
+// the same title, so their keys are recognised too.
+func sshKeyTitle(user *hyperv1.User) string {
+	return user.Name + "-key"
+}
+
+// reconcileSSHKeys adds the spec's keys the account doesn't have, and removes
+// keys the operator added that the spec no longer lists. Keys the user added
+// themselves, under any other title, are left alone. Keys are compared by
+// type and body, since the forge may not keep a key's comment.
 func (r *userSync) reconcileSSHKeys(user *hyperv1.User) error {
 	keys, _, err := r.h.ListPublicKeys(user.Name, g.ListPublicKeysOptions{})
 	if err != nil {
 		return err
 	}
-
-	var deleteKeys []int64
+	want := make(map[string]string, len(user.Spec.SSHkeys))
+	for _, k := range user.Spec.SSHkeys {
+		want[sshKeyBody(k)] = k
+	}
+	have := make(map[string]bool, len(keys))
+	var errs []error
 	for _, key := range keys {
-		matched := false
-		for _, uKey := range user.Spec.SSHkeys {
-			if key.Key == uKey {
-				matched = true
-			}
+		body := sshKeyBody(key.Key)
+		have[body] = true
+		if _, ok := want[body]; ok || key.Title != sshKeyTitle(user) {
+			continue
 		}
-		if !matched {
-			deleteKeys = append(deleteKeys, key.ID)
-		}
-	}
-	var addKeys []string
-	for _, uKey := range user.Spec.SSHkeys {
-		missing := true
-		for _, key := range keys {
-			if uKey == key.Key {
-				missing = false
-			}
-		}
-		if missing {
-			addKeys = append(addKeys, uKey)
+		if _, err := r.h.AdminDeleteUserPublicKey(user.Name, int(key.ID)); err != nil {
+			errs = append(errs, fmt.Errorf("removing ssh key %d: %w", key.ID, err))
 		}
 	}
-	for _, k := range deleteKeys {
-		_, _ = r.h.AdminDeleteUserPublicKey(user.Name, int(k))
+	for _, k := range user.Spec.SSHkeys {
+		body := sshKeyBody(k)
+		if have[body] {
+			continue
+		}
+		have[body] = true
+		if _, _, err := r.h.AdminCreateUserPublicKey(user.Name, g.CreateKeyOption{Key: k, Title: sshKeyTitle(user)}); err != nil {
+			errs = append(errs, fmt.Errorf("adding ssh key %q: %w", body, err))
+		}
 	}
-	for _, k := range addKeys {
-		// @TODO handle errors
-		_, _, _ = r.h.AdminCreateUserPublicKey(user.Name, g.CreateKeyOption{ReadOnly: false, Key: k, Title: user.Name + "-key"})
-	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // deleteUser deletes the user's forge account. An account that is already

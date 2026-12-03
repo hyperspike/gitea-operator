@@ -1357,7 +1357,7 @@ _Appears in:_
 | `visibility` _string_ | visibility is not read. |  | Optional: \{\} <br /> |
 | `admin` _boolean_ | admin makes the user a site administrator. |  | Optional: \{\} <br /> |
 | `password` _[SecretKeySelector](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#secretkeyselector-v1-core)_ | password is the Secret key holding the user's password, read when the<br />account is created. If the Secret doesn't exist the operator creates it<br />with a random password. The name defaults to "<user>-password" and the<br />key to "password". |  | Optional: \{\} <br /> |
-| `sshkeys` _string array_ | sshkeys are public SSH keys added to the account. |  | Optional: \{\} <br /> |
+| `sshkeys` _string array_ | sshkeys are public SSH keys added to the account. Keys the operator<br />added are removed once the list drops them; keys the user added in the<br />forge are left alone. |  | Optional: \{\} <br /> |
 | `actions` _[ActionsSpec](#actionsspec)_ | actions sets the user's Actions secrets and variables, which the<br />user's own repositories can use. |  | Optional: \{\} <br /> |
 | `tokens` _[AccessToken](#accesstoken) array_ | tokens are access tokens for the user, each written to a Secret. The<br />forge only creates a token for the user signing in with its password,<br />so a user with a sourceId can't have tokens. Each token needs a<br />Secret of its own. |  | MaxItems: 32 <br />Optional: \{\} <br /> |
 | `instance` _[InstanceType](#instancetype)_ | instance is the Gitea to create the user in. |  | Required: \{\} <br /> |

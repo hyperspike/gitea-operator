@@ -28,7 +28,7 @@ spec:
 | `email`, `fullName`, `admin` | Kept matching the spec; edits in the web UI are reverted. |
 | active | Always on: an account the operator manages can always sign in. |
 | `password` | Read **once**, when the account is created. If the Secret doesn't exist, the operator creates it with a random password. Later changes to either side aren't synced. |
-| `sshkeys` | Exact, even when empty: keys added in the web UI are removed. Only use a `User` for accounts whose keys you manage in Kubernetes, such as bots. |
+| `sshkeys` | Added to the account. Keys the operator added are removed when the list drops them; keys the user adds in the web UI are left alone. |
 | `sendNotify` | Emails the user when the account is created (needs [mail](../gitea/configuration.md#mail)). |
 
 `visibility` isn't read.
