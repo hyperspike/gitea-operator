@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -30,7 +31,6 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -46,12 +46,13 @@ const (
 	verbGet = "get"
 
 	woodpeckerAgentFinalizer = "woodpeckeragent.hyperspike.io/finalizer"
-	// woodpeckerAgentConfigDir holds agent.conf, where an agent keeps the
-	// ID the server gave it, so a restarted agent is the same agent.
-	woodpeckerAgentConfigDir = "/etc/woodpecker"
 	// woodpeckerAgentOwnerLabel marks the pipeline Role and RoleBinding,
-	// which may be in another namespace than the agent.
+	// which may be in another namespace than the agent, and the step pods
+	// the agents start.
 	woodpeckerAgentOwnerLabel = "hyperspike.io/woodpecker-agent"
+	// woodpeckerAgentPodLabel on a step pod is the UID of the agent pod
+	// that started it.
+	woodpeckerAgentPodLabel = "hyperspike.io/woodpecker-agent-pod"
 	// woodpeckerPipelinesAnnotation on a namespace lists the namespaces,
 	// comma-separated, whose agents may run pipelines in it, or "*" for
 	// any. Agents get rights to create pods and Secrets there, so a
@@ -67,9 +68,6 @@ const (
 // namespace hasn't let it in looks again: namespaces aren't watched, so
 // the operator needs no right to list them all.
 const pipelineNamespacePollInterval = time.Minute
-
-// woodpeckerAgentConfigSize is the volume holding agent.conf, a few bytes.
-var woodpeckerAgentConfigSize = resource.MustParse("64Mi")
 
 // WoodpeckerAgentReconciler reconciles a WoodpeckerAgent object.
 type WoodpeckerAgentReconciler struct {
@@ -92,8 +90,8 @@ type WoodpeckerAgentReconciler struct {
 
 // Reconcile runs Woodpecker agents that run workflows as pods: a
 // ServiceAccount, a Role and RoleBinding in the pipeline namespace, the
-// agent secret or token, and a StatefulSet whose volumes keep each agent's
-// ID. The status is built in memory and written once, at the end.
+// agent secret or token, and a StatefulSet of stateless agents. The status
+// is built in memory and written once, at the end.
 func (r *WoodpeckerAgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	agent := &hyperv1.WoodpeckerAgent{}
 	if err := r.Get(ctx, req.NamespacedName, agent); err != nil {
@@ -153,6 +151,9 @@ func (r *WoodpeckerAgentReconciler) reconcileAgent(ctx context.Context, agent *h
 	}
 	agent.Status.Server = srv.address
 	err = r.upsertAgent(ctx, agent, srv)
+	if err == nil {
+		err = r.collectLeftovers(ctx, agent)
+	}
 	markReadyCondition(agent, &agent.Status.Conditions, err, metav1.ConditionTrue, reasonSynced,
 		"the agents' StatefulSet is in place, connecting to "+srv.address)
 	return ctrl.Result{}, err
@@ -304,6 +305,20 @@ func (r *WoodpeckerAgentReconciler) upsertAgent(ctx context.Context, agent *hype
 		return err
 	}
 	existing := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: agent.Name, Namespace: agent.Namespace}}
+	if err := r.Get(ctx, client.ObjectKeyFromObject(existing), existing); client.IgnoreNotFound(err) != nil {
+		return fmt.Errorf("statefulset: %w", err)
+	}
+	if len(existing.Spec.VolumeClaimTemplates) > 0 || !existing.DeletionTimestamp.IsZero() {
+		// Agents used to keep agent.conf on a volume, and claim templates
+		// are immutable: replace the StatefulSet, whose retention policy
+		// deletes the volumes. Its deletion requeues the agent.
+		if existing.DeletionTimestamp.IsZero() {
+			if err := r.Delete(ctx, existing); client.IgnoreNotFound(err) != nil {
+				return fmt.Errorf("statefulset: %w", err)
+			}
+		}
+		return nil
+	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, existing, func() error {
 		if existing.CreationTimestamp.IsZero() {
 			// The selector and claim templates are immutable.
@@ -311,7 +326,6 @@ func (r *WoodpeckerAgentReconciler) upsertAgent(ctx context.Context, agent *hype
 		}
 		existing.Labels = sts.Labels
 		existing.Spec.Replicas = sts.Spec.Replicas
-		existing.Spec.PersistentVolumeClaimRetentionPolicy = sts.Spec.PersistentVolumeClaimRetentionPolicy
 		if templateChanged(&existing.Spec.Template, &sts.Spec.Template) {
 			existing.Spec.Template = sts.Spec.Template
 		}
@@ -408,12 +422,19 @@ func woodpeckerAgentStatefulSet(agent *hyperv1.WoodpeckerAgent, srv agentServer,
 		image = woodpeckerAgentImage
 	}
 	secretFile := woodpeckerSecretsDir + "/agent/" + woodpeckerAgentSecretKey
+	// Step pods carry the agent and the agent pod that started them, so
+	// the operator can find what an agent that is gone left behind.
+	podLabels, _ := json.Marshal(map[string]string{
+		woodpeckerAgentOwnerLabel: agentOwner(agent),
+		woodpeckerAgentPodLabel:   "$(POD_UID)",
+	})
 	env := []corev1.EnvVar{
+		{Name: "POD_UID", ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.uid"}}},
 		{Name: "WOODPECKER_SERVER", Value: srv.address},
 		{Name: "WOODPECKER_AGENT_SECRET_FILE", Value: secretFile},
-		{Name: "WOODPECKER_AGENT_CONFIG_FILE", Value: woodpeckerAgentConfigDir + "/agent.conf"},
 		{Name: "WOODPECKER_BACKEND", Value: "kubernetes"},
 		{Name: "WOODPECKER_BACKEND_K8S_NAMESPACE", Value: pipelineNamespace(agent)},
+		{Name: "WOODPECKER_BACKEND_K8S_POD_LABELS", Value: string(podLabels)},
 	}
 	if srv.secure {
 		env = append(env,
@@ -442,10 +463,15 @@ func woodpeckerAgentStatefulSet(agent *hyperv1.WoodpeckerAgent, srv agentServer,
 	c := corev1.Container{
 		Name:  "agent",
 		Image: image,
-		Env:   env,
+		// Stateless: no agent.conf, so an agent registered with the shared
+		// secret removes itself from the server when it exits cleanly
+		// instead of staying listed offline. An agent token finds its
+		// record by the token. WOODPECKER_AGENT_CONFIG_FILE can't be set
+		// empty: the agent ignores an empty variable.
+		Args: []string{"--agent-config="},
+		Env:  env,
 		VolumeMounts: []corev1.VolumeMount{
 			{Name: "agent-secret", MountPath: woodpeckerSecretsDir + "/agent", ReadOnly: true},
-			{Name: dataVolume, MountPath: woodpeckerAgentConfigDir},
 		},
 		LivenessProbe: ping,
 	}
@@ -480,29 +506,22 @@ func woodpeckerAgentStatefulSet(agent *hyperv1.WoodpeckerAgent, srv agentServer,
 	return &appsv1.StatefulSet{
 		ObjectMeta: metav1.ObjectMeta{Name: agent.Name, Namespace: agent.Namespace, Labels: l},
 		Spec: appsv1.StatefulSetSpec{
-			Replicas:                             &replicas,
-			Selector:                             &metav1.LabelSelector{MatchLabels: l},
-			PersistentVolumeClaimRetentionPolicy: runnerVolumeRetention(),
-			VolumeClaimTemplates: []corev1.PersistentVolumeClaim{{
-				ObjectMeta: metav1.ObjectMeta{Name: dataVolume},
-				Spec: corev1.PersistentVolumeClaimSpec{
-					AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
-					Resources: corev1.VolumeResourceRequirements{
-						Requests: corev1.ResourceList{corev1.ResourceStorage: woodpeckerAgentConfigSize},
-					},
-				},
-			}},
+			Replicas: &replicas,
+			Selector: &metav1.LabelSelector{MatchLabels: l},
 			Template: tmpl,
 		},
 	}
 }
 
 // finalizeAgent removes the pipeline Role and RoleBinding, which owner
-// references don't reach in another namespace. The server keeps the agents
-// it registered, listed as offline, for its admins to remove.
+// references don't reach in another namespace, and whatever the agents
+// left in it.
 func (r *WoodpeckerAgentReconciler) finalizeAgent(ctx context.Context, agent *hyperv1.WoodpeckerAgent) error {
 	if !controllerutil.ContainsFinalizer(agent, woodpeckerAgentFinalizer) {
 		return nil
+	}
+	if err := r.collectLeftovers(ctx, agent); err != nil {
+		return err
 	}
 	if err := r.deletePipelineRBAC(ctx, agent, ""); err != nil {
 		return err

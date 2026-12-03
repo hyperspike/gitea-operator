@@ -20,6 +20,7 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"time"
 
 	g "code.gitea.io/sdk/gitea"
 	cnpgv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
@@ -30,6 +31,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
@@ -352,6 +354,12 @@ var _ = Describe("WoodpeckerAgent", func() {
 		Expect(env).To(HaveKeyWithValue("WOODPECKER_BACKEND_K8S_NAMESPACE", pipelines))
 		Expect(env).To(HaveKeyWithValue("WOODPECKER_BACKEND_K8S_STORAGE_RWX", "false"))
 		Expect(sts.Spec.Template.Spec.Volumes).To(ContainElement(HaveField("Secret.SecretName", tokenRef.Name)))
+		// Stateless agents: no agent.conf, so no volume.
+		Expect(sts.Spec.Template.Spec.Containers[0].Args).To(Equal([]string{"--agent-config="}))
+		Expect(env).NotTo(HaveKey("WOODPECKER_AGENT_CONFIG_FILE"))
+		Expect(sts.Spec.VolumeClaimTemplates).To(BeEmpty())
+		Expect(env).To(HaveKeyWithValue("WOODPECKER_BACKEND_K8S_POD_LABELS", MatchJSON(
+			`{"`+woodpeckerAgentOwnerLabel+`":"`+agentOwner(agent)+`","`+woodpeckerAgentPodLabel+`":"$(POD_UID)"}`)))
 
 		name := pipelineRBACName(agent)
 		role := &rbacv1.Role{}
@@ -377,6 +385,144 @@ var _ = Describe("WoodpeckerAgent", func() {
 		Expect(err).NotTo(HaveOccurred())
 		err = k8sClient.Get(ctx, types.NamespacedName{Name: name, Namespace: pipelines}, &rbacv1.Role{})
 		Expect(apierrors.IsNotFound(err)).To(BeTrue())
+	})
+
+	It("replaces a StatefulSet that kept agent.conf on a volume", func() {
+		Expect(k8sClient.Create(ctx, &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: tokenRef.Name, Namespace: DEFAULT},
+			Data:       map[string][]byte{runnerTokenKey: []byte("t")},
+		})).To(Succeed())
+		agent := &hyperspikeiov1.WoodpeckerAgent{
+			ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace},
+			Spec: hyperspikeiov1.WoodpeckerAgentSpec{
+				Server: &hyperspikeiov1.WoodpeckerServer{Address: "grpc.example.com:443", TokenSecretRef: tokenRef},
+			},
+		}
+		Expect(k8sClient.Create(ctx, agent)).To(Succeed())
+		l := woodpeckerLabels(key.Name)
+		old := &appsv1.StatefulSet{
+			ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace, Labels: l},
+			Spec: appsv1.StatefulSetSpec{
+				Selector: &metav1.LabelSelector{MatchLabels: l},
+				VolumeClaimTemplates: []corev1.PersistentVolumeClaim{{
+					ObjectMeta: metav1.ObjectMeta{Name: dataVolume},
+					Spec: corev1.PersistentVolumeClaimSpec{
+						AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+						Resources: corev1.VolumeResourceRequirements{
+							Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("64Mi")}},
+					},
+				}},
+				Template: corev1.PodTemplateSpec{
+					ObjectMeta: metav1.ObjectMeta{Labels: l},
+					Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "agent", Image: woodpeckerAgentImage}}},
+				},
+			},
+		}
+		Expect(k8sClient.Create(ctx, old)).To(Succeed())
+
+		r := reconciler()
+		_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		Expect(err).NotTo(HaveOccurred())
+		sts := &appsv1.StatefulSet{}
+		err = k8sClient.Get(ctx, key, sts)
+		Expect(apierrors.IsNotFound(err) || !sts.DeletionTimestamp.IsZero()).To(BeTrue(), "the old StatefulSet is deleted")
+
+		cleanup(ctx, &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: DEFAULT}})
+		_, err = r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Get(ctx, key, sts)).To(Succeed())
+		Expect(sts.Spec.VolumeClaimTemplates).To(BeEmpty())
+	})
+
+	It("deletes what agents that are gone left in the pipeline namespace", func() {
+		agent := &hyperspikeiov1.WoodpeckerAgent{
+			ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace},
+			Spec:       hyperspikeiov1.WoodpeckerAgentSpec{Pipelines: &hyperspikeiov1.WoodpeckerPipelines{Namespace: pipelines}},
+		}
+		container := []corev1.Container{{Name: "c", Image: "busybox"}}
+		live := &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: key.Name + "-0", Namespace: DEFAULT, Labels: woodpeckerLabels(key.Name)},
+			Spec:       corev1.PodSpec{Containers: container},
+		}
+		Expect(k8sClient.Create(ctx, live)).To(Succeed())
+		DeferCleanup(func() { cleanup(ctx, live) })
+
+		step := func(name, agentUID, task string, extra func(*corev1.Pod)) *corev1.Pod {
+			p := &corev1.Pod{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: pipelines, Labels: map[string]string{
+					woodpeckerAgentOwnerLabel: agentOwner(agent),
+					woodpeckerAgentPodLabel:   agentUID,
+					woodpeckerTaskUUIDLabel:   task,
+				}},
+				Spec: corev1.PodSpec{Containers: container},
+			}
+			if extra != nil {
+				extra(p)
+			}
+			Expect(k8sClient.Create(ctx, p)).To(Succeed())
+			return p
+		}
+		obj := func(o client.Object) client.Object {
+			o.SetNamespace(pipelines)
+			Expect(k8sClient.Create(ctx, o)).To(Succeed())
+			return o
+		}
+		svc := func(name string) *corev1.Service {
+			return &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: corev1.ServiceSpec{
+				ClusterIP: "None", Ports: []corev1.ServicePort{{Port: 80}}}}
+		}
+
+		// Task "a" has steps on the live agent and on a dead one: its
+		// headless Service stays. Task "b" was only on the dead one.
+		kept := step("wp-live", string(live.UID), "a", nil)
+		obj(svc(woodpeckerHeadlessServiceName + "a"))
+		gone := []client.Object{
+			step("wp-dead-a", "dead-uid", "a", nil),
+			step("wp-dead-b", "dead-uid", "b", func(p *corev1.Pod) {
+				p.Labels[woodpeckerServiceLabel] = "wp-svc-b-db"
+				p.Spec.Volumes = []corev1.Volume{
+					{Name: "ws", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "wp-b-default"}}},
+					{Name: "s", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: "wp-dead-b-step-secret"}}},
+					{Name: "u", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: "users-own"}}},
+				}
+				p.Spec.ImagePullSecrets = []corev1.LocalObjectReference{{Name: "wp-dead-b"}}
+			}),
+			obj(svc(woodpeckerHeadlessServiceName + "b")),
+			obj(svc("wp-svc-b-db")),
+			obj(&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "wp-dead-b-step-secret"}}),
+			obj(&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "wp-dead-b"}}),
+			obj(&corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "wp-b-default"}, Spec: corev1.PersistentVolumeClaimSpec{
+				AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+				Resources:   corev1.VolumeResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")}},
+			}}),
+		}
+		usersOwn := obj(&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "users-own"}})
+		DeferCleanup(func() {
+			for _, o := range append(gone, kept, usersOwn, &corev1.Service{ObjectMeta: metav1.ObjectMeta{
+				Name: woodpeckerHeadlessServiceName + "a", Namespace: pipelines}}) {
+				cleanup(ctx, o)
+			}
+		})
+
+		r := reconciler()
+		Expect(r.collectLeftovers(ctx, agent)).To(Succeed())
+		deleted := func(o client.Object) bool {
+			err := k8sClient.Get(ctx, client.ObjectKeyFromObject(o), o)
+			// A volume's protection finalizer holds it while terminating.
+			return apierrors.IsNotFound(err) || (err == nil && !o.GetDeletionTimestamp().IsZero())
+		}
+		for _, o := range gone {
+			Expect(deleted(o)).To(BeTrue(), "%T %s is deleted", o, o.GetName())
+		}
+		for _, o := range []client.Object{kept, usersOwn, &corev1.Service{ObjectMeta: metav1.ObjectMeta{
+			Name: woodpeckerHeadlessServiceName + "a", Namespace: pipelines}}} {
+			Expect(deleted(o)).To(BeFalse(), "%T %s is kept", o, o.GetName())
+		}
+
+		// A WoodpeckerAgent being deleted takes everything its agents started.
+		agent.DeletionTimestamp = &metav1.Time{Time: time.Now()}
+		Expect(r.collectLeftovers(ctx, agent)).To(Succeed())
+		Expect(deleted(kept)).To(BeTrue())
 	})
 
 	It("registers with a managed Woodpecker through its agent secret", func() {
