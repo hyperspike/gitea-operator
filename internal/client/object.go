@@ -26,8 +26,10 @@ type ObjectClient interface {
 	// Create Cloud Provider specific credentials.
 	Credentials(userName, bucketName string) (string, string, error)
 	// NewKey gives userName, made by Credentials, another access key, for
-	// rotating the one Gitea uses.
-	NewKey(userName string) (string, string, error)
+	// rotating current, the one Gitea uses. A NewKey whose key was lost, as
+	// when storing it failed, may be repeated, and must leave current
+	// working.
+	NewKey(userName, current string) (string, string, error)
 	// DeleteKey deletes one of userName's access keys.
 	DeleteKey(userName, accessID string) error
 	// Delete a user
@@ -46,6 +48,10 @@ type ObjectOpts struct {
 	// KMSKey is the customer-managed key buckets are encrypted with. Empty
 	// means a key is created per bucket.
 	KMSKey string
+	// Bucket is the Gitea's own bucket. On Azure its keys belong to the
+	// bucket's storage account rather than to a user, so the key calls act
+	// on it.
+	Bucket string
 }
 
 func NewObjectClient(ctx context.Context, opts *ObjectOpts) (ObjectClient, error) {
@@ -58,6 +64,12 @@ func NewObjectClient(ctx context.Context, opts *ObjectOpts) (ObjectClient, error
 		return g, nil
 	case "s3":
 		a := &AWSObjectClient{ctx: ctx}
+		if err := a.Auth(opts); err != nil {
+			return nil, err
+		}
+		return a, nil
+	case "azure":
+		a := &AzureObjectClient{ctx: ctx}
 		if err := a.Auth(opts); err != nil {
 			return nil, err
 		}
@@ -217,7 +229,7 @@ func (mc *MinioObjectClient) Credentials(userName, bucketName string) (string, s
 	return "", "", nil
 }
 
-func (mc *MinioObjectClient) NewKey(userName string) (string, string, error) {
+func (mc *MinioObjectClient) NewKey(userName, _ string) (string, string, error) {
 	return "", "", nil
 }
 

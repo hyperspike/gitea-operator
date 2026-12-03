@@ -95,7 +95,7 @@ func (r *GiteaReconciler) upsertBackupStorage(ctx context.Context, gitea *hyperv
 	ba, ok := c.(hclient.BackupAccess)
 	if !ok {
 		if gitea.Spec.Backup != nil {
-			return fmt.Errorf("backups need object storage type s3 or gcs")
+			return fmt.Errorf("backups need object storage type s3, gcs or azure")
 		}
 		return nil
 	}

@@ -230,6 +230,7 @@ func Run(b backend.Backend) {
 	if forge, ok := b.(backup.Forge); ok {
 		if err = (&controller.BackupReconciler{
 			Client:   mgr.GetClient(),
+			Secrets:  mgr.GetAPIReader(),
 			Forge:    forge,
 			Instance: instance,
 		}).SetupWithManager(mgr); err != nil {

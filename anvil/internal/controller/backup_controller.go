@@ -18,10 +18,15 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
+	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/container"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -36,6 +41,18 @@ import (
 // statusTimeout bounds the status update after a backup, which uses its own
 // context so the outcome is recorded even when the backup was cancelled.
 const statusTimeout = 30 * time.Second
+
+// tokenWait is how long a Backup waits for the operator's Azure backup
+// token, which it writes in the same pass as it accepts the Backup, before
+// it fails; tokenRetry is how often it looks again meanwhile.
+const (
+	tokenWait  = 5 * time.Minute
+	tokenRetry = 10 * time.Second
+)
+
+// errTokenNotReady is a backup token not written yet, or still for another
+// bucket.
+var errTokenNotReady = errors.New("backup token not ready")
 
 // BackupReconciler writes the instance's Backups. The operator accepts a
 // Backup, choosing its destination, which moves it to Pending; this sidecar,
@@ -52,7 +69,25 @@ type BackupReconciler struct {
 	Instance string
 	// Now tells the time. Nil means time.Now.
 	Now func() time.Time
+	// Azure are the blob client options for Azure destinations; tests point
+	// them at an emulator.
+	Azure *container.ClientOptions
+	// Secrets reads the backup token Secret from the API server, so a
+	// token the operator just wrote is seen at once. Nil uses Client.
+	Secrets client.Reader
+
+	// waiting is when each Backup started waiting for its token. The
+	// controller has a single worker, so it needs no lock.
+	waiting map[types.UID]time.Time
 }
+
+// The <instance>-backup-token Secret the operator keeps for Azure backups,
+// and its keys anvil reads.
+const (
+	backupTokenSuffix    = "-backup-token"
+	backupTokenKey       = "backup"
+	backupTokenBucketKey = "backup-bucket"
+)
 
 func (r *BackupReconciler) now() time.Time {
 	if r.Now != nil {
@@ -93,6 +128,25 @@ func (r *BackupReconciler) Reconcile(ctx context.Context, req reconcile.Request)
 		return reconcile.Result{}, nil
 	}
 
+	// The destination is opened before the Backup is marked Running, so a
+	// token that isn't there yet leaves it Pending to try again.
+	store, err := r.destination(ctx, b)
+	if errors.Is(err, errTokenNotReady) {
+		if r.waiting == nil {
+			r.waiting = map[types.UID]time.Time{}
+		}
+		since, ok := r.waiting[b.UID]
+		if !ok {
+			since = r.now()
+			r.waiting[b.UID] = since
+		}
+		if r.now().Sub(since) < tokenWait {
+			logger.Info("waiting for the backup token", "reason", err.Error())
+			return reconcile.Result{RequeueAfter: tokenRetry}, nil
+		}
+	}
+	delete(r.waiting, b.UID)
+
 	base := b.DeepCopy()
 	b.Status.Phase = hyperv1.BackupRunning
 	b.Status.Message = "writing the backup"
@@ -104,7 +158,6 @@ func (r *BackupReconciler) Reconcile(ctx context.Context, req reconcile.Request)
 	}
 	logger.Info("writing backup", "bucket", dest.Bucket, "path", dest.Path)
 
-	store, err := r.Forge.BackupDestination(ctx, dest.Bucket, dest.Path)
 	if err != nil {
 		return reconcile.Result{}, r.finish(ctx, b, nil, fmt.Errorf("open backup bucket %s: %w", dest.Bucket, err))
 	}
@@ -115,6 +168,36 @@ func (r *BackupReconciler) Reconcile(ctx context.Context, req reconcile.Request)
 		logger.Info("backup completed", "size", m.Size())
 	}
 	return reconcile.Result{}, r.finish(ctx, b, m, err)
+}
+
+// destination opens where b is written: with the forge's own object storage
+// and credentials, or on Azure with the token the operator keeps in the
+// instance's <name>-backup-token Secret, since the forge's account key opens
+// only its own storage account.
+func (r *BackupReconciler) destination(ctx context.Context, b *hyperv1.Backup) (backup.Store, error) {
+	dest := b.Status.Destination
+	if dest.Type != backup.Azure {
+		return r.Forge.BackupDestination(ctx, dest.Bucket, dest.Path)
+	}
+	secrets := r.Secrets
+	if secrets == nil {
+		secrets = r.Client
+	}
+	scrt := &corev1.Secret{}
+	name := b.Spec.Instance.Name + backupTokenSuffix
+	if err := secrets.Get(ctx, types.NamespacedName{Name: name, Namespace: b.Namespace}, scrt); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil, fmt.Errorf("%w: secret %s not found", errTokenNotReady, name)
+		}
+		return nil, fmt.Errorf("backup token: %w", err)
+	}
+	if bucket := string(scrt.Data[backupTokenBucketKey]); bucket != dest.Bucket {
+		return nil, fmt.Errorf("%w: it is for bucket %q, not %s", errTokenNotReady, bucket, dest.Bucket)
+	}
+	return backup.OpenAzure(ctx, backup.Source{
+		Type: dest.Type, Endpoint: dest.Endpoint, Bucket: dest.Bucket, Path: dest.Path,
+		Token: string(scrt.Data[backupTokenKey]),
+	}, r.Azure)
 }
 
 // finish records the outcome of a backup.

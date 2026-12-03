@@ -14,11 +14,15 @@ repositories, runners and login sources inside them.
   (default) or [CloudNativePG](https://github.com/cloudnative-pg/cloudnative-pg).
 - **Cache**: optional [Valkey](https://github.com/hyperspike/valkey-operator).
 - **TLS**: certificates from a [cert-manager](https://cert-manager.io) `Issuer` or `ClusterIssuer`.
-- **Object storage**: MinIO, S3 or GCS. S3 and GCS buckets block public access,
-  keep object versions for 30 days and are encrypted with a customer-managed
-  key. Gitea reaches them with a weekly-rotated key, or on EKS through IRSA or
-  EKS Pod Identity (`credentials: irsa` / `podIdentity`; Pod Identity needs the
-  manager's `--eks-cluster-name` or `EKS_CLUSTER_NAME`).
+- **Object storage**: MinIO, S3, GCS or Azure Blob Storage (Gitea only). Cloud
+  buckets block public access, keep object versions for 30 days and are
+  encrypted with a customer-managed key. Gitea reaches them with a
+  weekly-rotated key, or on EKS through IRSA or EKS Pod Identity
+  (`credentials: irsa` / `podIdentity`; Pod Identity needs the manager's
+  `--eks-cluster-name` or `EKS_CLUSTER_NAME`). The
+  [object storage docs](docs/object-storage/README.md) list the cloud
+  permissions the operator needs on [AWS](docs/object-storage/aws.md),
+  [Google Cloud](docs/object-storage/gcp.md) and [Azure](docs/object-storage/azure.md).
 - **SSH**: in-cluster on the main Service, or exposed on its own LoadBalancer.
 - **Mail**: outgoing SMTP for notifications, password resets and registration.
 - **Search**: issue search in the database, bleve, Meilisearch or
@@ -30,7 +34,7 @@ repositories, runners and login sources inside them.
 - **Monitoring**: Prometheus `ServiceMonitor`s.
 - **Storage**: configurable volume sizes, with PVC expansion.
 - **Backups**: scheduled and on-demand `Backup`s of the database, data
-  directory, repositories and object storage, to a separate S3 or GCS bucket
+  directory, repositories and object storage, to a separate S3, GCS or Azure bucket
   that Gitea can write but not delete from, and that outlives the instance.
   New instances can be restored from them.
 - **OpenShift**: detected automatically, with configurable ingress classes
@@ -196,7 +200,7 @@ forge rebuilds them.
 
 ### Backups
 
-Set `spec.backup` on a `Gitea` with S3 or GCS object storage:
+Set `spec.backup` on a `Gitea` with S3, GCS or Azure object storage:
 
 ```yaml
 spec:

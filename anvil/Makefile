@@ -95,8 +95,9 @@ test-backends: forgejo-src ## Run each backend module's tests, e.g. that backups
 # GITEA_IMAGE and FORGEJO_IMAGE (rootless images) pick other forge releases,
 # to check anvil against a schema other than the one it was built with.
 .PHONY: test-integration
-test-integration: forgejo-src ## Run each backend against Postgres migrated by its forge image (needs Docker).
+test-integration: forgejo-src ## Run each backend against Postgres migrated by its forge image, and the Azure backup store against Azurite (needs Docker).
 	$Qfor b in $(BACKENDS); do (cd backends/$$b && $(GO) test -tags integration -count 1 -v ./...) || exit 1; done
+	$Q$(GO) test -tags integration -count 1 -v ./internal/backup/
 
 # The oldest releases the operator supports (minGiteaVersion and
 # minForgejoVersion in internal/controller/forge_version.go); keep them in step.

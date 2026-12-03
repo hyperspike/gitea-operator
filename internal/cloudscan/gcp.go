@@ -414,7 +414,7 @@ func (r *Recorder) serveGCPKMS(w http.ResponseWriter, req *http.Request, body []
 func lifecycleRules(b gcsBucket) []any {
 	rules := make([]any, 0, len(b.Lifecycle.Rule))
 	for _, rule := range b.Lifecycle.Rule {
-		action := map[string]any{"type": rule.Action.Type}
+		action := map[string]any{attrType: rule.Action.Type}
 		if rule.Action.StorageClass != "" {
 			action["storage_class"] = rule.Action.StorageClass
 		}

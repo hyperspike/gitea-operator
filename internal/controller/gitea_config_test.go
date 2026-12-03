@@ -90,6 +90,7 @@ var _ = Describe("Gitea config", func() {
 			Entry("storage", "storage", "SERVE_DIRECT"),
 			Entry("storage.*", "storage.lfs", "PATH"),
 			Entry("minio anywhere", "attachment", "MINIO_BUCKET"),
+			Entry("azure blob anywhere", "attachment", "AZURE_BLOB_CONTAINER"),
 			Entry("storage type anywhere", "lfs", "STORAGE_TYPE"),
 			Entry("root url", sectionServer, "ROOT_URL"),
 			Entry("listen address", sectionServer, "HTTP_ADDR"),
@@ -162,7 +163,10 @@ var _ = Describe("Gitea config", func() {
 			for _, k := range ownedAnyKeys {
 				out = append(out, [2]string{"attachment", k})
 			}
-			return append(out, [2]string{"picture", ownedAnyKeyPrefix + "BUCKET"})
+			for _, p := range ownedAnyKeyPrefixes {
+				out = append(out, [2]string{"picture", p + "CONTAINER"})
+			}
+			return out
 		}
 
 		It("rejects every owned setting in config and configFrom", func() {

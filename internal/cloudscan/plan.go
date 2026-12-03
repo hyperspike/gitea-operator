@@ -3,7 +3,7 @@
 // check them.
 //
 // The operator provisions object storage (buckets, IAM users and service
-// accounts, keys, policies) through the AWS and GCP SDKs at runtime, which no
+// accounts, keys, policies) through the AWS, GCP and Azure SDKs at runtime, which no
 // static scanner can see. A Recorder stands in for those cloud APIs: the
 // operator's real client code runs against it, and each create call becomes a
 // resource in the plan, with the values taken from the request the operator
@@ -24,6 +24,7 @@ const (
 	googleProvider = "registry.terraform.io/hashicorp/google"
 
 	attrName   = "name"
+	attrType   = "type"
 	attrBucket = "bucket"
 	attrKind   = "kind"
 )
@@ -149,7 +150,7 @@ func (p *plan) MarshalJSON() ([]byte, error) {
 		planned = append(planned, map[string]any{
 			"address":          r.address(),
 			"mode":             "managed",
-			"type":             r.typ,
+			attrType:           r.typ,
 			attrName:           r.name,
 			"provider_name":    r.provider,
 			"schema_version":   0,
@@ -159,7 +160,7 @@ func (p *plan) MarshalJSON() ([]byte, error) {
 		changes = append(changes, map[string]any{
 			"address":       r.address(),
 			"mode":          "managed",
-			"type":          r.typ,
+			attrType:        r.typ,
 			attrName:        r.name,
 			"provider_name": r.provider,
 			"change": map[string]any{
@@ -174,7 +175,7 @@ func (p *plan) MarshalJSON() ([]byte, error) {
 		config = append(config, map[string]any{
 			"address":             r.address(),
 			"mode":                "managed",
-			"type":                r.typ,
+			attrType:              r.typ,
 			attrName:              r.name,
 			"provider_config_key": key,
 			"expressions":         expressions(r.values),

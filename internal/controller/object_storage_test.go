@@ -115,7 +115,7 @@ func (m *mockObjectClient) Credentials(user, bucket string) (string, string, err
 
 func (m *mockObjectClient) DeleteUser(user string) error { return m.record("DeleteUser " + user) }
 
-func (m *mockObjectClient) NewKey(user string) (string, string, error) {
+func (m *mockObjectClient) NewKey(user, _ string) (string, string, error) {
 	if err := m.record("NewKey " + user); err != nil {
 		return "", "", err
 	}
@@ -273,6 +273,7 @@ var _ = Describe("Gitea object storage", func() {
 			g := newObjectGitea(spec)
 			_, _, err := upsertKeys(ctx, r, g)
 			Expect(err).NotTo(HaveOccurred())
+			want.Bucket = objectBucketName(g)
 			Expect(mock.builtWith()).To(Equal([]hclient.ObjectOpts{want}))
 		},
 		Entry("s3 defaults to us-east-1", hyperspikeiov1.ObjectSpec{Type: S3}, "",

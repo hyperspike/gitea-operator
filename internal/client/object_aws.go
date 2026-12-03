@@ -347,7 +347,7 @@ func (a *AWSObjectClient) Credentials(userName, bucketName string) (string, stri
 	if err := a.deleteAccessKeys(userName); err != nil {
 		return "", "", err
 	}
-	return a.NewKey(userName)
+	return a.NewKey(userName, "")
 }
 
 // updatePolicy makes document the default version of policy, unless it
@@ -470,7 +470,7 @@ func (a *AWSObjectClient) localPolicy(name string) (*iamtypes.Policy, error) {
 	return nil, nil
 }
 
-func (a *AWSObjectClient) NewKey(userName string) (string, string, error) {
+func (a *AWSObjectClient) NewKey(userName, _ string) (string, string, error) {
 	key, err := a.iam.CreateAccessKey(a.ctx, &iam.CreateAccessKeyInput{
 		UserName: &userName,
 	})
