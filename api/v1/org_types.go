@@ -46,7 +46,8 @@ type OrgSpec struct {
 	// +optional
 	Location string `json:"location,omitempty"`
 
-	// teams in the organization.
+	// teams in the organization. Removing a team from the list deletes it;
+	// teams created in the forge, outside the spec, are left alone.
 	// +listType=atomic
 	// +optional
 	Teams []Team `json:"teams,omitempty"`
@@ -80,6 +81,15 @@ type OrgStatus struct {
 	// and will be removed in a later release.
 	// +optional
 	Provisioned bool `json:"provisioned,omitempty"`
+
+	// teams the operator manages: the ones spec.teams declares, including
+	// any that already existed in the forge. A team is deleted once the spec
+	// drops it; teams created in the forge are left alone.
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=256
+	// +kubebuilder:validation:items:MaxLength=255
+	// +optional
+	Teams []string `json:"teams,omitempty"`
 
 	// webhooks the operator created.
 	// +listType=map

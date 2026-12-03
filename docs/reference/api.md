@@ -920,7 +920,7 @@ _Appears in:_
 | `description` _string_ | description of the organization. |  | Optional: \{\} <br /> |
 | `website` _string_ | website of the organization. |  | Optional: \{\} <br /> |
 | `location` _string_ | location of the organization. |  | Optional: \{\} <br /> |
-| `teams` _[Team](#team) array_ | teams in the organization. |  | Optional: \{\} <br /> |
+| `teams` _[Team](#team) array_ | teams in the organization. Removing a team from the list deletes it;<br />teams created in the forge, outside the spec, are left alone. |  | Optional: \{\} <br /> |
 | `webhooks` _[Webhook](#webhook) array_ | webhooks deliver the events of every repository in the org. A hook<br />with the same url and type is adopted; other hooks are left alone. |  | MaxItems: 64 <br />Optional: \{\} <br /> |
 | `actions` _[ActionsSpec](#actionsspec)_ | actions sets the org's Actions secrets and variables, which every<br />repository in the org can use. |  | Optional: \{\} <br /> |
 | `visibility` _string_ | visibility of the organization: public, limited or private. Anything<br />else is private. |  | Optional: \{\} <br /> |
@@ -941,6 +941,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `provisioned` _boolean_ | provisioned is true once the org exists in the forge.<br />It is deprecated in favour of the Ready condition: it is still set,<br />and will be removed in a later release. |  | Optional: \{\} <br /> |
+| `teams` _string array_ | teams the operator manages: the ones spec.teams declares, including<br />any that already existed in the forge. A team is deleted once the spec<br />drops it; teams created in the forge are left alone. |  | MaxItems: 256 <br />items:MaxLength: 255 <br />Optional: \{\} <br /> |
 | `webhooks` _[WebhookStatus](#webhookstatus) array_ | webhooks the operator created. |  | MaxItems: 64 <br />Optional: \{\} <br /> |
 | `actions` _[ActionsStatus](#actionsstatus)_ | actions records the Actions secrets and variables the operator<br />created. |  | Optional: \{\} <br /> |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#condition-v1-meta) array_ | conditions report the state of the org in Gitea. "Ready" is True once<br />the org exists and matches the spec; "TeamsSynced" is True once every<br />team and its members are applied. A team member that doesn't exist in<br />Gitea leaves TeamsSynced False with reason MemberNotFound until the<br />user is created. |  | Optional: \{\} <br /> |

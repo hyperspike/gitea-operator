@@ -82,12 +82,12 @@ password Secret it names doesn't exist, and a Secret per access token.
 ## Reconciling
 
 - **Declarative, but not exclusive.** Controllers make what a spec lists
-  exist and match. For lists inside the forge (webhooks, branch
-  protections, labels, Actions secrets, deploy keys) they record what they
+  exist and match. For lists inside the forge (teams, SSH keys, webhooks,
+  branch protections, labels, Actions secrets, deploy keys) they record what they
   created in `status` and remove only those when the spec drops them, so
   things people or other tools add by hand survive. Topics and
-  collaborators are the exception: while their lists are non-empty they are
-  exact. Each guide says which rule applies.
+  collaborators on a `Repo` are the exception: while their lists are
+  non-empty they are exact. Each guide says which rule applies.
 - **Config changes roll the pod.** The Gitea pod template carries a hash of
   its configuration and of the Secrets it reads values from, so a change to
   either rolls the StatefulSet. Credentials the operator only passes through

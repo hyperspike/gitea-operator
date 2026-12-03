@@ -61,14 +61,17 @@ var _ = Describe("Org Gitea calls", func() {
 	}
 
 	Describe("reconcileTeams", func() {
-		It("removes undeclared teams but never Gitea's Owners team", func() {
+		It("deletes a team the spec dropped, but not ones created in the forge or Owners", func() {
 			f := newFakeGitea(map[string]fakeResponse{
-				teamsSearch:              teamList(&g.Team{ID: 1, Name: giteaOwnersTeam}, &g.Team{ID: 2, Name: "stale"}),
+				teamsSearch: teamList(&g.Team{ID: 1, Name: giteaOwnersTeam}, &g.Team{ID: 2, Name: "stale"},
+					&g.Team{ID: 3, Name: "made-by-hand"}),
 				"DELETE /api/v1/teams/2": {http.StatusNoContent, nil},
 			})
 			defer f.Close()
 
-			problems, err := reconcilerFor(f).reconcileTeams(ctx, orgWithTeams(), nil)
+			org := orgWithTeams()
+			org.Status.Teams = []string{"stale"}
+			problems, err := reconcilerFor(f).reconcileTeams(ctx, org, nil)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(problems).To(BeEmpty())
 
@@ -76,6 +79,21 @@ var _ = Describe("Org Gitea calls", func() {
 			Expect(w).To(HaveLen(1))
 			Expect(w[0].route).To(Equal("DELETE /api/v1/teams/2"))
 			Expect(recorder.Events).To(Receive(ContainSubstring("TeamDeleted")))
+			Expect(org.Status.Teams).To(BeEmpty())
+		})
+
+		It("manages a declared team that already existed", func() {
+			f := newFakeGitea(map[string]fakeResponse{
+				teamsSearch: teamList(devsInGitea, &g.Team{ID: 3, Name: "made-by-hand"}),
+				members:     userList("alice"),
+			})
+			defer f.Close()
+
+			org := orgWithTeams(devs("alice"))
+			_, err := reconcilerFor(f).reconcileTeams(ctx, org, nil)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(f.writes()).To(BeEmpty())
+			Expect(org.Status.Teams).To(Equal([]string{"devs"}))
 		})
 
 		It("creates a missing team and adds its members", func() {

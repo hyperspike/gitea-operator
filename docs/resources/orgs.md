@@ -47,9 +47,11 @@ spec:
 | `members` | Usernames. |
 | `memberPolicy` | How `members` is applied; see below. |
 
-`teams` is exact: teams in the spec are created and kept matching it, and
-teams created in the forge that aren't in the spec are deleted (with a
-`TeamDeleted` event). The built-in `Owners` team is never touched.
+Teams in the spec are created, or adopted if they already exist, and kept
+matching it; `status.teams` lists them. Removing a team from the spec
+deletes it (with a `TeamDeleted` event). Teams created in the forge that
+were never in the spec are left alone, and the built-in `Owners` team is
+never touched.
 
 ### Membership
 
