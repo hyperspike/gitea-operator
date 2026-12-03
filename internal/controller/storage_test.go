@@ -137,11 +137,11 @@ var _ = Describe("Volume sizes", func() {
 		claim := func(sts *appsv1.StatefulSet) resource.Quantity {
 			return sts.Spec.VolumeClaimTemplates[0].Spec.Resources.Requests[corev1.ResourceStorage]
 		}
-		Expect(sameSize(claim(runnerStatefulSet(runner, "http://git", "git")), gib("10Gi"))).To(BeTrue())
+		Expect(sameSize(claim(runnerStatefulSet(runner, testTarget("http://git"))), gib("10Gi"))).To(BeTrue())
 
 		size := gib("25Gi")
 		runner.Spec.Storage = &hyperspikeiov1.RunnerStorageSpec{Size: &size}
-		Expect(sameSize(claim(runnerStatefulSet(runner, "http://git", "git")), size)).To(BeTrue())
+		Expect(sameSize(claim(runnerStatefulSet(runner, testTarget("http://git"))), size)).To(BeTrue())
 	})
 
 	It("sizes the Gitea data volume from the spec", func() {

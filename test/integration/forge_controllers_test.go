@@ -500,6 +500,41 @@ var _ = Describe("Forge controllers", func() {
 					Expect(meta.IsStatusConditionTrue(runner.Status.Conditions, "Ready")).To(BeTrue())
 				})
 
+				It("stores an instance-wide registration token, and fetches it again to scale up", func() {
+					inst := instance()
+					Expect(k8sClient.Create(ctx, &hyperv1.Runner{
+						ObjectMeta: metav1.ObjectMeta{Name: "site-runners", Namespace: ns},
+						Spec:       hyperv1.RunnerSpec{Replicas: new(int32(1)), Instance: &inst},
+					})).To(Succeed())
+
+					mustReconcile(ctx, runrs, key("site-runners"))
+					secret := &corev1.Secret{}
+					Expect(k8sClient.Get(ctx, key("site-runners"), secret)).To(Succeed())
+					first := string(secret.Data["token"])
+					Expect(first).NotTo(BeEmpty())
+					runner := &hyperv1.Runner{}
+					Expect(k8sClient.Get(ctx, key("site-runners"), runner)).To(Succeed())
+					Expect(meta.IsStatusConditionTrue(runner.Status.Conditions, "Ready")).To(BeTrue())
+
+					// A token reset in the forge leaves a stale one stored.
+					// Nothing new registers, so it stays until runners scale
+					// up, when the forge's current token is fetched again.
+					secret.Data["token"] = []byte("stale")
+					Expect(k8sClient.Update(ctx, secret)).To(Succeed())
+					mustReconcile(ctx, runrs, key("site-runners"))
+					Expect(k8sClient.Get(ctx, key("site-runners"), secret)).To(Succeed())
+					Expect(string(secret.Data["token"])).To(Equal("stale"))
+
+					Expect(k8sClient.Get(ctx, key("site-runners"), runner)).To(Succeed())
+					runner.Spec.Replicas = new(int32(2))
+					Expect(k8sClient.Update(ctx, runner)).To(Succeed())
+					mustReconcile(ctx, runrs, key("site-runners"))
+					Expect(k8sClient.Get(ctx, key("site-runners"), secret)).To(Succeed())
+					Expect(string(secret.Data["token"])).To(Equal(first))
+
+					mustDelete(ctx, runrs, &hyperv1.Runner{}, key("site-runners"))
+				})
+
 				It("reports why there is no token for an org the forge doesn't have", func() {
 					Expect(k8sClient.Create(ctx, &hyperv1.Org{
 						ObjectMeta: metav1.ObjectMeta{Name: "not-in-forge", Namespace: ns},

@@ -24,6 +24,7 @@ import (
 
 // RunnerSpec is the desired state of a set of Actions runners.
 // +kubebuilder:validation:XValidation:rule="!has(self.userNamespaces) || !self.userNamespaces || self.rootless",message="userNamespaces requires rootless"
+// +kubebuilder:validation:XValidation:rule="(has(self.org) ? 1 : 0) + (has(self.instance) && size(self.instance.name) > 0 ? 1 : 0) + (has(self.remote) ? 1 : 0) == 1",message="set exactly one of org, instance and remote"
 type RunnerSpec struct {
 	// replicas is the number of runners. Defaults to 1.
 	// +kubebuilder:default:=1
@@ -79,12 +80,51 @@ type RunnerSpec struct {
 	// +optional
 	Config *RunnerConfig `json:"config,omitempty"`
 
-	// org to register the runners in.
+	// org to register the runners in, on the org's Gitea. Exactly one of
+	// org, instance and remote is set.
 	// +optional
 	Org *OrgRef `json:"org,omitempty"`
-	// instance is not read: runners are registered in org, on its Gitea.
+
+	// instance registers the runners instance-wide on a Gitea, so every
+	// repository on it can use them. An instance with an empty name is
+	// treated as unset.
 	// +optional
-	Instance InstanceType `json:"instance,omitempty"`
+	Instance *InstanceType `json:"instance,omitempty"`
+
+	// remote registers the runners with a forge the operator doesn't
+	// manage, such as a Gitea in another cluster, using a registration token
+	// minted there. The operator makes no API calls to that forge, so it
+	// can't remove the runners' registrations when replicas are scaled away
+	// or the Runner is deleted.
+	// +optional
+	Remote *RunnerRemote `json:"remote,omitempty"`
+}
+
+// RunnerRemote is a forge the runners register with using a registration
+// token from its Actions settings.
+type RunnerRemote struct {
+	// url of the forge as the runner pods reach it, such as
+	// https://git.example.com.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=2048
+	// +kubebuilder:validation:Pattern=`^https?://`
+	// +required
+	URL string `json:"url"`
+
+	// registrationTokenSecretRef is the key of a Secret, in the Runner's
+	// namespace, holding a runner registration token from the forge: the
+	// instance's, an org's or a repository's, which decides where the
+	// runners are registered. The token is read only when a runner first
+	// registers; it keeps its own credentials on its volume after that.
+	// +required
+	RegistrationTokenSecretRef corev1.SecretKeySelector `json:"registrationTokenSecretRef"`
+
+	// caSecretRef is the key of a Secret, in the Runner's namespace,
+	// holding the PEM CA certificates that signed the forge's certificate,
+	// when they aren't publicly trusted. The runners trust them on top of
+	// the public CAs. A change rolls the runner pods.
+	// +optional
+	CASecretRef *corev1.SecretKeySelector `json:"caSecretRef,omitempty"`
 }
 
 // RunnerStorageSpec sets the runner volume size. It can grow after creation
@@ -149,9 +189,14 @@ type RunnerCacheConfig struct {
 
 // RunnerStatus is the observed state of a Runner.
 type RunnerStatus struct {
-	// tls is true when the runner's Gitea instance serves TLS.
+	// tls is true when the runners connect to their forge over TLS.
 	// +optional
 	TLS bool `json:"tls,omitempty"`
+
+	// url the runners connect to their forge at.
+	// +kubebuilder:validation:MaxLength=2048
+	// +optional
+	URL string `json:"url,omitempty"`
 
 	// provisioned is true once the runner StatefulSet has been created.
 	// It is deprecated in favour of the Ready condition: it is still set,
@@ -171,10 +216,12 @@ type RunnerStatus struct {
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 
-// Runner is a set of act_runner pods registered to an Org, which run its
-// repositories' Actions jobs in Docker.
+// Runner is a set of act_runner pods that run Actions jobs in Docker,
+// registered to an Org, to a whole Gitea instance, or to a forge the
+// operator doesn't manage.
 // +kubebuilder:printcolumn:name="Ready",type="string",JSONPath=`.status.conditions[?(@.type=="Ready")].status`
 // +kubebuilder:printcolumn:name="Reason",type="string",priority=1,JSONPath=`.status.conditions[?(@.type=="Ready")].reason`
+// +kubebuilder:printcolumn:name="URL",type="string",priority=1,JSONPath=".status.url"
 // +kubebuilder:printcolumn:name="Rootless",type="boolean",priority=1,JSONPath=".spec.rootless"
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp"
 type Runner struct {

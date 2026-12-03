@@ -36,14 +36,22 @@ import (
 // runnerFinalizer holds a Runner until its runners are removed from the org.
 const runnerFinalizer = "runner.hyperspike.io/finalizer"
 
-// errRunnerAPIUnsupported means the forge has no API to list and delete an
-// org's runners: Gitea before 1.25, and Forgejo releases without it.
-var errRunnerAPIUnsupported = errors.New("the forge has no API to remove an org's runners")
+// errRunnerAPIUnsupported means the forge has no API to list and delete
+// runners that the operator understands: Gitea before 1.25, and Forgejo.
+var errRunnerAPIUnsupported = errors.New("the forge has no API to remove runners")
 
 // runnerOrdinal returns the StatefulSet ordinal of a registered runner of
-// runner: act_runner registers under its pod's hostname, <runner>-<n>.
-func runnerOrdinal(runner *hyperv1.Runner, registered string) (int, bool) {
-	m := regexp.MustCompile(`^` + regexp.QuoteMeta(runner.Name) + `-(\d+)$`).FindStringSubmatch(registered)
+// runner. act_runner registers as <runner>-<n>.<namespace>; runners that
+// registered before the namespace was added are <runner>-<n>, which an
+// org-scoped Runner still claims. The admin API lists every runner on the
+// instance, org and repository ones too, so an instance-wide Runner only
+// claims the namespaced form.
+func runnerOrdinal(runner *hyperv1.Runner, scope runnerScope, registered string) (int, bool) {
+	suffix := `\.` + regexp.QuoteMeta(runner.Namespace)
+	if scope.org != "" {
+		suffix = `(?:` + suffix + `)?`
+	}
+	m := regexp.MustCompile(`^` + regexp.QuoteMeta(runner.Name) + `-(\d+)` + suffix + `$`).FindStringSubmatch(registered)
 	if m == nil {
 		return 0, false
 	}
@@ -51,26 +59,28 @@ func runnerOrdinal(runner *hyperv1.Runner, registered string) (int, bool) {
 	return n, err == nil
 }
 
-// pruneRunners removes the runner's registrations from its org whose ordinal
+// pruneRunners removes the runner's registrations in scope whose ordinal
 // is keep or higher, so replicas scaled away and a deleted Runner don't stay
 // listed as offline. With onlyOffline, runners still connected are left: a
 // pod being scaled away finishes its job first.
-func pruneRunners(h *hyperspikeClient.Client, org *hyperv1.Org, runner *hyperv1.Runner,
+func pruneRunners(h *hyperspikeClient.Client, scope runnerScope, runner *hyperv1.Runner,
 	keep int, onlyOffline bool) (int, error) {
 	var stale []*g.ActionRunner
 	for page := 1; ; page++ {
-		res, resp, err := h.ListOrgActionRunners(org.GiteaName(), g.ListActionRunnersOptions{
-			ListOptions: g.ListOptions{Page: page, PageSize: giteaPageSize},
-		})
+		res, resp, err := scope.list(h, page)
 		if err != nil {
-			if resp == nil || resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed {
+			// A forge that doesn't route the API, or answers it in another
+			// shape (Forgejo's runner API returns a bare list), can't be
+			// pruned through it.
+			if resp == nil || resp.StatusCode == http.StatusNotFound ||
+				resp.StatusCode == http.StatusMethodNotAllowed || resp.StatusCode == http.StatusOK {
 				return 0, fmt.Errorf("%w: %w", errRunnerAPIUnsupported, err)
 			}
 			return 0, err
 		}
 		for _, ar := range res.Runners {
-			n, ok := runnerOrdinal(runner, ar.Name)
-			if !ok || n < keep || (onlyOffline && ar.Status != "offline") {
+			n, ok := runnerOrdinal(runner, scope, ar.Name)
+			if !ok || n < keep || (onlyOffline && ar.Status != offlineStatus) {
 				continue
 			}
 			stale = append(stale, ar)
@@ -82,7 +92,7 @@ func pruneRunners(h *hyperspikeClient.Client, org *hyperv1.Org, runner *hyperv1.
 	var errs []error
 	removed := 0
 	for _, ar := range stale {
-		resp, err := h.DeleteOrgActionRunner(org.GiteaName(), ar.ID)
+		resp, err := scope.delete(h, ar.ID)
 		if err != nil && (resp == nil || resp.StatusCode != http.StatusNotFound) {
 			errs = append(errs, fmt.Errorf("removing runner %s: %w", ar.Name, err))
 			continue
@@ -92,28 +102,36 @@ func pruneRunners(h *hyperspikeClient.Client, org *hyperv1.Org, runner *hyperv1.
 	return removed, errors.Join(errs...)
 }
 
-// finalizeRunner removes a deleted Runner's registrations from its org, then
-// releases the finalizer. Removing them is a courtesy: when the forge can't
-// be reached or has no API for it, a Warning event says so and the Runner is
-// released anyway, rather than held for something a person can do in the
-// org's settings.
+// finalizeRunner removes a deleted Runner's registrations from its org or
+// instance, then releases the finalizer. Removing them is a courtesy: when
+// the forge can't be reached or has no API for it, a Warning event says so
+// and the Runner is released anyway, rather than held for something a
+// person can do in the forge's settings. A remote forge's registrations
+// are left to its admins.
 func (r *RunnerReconciler) finalizeRunner(ctx context.Context, runner *hyperv1.Runner) error {
 	if !controllerutil.ContainsFinalizer(runner, runnerFinalizer) {
 		return nil
 	}
-	h, _, org, err := hyperspikeClient.BuildFromOrg(ctx, r.Client, runner.Spec.Org, runner.Namespace)
-	switch {
-	case err != nil || h == nil:
-		log.FromContext(ctx).Info("can't reach the runner's forge; leaving its registrations", "error", err)
-	default:
-		if n, err := pruneRunners(h, org, runner, 0, false); err != nil {
-			r.Recorder.Eventf(runner, nil, corev1.EventTypeWarning, "RunnersNotRemoved", "Delete",
-				"remove the runners named %s-<n> in org %s's settings: %v", runner.Name, org.GiteaName(), err)
-		} else if n > 0 {
-			r.Recorder.Eventf(runner, nil, corev1.EventTypeNormal, "RunnersRemoved", "Delete",
-				"removed %d runners from org %s", n, org.GiteaName())
-		}
+	if runner.Spec.Remote == nil {
+		r.removeRegistrations(ctx, runner)
 	}
 	controllerutil.RemoveFinalizer(runner, runnerFinalizer)
 	return r.Update(ctx, runner)
+}
+
+func (r *RunnerReconciler) removeRegistrations(ctx context.Context, runner *hyperv1.Runner) {
+	m, _, err := r.resolveManagedRunner(ctx, runner)
+	if err != nil || m == nil {
+		log.FromContext(ctx).Info("can't reach the runner's forge; leaving its registrations", "error", err)
+		return
+	}
+	n, err := pruneRunners(m.h, m.scope, runner, 0, false)
+	switch {
+	case err != nil:
+		r.Recorder.Eventf(runner, nil, corev1.EventTypeWarning, "RunnersNotRemoved", "Delete",
+			"remove the runners named %s-<n>.%s in the settings of %s: %v", runner.Name, runner.Namespace, m.scope, err)
+	case n > 0:
+		r.Recorder.Eventf(runner, nil, corev1.EventTypeNormal, "RunnersRemoved", "Delete",
+			"removed %d runners from %s", n, m.scope)
+	}
 }

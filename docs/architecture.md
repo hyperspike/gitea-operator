@@ -76,9 +76,10 @@ with the instance, except the data volume claim unless
 identities are deleted by the operator through a finalizer; backup buckets
 are kept.
 
-A `Runner` creates a StatefulSet, ServiceAccount and registration-token
-Secret named after it, and a ConfigMap `<runner>-config` with act_runner's
-configuration. A `User` creates `<user>-password` when the
+A `Runner` creates a StatefulSet and ServiceAccount named after it, a
+ConfigMap `<runner>-config` with act_runner's configuration, and, on an
+instance the operator manages, a registration-token Secret named after it
+and, with TLS, a ConfigMap `<runner>-ca` with the instance's CA. A `User` creates `<user>-password` when the
 password Secret it names doesn't exist, and a Secret per access token.
 
 ## Reconciling

@@ -35,7 +35,7 @@ var _ = Describe("Runner config", func() {
 	}
 	render := func(r *hyperspikeiov1.Runner) *corev1.PodTemplateSpec {
 		GinkgoHelper()
-		sts := runnerStatefulSet(r, "https://git.example", "git")
+		sts := runnerStatefulSet(r, testTarget("https://git.example"))
 		Expect(applyRunnerConfig(r, &sts.Spec.Template)).To(Succeed())
 		return &sts.Spec.Template
 	}
