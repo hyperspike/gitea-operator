@@ -22,6 +22,7 @@ import (
 	"context"
 	"net/http"
 	"slices"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -64,6 +65,7 @@ var _ = Describe("Forge controllers", func() {
 				repos *controller.RepoReconciler
 				migr  *controller.MigrateRepoReconciler
 				runrs *controller.RunnerReconciler
+				oauth *controller.OAuthAppReconciler
 				// orgEvents and userEvents record the Org and User
 				// reconcilers' events.
 				orgEvents  *events.FakeRecorder
@@ -103,6 +105,7 @@ var _ = Describe("Forge controllers", func() {
 				repos = &controller.RepoReconciler{Client: k8sClient, Scheme: scheme}
 				runrs = &controller.RunnerReconciler{Client: k8sClient, Scheme: scheme, Recorder: events.NewFakeRecorder(100)}
 				migr = &controller.MigrateRepoReconciler{Client: k8sClient, Scheme: scheme, Recorder: events.NewFakeRecorder(100)}
+				oauth = &controller.OAuthAppReconciler{Client: k8sClient, Scheme: scheme, Recorder: events.NewFakeRecorder(100)}
 			})
 
 			instance := func() hyperv1.InstanceType { return hyperv1.InstanceType{Name: instanceName} }
@@ -614,6 +617,83 @@ var _ = Describe("Forge controllers", func() {
 					Expect(k8sClient.Get(ctx, key(connRunner), runner)).To(Succeed())
 					Expect(runner.Status.URL).To(Equal(f.URL))
 					mustDelete(ctx, runrs, &hyperv1.Runner{}, key(connRunner))
+				})
+			})
+
+			Describe("OAuthApp", func() {
+				const appName = "argocd"
+				secretKey := func() types.NamespacedName { return key(appName + "-oauth-client") }
+				credentials := func() *corev1.Secret {
+					GinkgoHelper()
+					s := &corev1.Secret{}
+					Expect(k8sClient.Get(ctx, secretKey(), s)).To(Succeed())
+					return s
+				}
+
+				It("registers the application and writes its credentials and the forge's OIDC endpoints", func() {
+					Expect(k8sClient.Create(ctx, &hyperv1.OAuthApp{
+						ObjectMeta: metav1.ObjectMeta{Name: appName, Namespace: ns},
+						Spec: hyperv1.OAuthAppSpec{
+							Instance:     instance(),
+							RedirectURIs: []string{"https://argocd.example.com/auth/callback"},
+							// Gitea sets it; Forgejo doesn't have it, which
+							// mustn't turn into an update on every reconcile.
+							SkipSecondaryAuthorization: true,
+						},
+					})).To(Succeed())
+					mustReconcile(ctx, oauth, key(appName))
+
+					app := &hyperv1.OAuthApp{}
+					Expect(k8sClient.Get(ctx, key(appName), app)).To(Succeed())
+					Expect(app.Status.ApplicationID).NotTo(BeZero())
+					forgeApp, _, err := api.GetOauth2(app.Status.ApplicationID)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(forgeApp.Name).To(Equal(appName))
+					Expect(forgeApp.ConfidentialClient).To(BeTrue())
+					Expect(forgeApp.RedirectURIs).To(ConsistOf("https://argocd.example.com/auth/callback"))
+
+					s := credentials()
+					Expect(string(s.Data["clientID"])).To(Equal(forgeApp.ClientID))
+					Expect(s.Data["clientSecret"]).NotTo(BeEmpty())
+					issuer := string(s.Data["issuer"])
+					Expect(issuer).To(HavePrefix("http"))
+					Expect(app.Status.Issuer).To(Equal(issuer))
+					Expect(string(s.Data["discoveryURL"])).To(
+						Equal(strings.TrimSuffix(issuer, "/") + "/.well-known/openid-configuration"))
+					Expect(string(s.Data["authorizationURL"])).To(HaveSuffix("/login/oauth/authorize"))
+					Expect(string(s.Data["tokenURL"])).To(HaveSuffix("/login/oauth/access_token"))
+					Expect(string(s.Data["userinfoURL"])).To(HaveSuffix("/login/oauth/userinfo"))
+
+					rv := s.ResourceVersion
+					mustReconcile(ctx, oauth, key(appName))
+					Expect(credentials().ResourceVersion).To(Equal(rv), "a matching application keeps its secret")
+				})
+
+				It("regenerates the client secret, keeping the client ID, when the redirect URIs change", func() {
+					before := credentials()
+					app := &hyperv1.OAuthApp{}
+					Expect(k8sClient.Get(ctx, key(appName), app)).To(Succeed())
+					app.Spec.RedirectURIs = append(app.Spec.RedirectURIs, "https://argocd.example.com/pkce/verify")
+					Expect(k8sClient.Update(ctx, app)).To(Succeed())
+					mustReconcile(ctx, oauth, key(appName))
+
+					forgeApp, _, err := api.GetOauth2(app.Status.ApplicationID)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(forgeApp.RedirectURIs).To(HaveLen(2))
+					after := credentials()
+					Expect(after.Data["clientID"]).To(Equal(before.Data["clientID"]))
+					Expect(after.Data["clientSecret"]).NotTo(Equal(before.Data["clientSecret"]))
+				})
+
+				It("deletes the application with the OAuthApp", func() {
+					app := &hyperv1.OAuthApp{}
+					Expect(k8sClient.Get(ctx, key(appName), app)).To(Succeed())
+					id := app.Status.ApplicationID
+					mustDelete(ctx, oauth, &hyperv1.OAuthApp{}, key(appName))
+					_, resp, err := api.GetOauth2(id)
+					Expect(err).To(HaveOccurred())
+					Expect(resp.StatusCode).To(Equal(http.StatusNotFound))
+					Expect(k8sClient.Delete(ctx, credentials())).To(Succeed())
 				})
 			})
 

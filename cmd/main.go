@@ -334,6 +334,14 @@ func main() {
 		setupLog.Error(err, "unable to create controller", "controller", "Auth")
 		os.Exit(1)
 	}
+	if err := (&controller.OAuthAppReconciler{
+		Client:   mgr.GetClient(),
+		Scheme:   mgr.GetScheme(),
+		Recorder: mgr.GetEventRecorder("gitea-oauthapp-controller"),
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "OAuthApp")
+		os.Exit(1)
+	}
 	if err := (&controller.MigrateRepoReconciler{
 		Client:   mgr.GetClient(),
 		Scheme:   mgr.GetScheme(),

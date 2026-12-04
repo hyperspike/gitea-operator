@@ -68,9 +68,10 @@ const (
 	// environment.
 	woodpeckerSecretsDir = "/run/secrets/woodpecker" // #nosec G101 -- a directory, not a credential
 
-	// woodpeckerOAuthIDAnnotation on the OAuth Secret records the forge's
-	// id for the application whose credentials it holds.
-	woodpeckerOAuthIDAnnotation = "hyperspike.io/oauth-application-id"
+	// oauthApplicationIDAnnotation on a Woodpecker's or an OAuthApp's
+	// Secret records the forge's id for the OAuth2 application whose
+	// credentials it holds.
+	oauthApplicationIDAnnotation = "hyperspike.io/oauth-application-id"
 	// woodpeckerOwnerLabel marks the database objects the operator makes in
 	// the Gitea's namespace for a Woodpecker, which may be in another one.
 	// Its value is a hash, since the Woodpecker's namespace and name can be
@@ -409,7 +410,7 @@ func (r *WoodpeckerReconciler) upsertWoodpeckerOAuth(ctx context.Context, wp *hy
 		return woodpeckerOAuth{}, err
 	}
 	if err == nil {
-		id, _ := strconv.ParseInt(secret.Annotations[woodpeckerOAuthIDAnnotation], 10, 64)
+		id, _ := strconv.ParseInt(secret.Annotations[oauthApplicationIDAnnotation], 10, 64)
 		app, resp, gerr := h.GetOauth2(id)
 		switch {
 		case gerr == nil:
@@ -436,7 +437,7 @@ func (r *WoodpeckerReconciler) upsertWoodpeckerOAuth(ctx context.Context, wp *hy
 		"OAuth2 application %s created in the forge", opt.Name)
 	return woodpeckerOAuth{clientID: app.ClientID}, r.upsertWoodpeckerSecret(ctx, wp, wp.Name+"-oauth",
 		map[string][]byte{woodpeckerClientKey: []byte(app.ClientID), woodpeckerClientSecret: []byte(app.ClientSecret)},
-		map[string]string{woodpeckerOAuthIDAnnotation: strconv.FormatInt(app.ID, 10)})
+		map[string]string{oauthApplicationIDAnnotation: strconv.FormatInt(app.ID, 10)})
 }
 
 // deleteOAuthByName deletes the admin's OAuth2 applications named name.

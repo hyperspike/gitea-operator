@@ -184,7 +184,7 @@ var _ = Describe("Woodpecker", func() {
 		secret := &corev1.Secret{}
 		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: key.Name + "-oauth", Namespace: DEFAULT}, secret)).To(Succeed())
 		Expect(secret.Data).To(HaveKeyWithValue(woodpeckerClientSecret, []byte("csecret")))
-		Expect(secret.Annotations).To(HaveKeyWithValue(woodpeckerOAuthIDAnnotation, "7"))
+		Expect(secret.Annotations).To(HaveKeyWithValue(oauthApplicationIDAnnotation, "7"))
 
 		// A new url updates the redirect in place.
 		moved := app

@@ -1,0 +1,17 @@
+apiVersion: hyperspike.io/v1
+kind: OAuthApp
+metadata:
+  labels:
+    app.kubernetes.io/name: forge-operator
+    app.kubernetes.io/managed-by: kustomize
+  name: argocd
+spec:
+  instance:
+    name: gitea
+  redirectURIs:
+  - https://argocd.example.com/auth/callback
+  # Written to the Secret argocd-oauth-client: clientID, clientSecret,
+  # issuer, discoveryURL, authorizationURL, tokenURL and userinfoURL, and
+  # ca.crt when the forge is served with a private CA.
+  # secretName: argocd-oauth-client
+  # confidential: true

@@ -97,6 +97,14 @@ resources:
     namespaced: true
   controller: true
   domain: hyperspike.io
+  kind: OAuthApp
+  path: hyperspike.io/forge-operator/api/v1
+  version: v1
+- api:
+    crdVersion: v1
+    namespaced: true
+  controller: true
+  domain: hyperspike.io
   kind: Backup
   path: hyperspike.io/forge-operator/api/v1
   version: v1

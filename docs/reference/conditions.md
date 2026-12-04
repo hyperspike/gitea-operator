@@ -46,7 +46,7 @@ A `Gitea` carries its `Forge`'s conditions, and one of its own:
 | `Migrated` | True | `Mirrored` | The `Forge` runs the instance, and the `Gitea`'s spec is copied to it. |
 | | True | `ForgeManagedDirectly` | Something other than the operator writes the `Forge`'s spec, so the `Gitea` is no longer read. Delete it. |
 
-## User, Repo, Runner
+## User, Repo, Runner, OAuthApp
 
 | Reason | Meaning |
 |--------|---------|
