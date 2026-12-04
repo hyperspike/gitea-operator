@@ -20,7 +20,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"strings"
+	"regexp"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -99,11 +99,16 @@ func runnerGracePeriod(runner *hyperv1.Runner) int64 {
 	return int64((runnerShutdownTimeout(runner) + time.Minute).Seconds())
 }
 
+// runnerEnvReference is what gitea-runner expands in config values: ${NAME}
+// with NAME an identifier. Anything else, such as ${X:-d} or ${{, it leaves
+// as written, along with the $ an escape would add.
+var runnerEnvReference = regexp.MustCompile(`\$\{[A-Za-z_][A-Za-z0-9_]*\}`)
+
 // literal escapes v for gitea-runner's config, which expands ${NAME} from
 // its environment and fails to load when NAME is unset; $${NAME} is a
 // literal ${NAME}.
 func literal(v string) string {
-	return strings.ReplaceAll(v, "${", "$${")
+	return runnerEnvReference.ReplaceAllStringFunc(v, func(ref string) string { return "$" + ref })
 }
 
 // runnerConfigYAML renders gitea-runner's config.yaml from spec.labels and
