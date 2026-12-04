@@ -145,8 +145,12 @@ aren't drained during working hours, or roll them when no workflows run.
 An agent removes a workflow's step pods, volume and Services when the
 workflow ends, but not when it is killed. Step pods are labelled with the
 agent pod that started them (`hyperspike.io/woodpecker-agent-pod`), and
-once that pod is gone the operator deletes its step pods, the volumes they
-mount, the Secrets Woodpecker made for them and their Services. Deleting
+once that pod is gone the operator deletes its step pods, the workflow's
+volume, the Secrets Woodpecker made for them and their Services. Volumes
+of your own that steps mount, through the server's `WOODPECKER_VOLUME` or
+a trusted repository's `volumes`, are kept. The server gives a killed
+agent's workflow to another agent once its lease expires, and that run
+reuses the same names, so it can only start once these are gone. Deleting
 the `WoodpeckerAgent` deletes everything its agents started.
 
 ### Agents in another cluster

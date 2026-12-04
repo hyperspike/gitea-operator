@@ -150,9 +150,14 @@ func (r *WoodpeckerAgentReconciler) reconcileAgent(ctx context.Context, agent *h
 		return ctrl.Result{RequeueAfter: pipelineNamespacePollInterval}, nil
 	}
 	agent.Status.Server = srv.address
-	err = r.upsertAgent(ctx, agent, srv)
+	replacing, err := r.upsertAgent(ctx, agent, srv)
 	if err == nil {
 		err = r.collectLeftovers(ctx, agent)
+	}
+	if err == nil && replacing {
+		markCondition(agent, &agent.Status.Conditions, conditionReady, metav1.ConditionFalse, "Replacing",
+			"replacing the agents' StatefulSet, whose volumes stateless agents no longer use")
+		return ctrl.Result{}, nil
 	}
 	markReadyCondition(agent, &agent.Status.Conditions, err, metav1.ConditionTrue, reasonSynced,
 		"the agents' StatefulSet is in place, connecting to "+srv.address)
@@ -288,25 +293,25 @@ func pipelineRBACName(agent *hyperv1.WoodpeckerAgent) string {
 	return agent.Name + "-" + agentOwner(agent) + "-pipelines"
 }
 
-func (r *WoodpeckerAgentReconciler) upsertAgent(ctx context.Context, agent *hyperv1.WoodpeckerAgent, srv agentServer) error {
+func (r *WoodpeckerAgentReconciler) upsertAgent(ctx context.Context, agent *hyperv1.WoodpeckerAgent, srv agentServer) (replacing bool, err error) {
 	sa := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: agent.Name, Namespace: agent.Namespace}}
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, sa, func() error {
 		sa.Labels = woodpeckerLabels(agent.Name)
 		return controllerutil.SetControllerReference(agent, sa, r.Scheme)
 	}); err != nil {
-		return fmt.Errorf("service account: %w", err)
+		return false, fmt.Errorf("service account: %w", err)
 	}
 	if err := r.upsertPipelineRBAC(ctx, agent); err != nil {
-		return fmt.Errorf("pipeline RBAC: %w", err)
+		return false, fmt.Errorf("pipeline RBAC: %w", err)
 	}
 
 	sts := woodpeckerAgentStatefulSet(agent, srv, r.OpenShift)
 	if err := setTemplateHash(&sts.Spec.Template); err != nil {
-		return err
+		return false, err
 	}
 	existing := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: agent.Name, Namespace: agent.Namespace}}
 	if err := r.Get(ctx, client.ObjectKeyFromObject(existing), existing); client.IgnoreNotFound(err) != nil {
-		return fmt.Errorf("statefulset: %w", err)
+		return false, fmt.Errorf("statefulset: %w", err)
 	}
 	if len(existing.Spec.VolumeClaimTemplates) > 0 || !existing.DeletionTimestamp.IsZero() {
 		// Agents used to keep agent.conf on a volume, and claim templates
@@ -314,12 +319,12 @@ func (r *WoodpeckerAgentReconciler) upsertAgent(ctx context.Context, agent *hype
 		// deletes the volumes. Its deletion requeues the agent.
 		if existing.DeletionTimestamp.IsZero() {
 			if err := r.Delete(ctx, existing); client.IgnoreNotFound(err) != nil {
-				return fmt.Errorf("statefulset: %w", err)
+				return false, fmt.Errorf("statefulset: %w", err)
 			}
 		}
-		return nil
+		return true, nil
 	}
-	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, existing, func() error {
+	_, err = controllerutil.CreateOrUpdate(ctx, r.Client, existing, func() error {
 		if existing.CreationTimestamp.IsZero() {
 			// The selector and claim templates are immutable.
 			existing.Spec = sts.Spec
@@ -332,9 +337,9 @@ func (r *WoodpeckerAgentReconciler) upsertAgent(ctx context.Context, agent *hype
 		return controllerutil.SetControllerReference(agent, existing, r.Scheme)
 	})
 	if err != nil {
-		return fmt.Errorf("statefulset: %w", err)
+		return false, fmt.Errorf("statefulset: %w", err)
 	}
-	return nil
+	return false, nil
 }
 
 // upsertPipelineRBAC grants the agents' ServiceAccount the pipeline Role.

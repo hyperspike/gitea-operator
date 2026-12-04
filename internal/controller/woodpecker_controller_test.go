@@ -426,6 +426,11 @@ var _ = Describe("WoodpeckerAgent", func() {
 		sts := &appsv1.StatefulSet{}
 		err = k8sClient.Get(ctx, key, sts)
 		Expect(apierrors.IsNotFound(err) || !sts.DeletionTimestamp.IsZero()).To(BeTrue(), "the old StatefulSet is deleted")
+		Expect(k8sClient.Get(ctx, key, agent)).To(Succeed())
+		ready := meta.FindStatusCondition(agent.Status.Conditions, conditionReady)
+		Expect(ready).NotTo(BeNil())
+		Expect(ready.Status).To(Equal(metav1.ConditionFalse))
+		Expect(ready.Reason).To(Equal("Replacing"))
 
 		cleanup(ctx, &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: DEFAULT}})
 		_, err = r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
@@ -472,33 +477,51 @@ var _ = Describe("WoodpeckerAgent", func() {
 				ClusterIP: "None", Ports: []corev1.ServicePort{{Port: 80}}}}
 		}
 
-		// Task "a" has steps on the live agent and on a dead one: its
-		// headless Service stays. Task "b" was only on the dead one.
-		kept := step("wp-live", string(live.UID), "a", nil)
+		pvc := func(name string) *corev1.PersistentVolumeClaim {
+			return &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: corev1.PersistentVolumeClaimSpec{
+				AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+				Resources:   corev1.VolumeResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")}},
+			}}
+		}
+		mount := func(claims ...string) func(*corev1.Pod) {
+			return func(p *corev1.Pod) {
+				for _, c := range claims {
+					p.Spec.Volumes = append(p.Spec.Volumes, corev1.Volume{Name: c, VolumeSource: corev1.VolumeSource{
+						PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: c}}})
+				}
+			}
+		}
+		// Workflow volumes, wp-<ulid>-<workflow ID>-default.
+		const volA, volB = "wp-01jd2x8k4m5n6p7q8r9s0t1v2w-a-default", "wp-01jd2x8k4m5n6p7q8r9s0t1v2w-b-default"
+
+		// Task "a" has steps on the live agent and on a dead one, as when
+		// a retried workflow reuses its names: its headless Service and
+		// volume stay. Task "b" was only on the dead one. "cache" is a
+		// user's claim a step mounts.
+		kept := step("wp-live", string(live.UID), "a", mount(volA))
 		obj(svc(woodpeckerHeadlessServiceName + "a"))
+		keptVolA := obj(pvc(volA))
+		cache := obj(pvc("cache"))
 		gone := []client.Object{
-			step("wp-dead-a", "dead-uid", "a", nil),
+			step("wp-dead-a", "dead-uid", "a", mount(volA)),
 			step("wp-dead-b", "dead-uid", "b", func(p *corev1.Pod) {
 				p.Labels[woodpeckerServiceLabel] = "wp-svc-b-db"
-				p.Spec.Volumes = []corev1.Volume{
-					{Name: "ws", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "wp-b-default"}}},
+				mount(volB, "cache")(p)
+				p.Spec.Volumes = append(p.Spec.Volumes, []corev1.Volume{
 					{Name: "s", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: "wp-dead-b-step-secret"}}},
 					{Name: "u", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: "users-own"}}},
-				}
+				}...)
 				p.Spec.ImagePullSecrets = []corev1.LocalObjectReference{{Name: "wp-dead-b"}}
 			}),
 			obj(svc(woodpeckerHeadlessServiceName + "b")),
 			obj(svc("wp-svc-b-db")),
 			obj(&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "wp-dead-b-step-secret"}}),
 			obj(&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "wp-dead-b"}}),
-			obj(&corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "wp-b-default"}, Spec: corev1.PersistentVolumeClaimSpec{
-				AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
-				Resources:   corev1.VolumeResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")}},
-			}}),
+			obj(pvc(volB)),
 		}
 		usersOwn := obj(&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "users-own"}})
 		DeferCleanup(func() {
-			for _, o := range append(gone, kept, usersOwn, &corev1.Service{ObjectMeta: metav1.ObjectMeta{
+			for _, o := range append(gone, kept, usersOwn, keptVolA, cache, &corev1.Service{ObjectMeta: metav1.ObjectMeta{
 				Name: woodpeckerHeadlessServiceName + "a", Namespace: pipelines}}) {
 				cleanup(ctx, o)
 			}
@@ -514,7 +537,7 @@ var _ = Describe("WoodpeckerAgent", func() {
 		for _, o := range gone {
 			Expect(deleted(o)).To(BeTrue(), "%T %s is deleted", o, o.GetName())
 		}
-		for _, o := range []client.Object{kept, usersOwn, &corev1.Service{ObjectMeta: metav1.ObjectMeta{
+		for _, o := range []client.Object{kept, usersOwn, keptVolA, cache, &corev1.Service{ObjectMeta: metav1.ObjectMeta{
 			Name: woodpeckerHeadlessServiceName + "a", Namespace: pipelines}}} {
 			Expect(deleted(o)).To(BeFalse(), "%T %s is kept", o, o.GetName())
 		}
@@ -523,6 +546,19 @@ var _ = Describe("WoodpeckerAgent", func() {
 		agent.DeletionTimestamp = &metav1.Time{Time: time.Now()}
 		Expect(r.collectLeftovers(ctx, agent)).To(Succeed())
 		Expect(deleted(kept)).To(BeTrue())
+		Expect(deleted(keptVolA)).To(BeTrue())
+		Expect(deleted(cache)).To(BeFalse(), "a user's claim is kept")
+	})
+
+	It("tells Woodpecker's workflow volumes from users' claims", func() {
+		const ulid = "01jd2x8k4m5n6p7q8r9s0t1v2w"
+		Expect(isWorkflowVolume("wp-"+ulid+"-42-default", "42")).To(BeTrue())
+		Expect(isWorkflowVolume("wp-"+ulid+"-ab-default", "AB")).To(BeTrue())
+		for _, claim := range []string{"cache", "wp-cache-42-default", "wp-" + ulid + "-43-default", "wp-" + ulid + "-42-data",
+			"wp-" + strings.ToUpper(ulid) + "-42-default", "wp-x" + ulid + "-42-default"} {
+			Expect(isWorkflowVolume(claim, "42")).To(BeFalse(), claim)
+		}
+		Expect(isWorkflowVolume("wp-"+ulid+"--default", "")).To(BeFalse())
 	})
 
 	It("registers with a managed Woodpecker through its agent secret", func() {
