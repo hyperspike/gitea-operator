@@ -58,11 +58,20 @@ const (
 	// conditionJobsUnmatched is True while queued jobs match no Runner.
 	conditionJobsUnmatched = "JobsUnmatched"
 
+	// reasonPodsNotStarting is Ready's reason while runner pods don't
+	// start within idleTimeout.
+	reasonPodsNotStarting = "RunnerPodsNotStarting"
+
 	runnerTokenDir = "/runner-token"
 
 	defaultMaxRunners   = 10
 	defaultPollInterval = 20 * time.Second
 	defaultIdleTimeout  = 5 * time.Minute
+
+	// unsupportedRecheck is how often a forge too old for ephemeral
+	// runners is asked its version again. Nothing watches an external
+	// forge, so its upgrade is noticed only this way.
+	unsupportedRecheck = 10 * time.Minute
 )
 
 // runnerQueuedJobs is the operator's view of each Ephemeral Runner's
@@ -207,9 +216,9 @@ func (r *RunnerReconciler) reconcileEphemeral(ctx context.Context, runner *hyper
 		markReadyCondition(runner, &runner.Status.Conditions, err, "", "", "")
 		return ctrl.Result{}, err
 	}
-	notReady := func(reason, message string) (ctrl.Result, error) {
+	notReady := func(reason, message string, recheck time.Duration) (ctrl.Result, error) {
 		markCondition(runner, &runner.Status.Conditions, conditionReady, metav1.ConditionFalse, reason, message)
-		return ctrl.Result{}, nil
+		return ctrl.Result{RequeueAfter: recheck}, nil
 	}
 
 	f, err := detectForge(m.h)
@@ -218,11 +227,14 @@ func (r *RunnerReconciler) reconcileEphemeral(ctx context.Context, runner *hyper
 	}
 	switch {
 	case !f.ephemeral && f.forgejo:
-		return notReady("EphemeralUnsupported", fmt.Sprintf("Ephemeral runners need Forgejo 15 or later; the forge is %s", f.version))
+		return notReady("EphemeralUnsupported",
+			fmt.Sprintf("Ephemeral runners need Forgejo 15 or later; the forge is %s", f.version), unsupportedRecheck)
 	case !f.ephemeral:
-		return notReady("EphemeralUnsupported", fmt.Sprintf("Ephemeral runners need Gitea 1.26.2 or later; the forge is %s", f.version))
+		return notReady("EphemeralUnsupported",
+			fmt.Sprintf("Ephemeral runners need Gitea 1.26.2 or later; the forge is %s", f.version), unsupportedRecheck)
 	case f.forgejo && runner.Spec.Rootless:
-		return notReady("RootlessUnsupported", "Ephemeral runners on Forgejo run forgejo-runner, which has no rootless image")
+		// Changing the spec reconciles the Runner again.
+		return notReady("RootlessUnsupported", "Ephemeral runners on Forgejo run forgejo-runner, which has no rootless image", 0)
 	}
 
 	if err := r.upsertEphemeralObjects(ctx, runner, m, f); err != nil {
@@ -245,7 +257,8 @@ func (r *RunnerReconciler) reconcileEphemeral(ctx context.Context, runner *hyper
 	// A failed start still counts the pods started before it, and reaps:
 	// the error is returned once the status reflects them.
 	created, scaleErr := r.scaleUpEphemeral(ctx, runner, m, t, f, settings, mine, states)
-	if err := r.reapEphemeral(ctx, runner, m, f, settings, mine, states); err != nil {
+	stuck, err := r.reapEphemeral(ctx, runner, m, f, settings, mine, states)
+	if err != nil {
 		return fail(errors.Join(scaleErr, err))
 	}
 	if err := r.pruneEphemeralRegistrations(ctx, runner, m, f, q); err != nil {
@@ -255,12 +268,14 @@ func (r *RunnerReconciler) reconcileEphemeral(ctx context.Context, runner *hyper
 		forgetQueue(m.h, m.scope)
 	}
 
-	active, idle := 0, created
+	active, idle, pending := 0, created, false
 	for _, s := range states {
-		if s.busy {
+		switch {
+		case s.busy:
 			active++
-		} else if s.pod.DeletionTimestamp.IsZero() {
+		case s.pod.DeletionTimestamp.IsZero() && !slices.Contains(stuck, s.pod):
 			idle++
+			pending = pending || s.pod.Status.Phase == corev1.PodPending
 		}
 	}
 	runner.Status.QueuedJobs = int32(len(mine)) // #nosec G115 -- bounded by the forge's queue
@@ -272,6 +287,9 @@ func (r *RunnerReconciler) reconcileEphemeral(ctx context.Context, runner *hyper
 	runner.Status.Provisioned = true
 	if scaleErr != nil {
 		return fail(scaleErr)
+	}
+	if r.markPodsNotStarting(runner, settings, stuck, pending || created > 0) {
+		return requeue, nil
 	}
 	markCondition(runner, &runner.Status.Conditions, conditionReady, metav1.ConditionTrue, reasonSynced,
 		fmt.Sprintf("following the job queue of %s", m.scope))
@@ -495,39 +513,44 @@ func runnerTokenSecretName(pod string) string {
 // Runner's queued jobs and minIdle, oldest first; on Forgejo, pods whose
 // job is no longer queued (another runner took it, or it was cancelled).
 // A pod that took a job meanwhile finishes it before it stops.
+//
+// Pods still Pending past idleTimeout, unscheduled or unable to pull an
+// image, are removed whatever the queue says, since they hold the jobs
+// they were started for: the next poll starts others. They are returned.
 func (r *RunnerReconciler) reapEphemeral(ctx context.Context, runner *hyperv1.Runner, m *managedRunner,
-	f forgeInfo, settings autoscalingSettings, mine []queuedJob, states []runnerPodState) error {
-	var candidates []*corev1.Pod
+	f forgeInfo, settings autoscalingSettings, mine []queuedJob, states []runnerPodState) ([]*corev1.Pod, error) {
+	var stuck, candidates []*corev1.Pod
+	idle := 0
 	for _, s := range states {
 		p := s.pod
-		if s.busy || !p.DeletionTimestamp.IsZero() || time.Since(p.CreationTimestamp.Time) < settings.idleTimeout {
+		if s.busy || !p.DeletionTimestamp.IsZero() {
 			continue
 		}
-		if f.forgejo && s.waiting {
+		old := time.Since(p.CreationTimestamp.Time) >= settings.idleTimeout
+		if old && p.Status.Phase == corev1.PodPending {
+			stuck = append(stuck, p)
+			continue
+		}
+		idle++
+		if !old || (f.forgejo && s.waiting) {
 			continue
 		}
 		candidates = append(candidates, p)
 	}
 	if !f.forgejo {
-		idle := 0
-		for _, s := range states {
-			if !s.busy && s.pod.DeletionTimestamp.IsZero() {
-				idle++
-			}
-		}
 		excess := idle - len(mine) - settings.minIdle
 		slices.SortFunc(candidates, func(a, b *corev1.Pod) int {
 			return a.CreationTimestamp.Compare(b.CreationTimestamp.Time)
 		})
 		candidates = candidates[:max(0, min(excess, len(candidates)))]
 	}
-	for _, p := range candidates {
+	for _, p := range slices.Concat(stuck, candidates) {
 		if err := client.IgnoreNotFound(r.Delete(ctx, p)); err != nil {
-			return err
+			return nil, err
 		}
 		if id, err := strconv.ParseInt(p.Annotations[runnerIDAnnotation], 10, 64); err == nil {
 			if err := deleteForgeRunner(m.h, m.scope, id); err != nil {
-				log.FromContext(ctx).Error(err, "removing the runner of an idle pod", "pod", p.Name)
+				log.FromContext(ctx).Error(err, "removing the runner of a removed pod", "pod", p.Name)
 			}
 		}
 	}
@@ -535,7 +558,57 @@ func (r *RunnerReconciler) reapEphemeral(ctx context.Context, runner *hyperv1.Ru
 		r.Recorder.Eventf(runner, nil, corev1.EventTypeNormal, "RunnersScaledDown", "Scale",
 			"removed %d runner pods the job queue no longer needs", len(candidates))
 	}
-	return nil
+	return stuck, nil
+}
+
+// markPodsNotStarting sets Ready False while runner pods don't start: when
+// pods were removed for not starting within idleTimeout, and after that
+// while their replacements are still Pending, so a pod that can never
+// start (a bad image, a node selector nothing matches) doesn't flap Ready
+// each time it is replaced. pending is whether any of the Runner's pods is
+// waiting to start. It reports whether it set the condition.
+func (r *RunnerReconciler) markPodsNotStarting(runner *hyperv1.Runner, settings autoscalingSettings,
+	stuck []*corev1.Pod, pending bool) bool {
+	prev := meta.FindStatusCondition(runner.Status.Conditions, conditionReady)
+	was := prev != nil && prev.Status == metav1.ConditionFalse && prev.Reason == reasonPodsNotStarting
+	if len(stuck) == 0 {
+		if !was || !pending {
+			return false
+		}
+		// Keep the message about the pods removed.
+		markCondition(runner, &runner.Status.Conditions, conditionReady, metav1.ConditionFalse,
+			reasonPodsNotStarting, prev.Message)
+		return true
+	}
+	msg := fmt.Sprintf("runner pod %s didn't start within %s (%s); it was replaced",
+		stuck[0].Name, settings.idleTimeout, podStartProblem(stuck[0]))
+	if len(stuck) > 1 {
+		msg = fmt.Sprintf("%d runner pods, such as %s, didn't start within %s (%s); they were replaced",
+			len(stuck), stuck[0].Name, settings.idleTimeout, podStartProblem(stuck[0]))
+	}
+	markCondition(runner, &runner.Status.Conditions, conditionReady, metav1.ConditionFalse, reasonPodsNotStarting, msg)
+	if !was {
+		r.Recorder.Eventf(runner, nil, corev1.EventTypeWarning, reasonPodsNotStarting, "Scale", "%s", msg)
+	}
+	return true
+}
+
+// podStartProblem says why a Pending pod hasn't started: why it isn't
+// scheduled, or what a container is waiting on.
+func podStartProblem(p *corev1.Pod) string {
+	for _, c := range p.Status.Conditions {
+		if c.Type == corev1.PodScheduled && c.Status == corev1.ConditionFalse {
+			return strings.TrimSuffix(c.Reason+": "+c.Message, ": ")
+		}
+	}
+	for _, cs := range slices.Concat(p.Status.InitContainerStatuses, p.Status.ContainerStatuses) {
+		w := cs.State.Waiting
+		if w == nil || w.Reason == "" || w.Reason == "ContainerCreating" || w.Reason == "PodInitializing" {
+			continue
+		}
+		return strings.TrimSuffix(cs.Name+": "+w.Reason+": "+w.Message, ": ")
+	}
+	return "still Pending"
 }
 
 // pruneEphemeralRegistrations removes the Runner's registrations whose pod

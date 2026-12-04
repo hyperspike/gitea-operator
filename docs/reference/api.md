@@ -1149,7 +1149,7 @@ _Appears in:_
 | `maxRunners` _integer_ | maxRunners caps the runner pods the Runner has at once, busy or not.<br />Defaults to 10. |  | Maximum: 1000 <br />Minimum: 1 <br />Optional: \{\} <br /> |
 | `minIdle` _integer_ | minIdle keeps this many runners registered and waiting for a job,<br />so a job starts without waiting for a pod. Gitea only: a Forgejo<br />runner is started for one job, which must be queued first. Defaults<br />to 0. |  | Maximum: 100 <br />Minimum: 0 <br />Optional: \{\} <br /> |
 | `pollIntervalSeconds` _integer_ | pollIntervalSeconds is how often the operator reads the forge's job<br />queue. Defaults to 20. |  | Maximum: 600 <br />Minimum: 5 <br />Optional: \{\} <br /> |
-| `idleTimeoutMinutes` _integer_ | idleTimeoutMinutes is how long a runner pod may wait without a job<br />before the operator removes it, when the queue no longer needs it.<br />Defaults to 5. |  | Maximum: 1440 <br />Minimum: 1 <br />Optional: \{\} <br /> |
+| `idleTimeoutMinutes` _integer_ | idleTimeoutMinutes is how long a runner pod may wait without a job<br />before the operator removes it, when the queue no longer needs it,<br />and how long it may take to start before the operator replaces it.<br />Defaults to 5. |  | Maximum: 1440 <br />Minimum: 1 <br />Optional: \{\} <br /> |
 
 
 #### RunnerCacheConfig
@@ -1275,7 +1275,7 @@ _Appears in:_
 | `activeRunners` _integer_ | activeRunners is, for an Ephemeral Runner, the number of its runner<br />pods running a job. |  | Optional: \{\} <br /> |
 | `idleRunners` _integer_ | idleRunners is, for an Ephemeral Runner, the number of its runner<br />pods starting or waiting for a job. |  | Optional: \{\} <br /> |
 | `provisioned` _boolean_ | provisioned is true once the runner StatefulSet has been created.<br />It is deprecated in favour of the Ready condition: it is still set,<br />and will be removed in a later release. |  | Optional: \{\} <br /> |
-| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#condition-v1-meta) array_ | conditions report the runner's state. "Ready" is True once its<br />registration token, ServiceAccount and StatefulSet, or for an<br />Ephemeral Runner its runner pods, are in place,<br />and False, with a reason, while it waits for its Gitea instance or<br />the last attempt failed. For an Ephemeral Runner, "JobsUnmatched" is<br />True while queued jobs in its org or instance match no Ephemeral<br />Runner's labels there. |  | Optional: \{\} <br /> |
+| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#condition-v1-meta) array_ | conditions report the runner's state. "Ready" is True once its<br />registration token, ServiceAccount and StatefulSet, or for an<br />Ephemeral Runner its runner pods, are in place,<br />and False, with a reason, while it waits for its Gitea instance or<br />the last attempt failed. An Ephemeral Runner is not Ready, with reason<br />RunnerPodsNotStarting, after its pods didn't start within<br />idleTimeoutMinutes, until a pod starts. For an Ephemeral Runner, "JobsUnmatched" is<br />True while queued jobs in its org or instance match no Ephemeral<br />Runner's labels there. |  | Optional: \{\} <br /> |
 
 
 #### RunnerStorageSpec

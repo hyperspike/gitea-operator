@@ -139,13 +139,14 @@ spec:
     maxRunners: 20             # pods at once, busy or not; default 10
     minIdle: 1                 # Gitea only: pods waiting for a job; default 0
     pollIntervalSeconds: 20    # how often the queue is read; default 20
-    idleTimeoutMinutes: 5      # an unneeded pod waits this long; default 5
+    idleTimeoutMinutes: 5      # an unneeded pod waits, or a pod takes to start, this long; default 5
 ```
 
 It needs the forge's API, so `org` or `instance` (including an
 [external](external.md) connection), not `remote`, and Gitea 1.26.2+ or
 Forgejo 15+; an older forge sets `Ready` False with
-`EphemeralUnsupported`.
+`EphemeralUnsupported`, and its version is checked again every 10 minutes,
+so an upgrade is picked up.
 
 - **Gitea.** Pods run gitea-runner registered with `--ephemeral`, with the
   registration token the operator keeps, which every pod holds. Any pod
@@ -175,7 +176,16 @@ Pods that finish are deleted. A pod the queue no longer needs, waiting
 longer than `idleTimeoutMinutes`, is deleted with its registration; one
 that took a job meanwhile finishes it first ([Stopping
 runners](#stopping-runners)). Registrations left by pods that are gone,
-such as one killed mid-job, are removed once offline. The queue is read
+such as one killed mid-job, are removed once offline.
+
+A pod still Pending after `idleTimeoutMinutes`, because it can't be
+scheduled or can't pull an image, is deleted with its registration, and the
+next poll starts another for its job. `Ready` turns False with reason
+`RunnerPodsNotStarting`, a Warning event and the pod's scheduling or
+image error, and stays False while the replacement is Pending, so a pod
+that can never start doesn't make `Ready` flap.
+
+The queue is read
 every `pollIntervalSeconds`, which is how long a job may wait for its pod
 to be created; the pod then has to start, and every job pulls its images
 into an empty Docker daemon. A registry mirror (dockerd
@@ -251,6 +261,7 @@ to remove in the forge's settings, and the `Runner` is deleted anyway.
 ## Status
 
 `Ready` is True once the registration token, ServiceAccount and StatefulSet
-are in place. `status.url` is the URL the runners connect to (the
+are in place, or, for an Ephemeral `Runner`, once it follows the job queue
+([Ephemeral runners](#ephemeral-runners) covers `RunnerPodsNotStarting`). `status.url` is the URL the runners connect to (the
 instance's in-cluster Service for `org` and `instance`), and `status.tls`
 says whether that is over TLS.

@@ -154,7 +154,8 @@ type RunnerAutoscaling struct {
 	PollIntervalSeconds *int32 `json:"pollIntervalSeconds,omitempty"`
 
 	// idleTimeoutMinutes is how long a runner pod may wait without a job
-	// before the operator removes it, when the queue no longer needs it.
+	// before the operator removes it, when the queue no longer needs it,
+	// and how long it may take to start before the operator replaces it.
 	// Defaults to 5.
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=1440
@@ -297,7 +298,9 @@ type RunnerStatus struct {
 	// registration token, ServiceAccount and StatefulSet, or for an
 	// Ephemeral Runner its runner pods, are in place,
 	// and False, with a reason, while it waits for its Gitea instance or
-	// the last attempt failed. For an Ephemeral Runner, "JobsUnmatched" is
+	// the last attempt failed. An Ephemeral Runner is not Ready, with reason
+	// RunnerPodsNotStarting, after its pods didn't start within
+	// idleTimeoutMinutes, until a pod starts. For an Ephemeral Runner, "JobsUnmatched" is
 	// True while queued jobs in its org or instance match no Ephemeral
 	// Runner's labels there.
 	// +listType=map

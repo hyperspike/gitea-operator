@@ -374,7 +374,10 @@ var _ = Describe("Ephemeral Runner", func() {
 		m := &managedRunner{h: nil}
 		states := []runnerPodState{{pod: ps[0].DeepCopy()}}
 		states[0].pod.CreationTimestamp = metav1.NewTime(time.Now().Add(-time.Hour))
-		Expect(reconciler().reapEphemeral(ctx, runner, m, forgeInfo{}, runnerAutoscaling(runner), nil, states)).To(Succeed())
+		states[0].pod.Status.Phase = corev1.PodRunning
+		stuck, err := reconciler().reapEphemeral(ctx, runner, m, forgeInfo{}, runnerAutoscaling(runner), nil, states)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stuck).To(BeEmpty(), "a running pod isn't stuck")
 		Expect(pods()).To(BeEmpty())
 	})
 
@@ -454,9 +457,66 @@ var _ = Describe("Ephemeral Runner", func() {
 		forge = newFakeForge("1.26.1")
 		Expect(k8sClient.Create(ctx, newRunner(nil))).To(Succeed())
 		reconcileOnce()
-		_, runner := reconcileOnce()
+		res, runner := reconcileOnce()
 		Expect(meta.FindStatusCondition(runner.Status.Conditions, conditionReady).Reason).To(Equal("EphemeralUnsupported"))
+		Expect(res.RequeueAfter).To(Equal(unsupportedRecheck), "an upgraded forge is noticed")
 		Expect(pods()).To(BeEmpty())
+	})
+
+	It("replaces runner pods that don't start within idleTimeout and reports them", func() {
+		forge = newFakeForge("1.27.3")
+		forge.set(func(f *fakeForge) { f.queued = []map[string]any{forgeJob(1, "", testLabel)} })
+		Expect(k8sClient.Create(ctx, newRunner(nil))).To(Succeed())
+		reconcileOnce()
+		_, runner := reconcileOnce()
+		ps := pods()
+		Expect(ps).To(HaveLen(1))
+
+		// The pod has been Pending, unschedulable, past idleTimeout, while
+		// its job is still queued.
+		old := ps[0].DeepCopy()
+		old.CreationTimestamp = metav1.NewTime(time.Now().Add(-time.Hour))
+		old.Status.Phase = corev1.PodPending
+		old.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionFalse,
+			Reason: "Unschedulable", Message: "0/3 nodes are available"}}
+		rec := events.NewFakeRecorder(10)
+		r := &RunnerReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: rec}
+		settings := runnerAutoscaling(runner)
+		mine := []queuedJob{{id: 1, labels: []string{testLabel}}}
+		stuck, err := r.reapEphemeral(ctx, runner, &managedRunner{}, forgeInfo{}, settings, mine,
+			[]runnerPodState{{pod: old}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stuck).To(ConsistOf(old))
+		Expect(pods()).To(BeEmpty())
+		Expect(r.markPodsNotStarting(runner, settings, stuck, false)).To(BeTrue())
+		ready := meta.FindStatusCondition(runner.Status.Conditions, conditionReady)
+		Expect(ready.Status).To(Equal(metav1.ConditionFalse))
+		Expect(ready.Reason).To(Equal(reasonPodsNotStarting))
+		Expect(ready.Message).To(ContainSubstring("Unschedulable: 0/3 nodes are available"))
+		Expect(rec.Events).To(Receive(ContainSubstring(reasonPodsNotStarting)))
+		Expect(r.markPodsNotStarting(runner, settings, stuck, false)).To(BeTrue())
+		Expect(rec.Events).NotTo(Receive(), "the event is only on the transition")
+		Expect(k8sClient.Status().Update(ctx, runner)).To(Succeed())
+
+		// Its replacement is started, and Ready stays False until it starts.
+		_, runner = reconcileOnce()
+		ps = pods()
+		Expect(ps).To(HaveLen(1))
+		Expect(meta.FindStatusCondition(runner.Status.Conditions, conditionReady).Reason).To(Equal(reasonPodsNotStarting))
+		ps[0].Status.Phase = corev1.PodRunning
+		Expect(k8sClient.Status().Update(ctx, &ps[0])).To(Succeed())
+		_, runner = reconcileOnce()
+		Expect(meta.IsStatusConditionTrue(runner.Status.Conditions, conditionReady)).To(BeTrue(), "%v", runner.Status.Conditions)
+	})
+
+	It("tells why a pod hasn't started", func() {
+		pod := &corev1.Pod{Status: corev1.PodStatus{Phase: corev1.PodPending}}
+		Expect(podStartProblem(pod)).To(Equal("still Pending"))
+		pod.Status.InitContainerStatuses = []corev1.ContainerStatus{{Name: "dind",
+			State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ImagePullBackOff", Message: "not found"}}}}
+		pod.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "runner",
+			State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "PodInitializing"}}}}
+		Expect(podStartProblem(pod)).To(Equal("dind: ImagePullBackOff: not found"))
 	})
 
 	It("starts a forgejo-runner pod bound to each queued job's handle on Forgejo", func() {
@@ -493,10 +553,12 @@ var _ = Describe("Ephemeral Runner", func() {
 		forge.set(func(f *fakeForge) { f.queued = nil })
 		states := []runnerPodState{{pod: p.DeepCopy()}}
 		states[0].pod.CreationTimestamp = metav1.NewTime(time.Now().Add(-time.Hour))
+		states[0].pod.Status.Phase = corev1.PodRunning
 		h, _, err := hclient.Build(ctx, k8sClient, runner.Spec.Instance, DEFAULT)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(reconciler().reapEphemeral(ctx, runner, &managedRunner{h: h}, forgeInfo{forgejo: true},
-			runnerAutoscaling(runner), nil, states)).To(Succeed())
+		_, err = reconciler().reapEphemeral(ctx, runner, &managedRunner{h: h}, forgeInfo{forgejo: true},
+			runnerAutoscaling(runner), nil, states)
+		Expect(err).NotTo(HaveOccurred())
 		Expect(pods()).To(BeEmpty())
 		forge.get(func(f *fakeForge) { Expect(f.deleted).To(ContainElement("101")) })
 	})
