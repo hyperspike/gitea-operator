@@ -20,10 +20,12 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 )
 
 // WoodpeckerSpec is the desired state of a Woodpecker CI server.
 // +kubebuilder:validation:XValidation:rule="has(self.instance) != has(self.org)",message="set exactly one of instance and org"
+// +kubebuilder:validation:XValidation:rule="!has(self.grpc) || self.url.split('/')[2].split(':')[0].lowerAscii() != self.grpc.host",message="grpc.host must differ from url's host"
 type WoodpeckerSpec struct {
 	// instance is the Gitea whose users sign in to Woodpecker and whose
 	// repositories it builds. It must be one the operator deploys, with the
@@ -77,6 +79,80 @@ type WoodpeckerSpec struct {
 	// resources for the server container.
 	// +optional
 	Resources *corev1.ResourceRequirements `json:"resources,omitempty"`
+
+	// grpc exposes the server's gRPC port, which agents connect to, outside
+	// the cluster at host, port 443, over TLS, for agents in other
+	// clusters. The server speaks plain gRPC, so TLS terminates on the
+	// Ingress or the Gateway. Unset, agents reach it only in the cluster.
+	// +optional
+	GRPC *WoodpeckerGRPC `json:"grpc,omitempty"`
+}
+
+// WoodpeckerGRPC exposes a Woodpecker server's gRPC port through an Ingress
+// or a Gateway API GRPCRoute.
+// +kubebuilder:validation:XValidation:rule="has(self.ingress) != has(self.gateway)",message="set exactly one of ingress and gateway"
+type WoodpeckerGRPC struct {
+	// host is the name agents dial, on port 443 with TLS: set it as their
+	// server address, host:443. It must differ from url's host, since gRPC
+	// and the web UI are separate backends.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
+	// +kubebuilder:example:=grpc.ci.example.com
+	// +required
+	Host string `json:"host"`
+
+	// ingress serves host through an Ingress with a gRPC backend. With the
+	// nginx class (the default) the operator sets ingress-nginx's
+	// backend-protocol annotation; other controllers need their own
+	// annotations.
+	// +optional
+	Ingress *WoodpeckerGRPCIngress `json:"ingress,omitempty"`
+
+	// gateway serves host through a GRPCRoute attached to Gateways that
+	// already exist, on an HTTPS listener.
+	// +optional
+	Gateway *WoodpeckerGRPCGateway `json:"gateway,omitempty"`
+
+	// certificate requests a cert-manager Certificate for host into the
+	// Secret <name>-grpc-tls, which the Ingress serves; with gateway,
+	// reference it from the listener (certificateRefs), and for Gateways in
+	// other namespaces the operator creates a ReferenceGrant allowing it.
+	// Unset, the Ingress's Secret, or the listener's certificate, is yours
+	// to provide. The issuer defaults to the Gitea's; when it is a private
+	// CA, give agents its ca.crt through their caSecretRef.
+	// +optional
+	Certificate *CertificateIssuerSpec `json:"certificate,omitempty"`
+}
+
+// WoodpeckerGRPCIngress is the Ingress for a Woodpecker server's gRPC port.
+type WoodpeckerGRPCIngress struct {
+	// className is the IngressClass that serves the Ingress. Defaults to
+	// "nginx".
+	// +kubebuilder:validation:MaxLength=253
+	// +optional
+	ClassName string `json:"className,omitempty"`
+
+	// annotations added to the Ingress.
+	// +optional
+	Annotations map[string]string `json:"annotations,omitempty"`
+}
+
+// WoodpeckerGRPCGateway is the GRPCRoute for a Woodpecker server's gRPC
+// port.
+type WoodpeckerGRPCGateway struct {
+	// parentRefs are the Gateways, or their HTTPS listeners
+	// (sectionName), the GRPCRoute attaches to. A Gateway in another
+	// namespace must allow routes from this one.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=32
+	// +listType=atomic
+	// +required
+	ParentRefs []gwv1.ParentReference `json:"parentRefs"`
+
+	// annotations added to the GRPCRoute.
+	// +optional
+	Annotations map[string]string `json:"annotations,omitempty"`
 }
 
 // WoodpeckerIngress is the Ingress for a Woodpecker server.
@@ -104,7 +180,9 @@ type WoodpeckerIngress struct {
 type WoodpeckerStatus struct {
 	// conditions report the server's state. "Ready" is True once its
 	// OAuth2 application, database and Deployment are in place and the
-	// server is available.
+	// server is available. With spec.grpc, "GRPCReady" is True once the
+	// Ingress is in place, or the Gateways accepted the GRPCRoute, and the
+	// certificate, if requested, is issued.
 	// +listType=map
 	// +listMapKey=type
 	// +optional
@@ -119,6 +197,12 @@ type WoodpeckerStatus struct {
 	// +kubebuilder:validation:MaxLength=512
 	// +optional
 	GRPCAddress string `json:"grpcAddress,omitempty"`
+
+	// externalGRPCAddress is the host:port agents outside the cluster
+	// connect to, over TLS, when spec.grpc is set.
+	// +kubebuilder:validation:MaxLength=512
+	// +optional
+	ExternalGRPCAddress string `json:"externalGRPCAddress,omitempty"`
 
 	// agentSecretName is the Secret, in the Woodpecker's namespace, whose
 	// "secret" key holds the shared secret its agents register with.

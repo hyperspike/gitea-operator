@@ -342,6 +342,7 @@ rules:
   - gateway.networking.k8s.io
   resources:
   - backendtlspolicies
+  - grpcroutes
   - httproutes
   - referencegrants
   - tcproutes

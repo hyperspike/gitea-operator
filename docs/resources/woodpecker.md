@@ -177,14 +177,56 @@ spec:
 ```
 
 An agent token belongs to one agent, so `replicas` is at most 1 with
-`server`; create one `WoodpeckerAgent` per token. The server's gRPC port is
-in-cluster only for now: exposing it outside the cluster, with TLS, is
-yours to set up.
+`server`; create one `WoodpeckerAgent` per token.
+
+### Exposing the server's gRPC port
+
+The server speaks plain gRPC on port 9000 of its Service, reachable only
+in its cluster. `spec.grpc` on the `Woodpecker` exposes it at a host of its
+own, on port 443, with TLS terminating on an Ingress or a Gateway:
+
+```yaml
+apiVersion: hyperspike.io/v1
+kind: Woodpecker
+metadata:
+  name: ci
+spec:
+  url: https://ci.example.com
+  grpc:
+    host: grpc.ci.example.com    # not url's host: gRPC is a separate backend
+    ingress:
+      className: nginx           # default; the operator sets backend-protocol: GRPC
+    # gateway:                   # or a GRPCRoute on an existing Gateway's HTTPS listener
+    #   parentRefs:
+    #   - {name: public, namespace: gateways, sectionName: https}
+    certificate:
+      issuer: letsencrypt        # defaults to the Gitea's issuer
+```
+
+- **Ingress:** the operator creates the Ingress `<name>-grpc`, serving the
+  Secret `<name>-grpc-tls`. With the `nginx` class it sets ingress-nginx's
+  `backend-protocol: GRPC`; other controllers need their own annotations
+  for a gRPC (HTTP/2 cleartext) backend.
+- **Gateway:** the operator creates the GRPCRoute `<name>-grpc`. TLS
+  terminates on the listener: reference `<name>-grpc-tls` from its
+  `certificateRefs`. For Gateways in other namespaces the operator creates
+  a ReferenceGrant letting them read it.
+- **Certificate:** with `certificate`, cert-manager writes
+  `<name>-grpc-tls`; without it, that Secret, or the listener's
+  certificate, is yours to provide. When the issuer is a private CA, copy
+  the `ca.crt` of `<name>-grpc-tls` to the agents' cluster and set it as
+  their `caSecretRef`.
+
+`status.externalGRPCAddress` is the address to give remote agents, and
+the `GRPCReady` condition is True once the Ingress is in place, or the
+Gateways accepted the GRPCRoute, and the certificate is issued.
 
 ## Status
 
 `Woodpecker`'s `Ready` is True once the OAuth2 application, database and
 Deployment are in place and the server is available; `status.url`,
-`status.grpcAddress` and `status.database` say where things are.
+`status.grpcAddress`, `status.externalGRPCAddress` and `status.database`
+say where things are; with `spec.grpc`, `GRPCReady` reports on its
+exposure.
 `WoodpeckerAgent`'s `Ready` is True once its secret, RBAC and StatefulSet
 are in place; `status.server` is the address the agents connect to.
