@@ -50,7 +50,7 @@ func (backend) ApplyConfig(path string, settings []string) error {
 	if err != nil {
 		return err
 	}
-	for _, k := range anvil.GeneratedSecrets {
+	for _, k := range anvil.GeneratedSecrets() {
 		if sec := old.Section(k.Section); sec.HasKey(k.Key) {
 			cfg.Section(k.Section).Key(k.Key).SetValue(sec.Key(k.Key).String())
 		}

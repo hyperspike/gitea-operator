@@ -29,7 +29,8 @@ import (
 )
 
 // TestApplyConfig checks that the settings anvil's env-to-ini builds land in
-// the sections the forge reads, and that an existing app.ini keeps the rest.
+// the sections the forge reads, and that of an existing app.ini only the
+// generated secrets (here SECRET_KEY) survive.
 func TestApplyConfig(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "app.ini")
 	if err := os.WriteFile(path, []byte("[security]\nSECRET_KEY = kept\n"), 0o600); err != nil {
@@ -94,7 +95,7 @@ func TestApplyConfigDropsRemovedSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[anvil.IniKey]string{}
-	for _, k := range anvil.GeneratedSecrets {
+	for _, k := range anvil.GeneratedSecrets() {
 		want[k] = first.Section(k.Section).Key(k.Key).String()
 		if want[k] == "" {
 			t.Fatalf("[%s] %s wasn't written", k.Section, k.Key)

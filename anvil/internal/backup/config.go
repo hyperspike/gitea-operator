@@ -30,7 +30,7 @@ import (
 // credentials, tokens). The rest of app.ini is the new instance's: its
 // database, object storage and URLs. env-to-ini keeps these in an existing
 // app.ini, so they survive later restarts.
-var carriedSecrets = backend.GeneratedSecrets
+var carriedSecrets = backend.GeneratedSecrets()
 
 // mergeConfig sets the carried secrets in the app.ini at path to their values
 // in old, an app.ini from a backup.

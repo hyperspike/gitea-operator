@@ -174,17 +174,20 @@ func (k IniKey) Setting() string {
 	return "GITEA__" + strings.ToUpper(k.Section) + "__" + k.Key
 }
 
-// GeneratedSecrets are the app.ini keys NewSecrets generates for a new
+// GeneratedSecrets returns the app.ini keys NewSecrets generates for a new
 // app.ini. Gitea and Forgejo also write them to app.ini themselves when
 // they are missing, and they are the only keys either writes there that
 // the operator doesn't set. ApplyConfig carries them over when it rewrites
 // app.ini: regenerating them would sign every session, token and LFS link
-// out.
-var GeneratedSecrets = []IniKey{
-	{Section: "security", Key: "INTERNAL_TOKEN"},
-	{Section: "security", Key: "SECRET_KEY"},
-	{Section: "oauth2", Key: "JWT_SECRET"},
-	{Section: "server", Key: "LFS_JWT_SECRET"},
+// out. Each call returns a new slice, so no caller can change the list
+// restore, env-to-ini and ApplyConfig all rely on.
+func GeneratedSecrets() []IniKey {
+	return []IniKey{
+		{Section: "security", Key: "INTERNAL_TOKEN"},
+		{Section: "security", Key: "SECRET_KEY"},
+		{Section: "oauth2", Key: "JWT_SECRET"},
+		{Section: "server", Key: "LFS_JWT_SECRET"},
+	}
 }
 
 // Admin is the operator's admin account, as its Secret <name>-admin

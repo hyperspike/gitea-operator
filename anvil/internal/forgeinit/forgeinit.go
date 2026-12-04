@@ -132,7 +132,7 @@ func Settings(exists bool, secrets []string, environ []string, dirs ...string) (
 	}
 	keep := func(kv string) bool {
 		name, _, _ := strings.Cut(kv, "=")
-		return !exists || !slices.ContainsFunc(backend.GeneratedSecrets, func(k backend.IniKey) bool {
+		return !exists || !slices.ContainsFunc(backend.GeneratedSecrets(), func(k backend.IniKey) bool {
 			return k.Setting() == strings.ToUpper(name)
 		})
 	}
