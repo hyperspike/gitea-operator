@@ -25,7 +25,7 @@ import (
 
 // WoodpeckerSpec is the desired state of a Woodpecker CI server.
 // +kubebuilder:validation:XValidation:rule="has(self.instance) != has(self.org)",message="set exactly one of instance and org"
-// +kubebuilder:validation:XValidation:rule="!has(self.grpc) || self.url.split('/')[2] != self.grpc.host",message="grpc.host must differ from url's host"
+// +kubebuilder:validation:XValidation:rule="!has(self.grpc) || self.url.split('/')[2].split(':')[0].lowerAscii() != self.grpc.host",message="grpc.host must differ from url's host"
 type WoodpeckerSpec struct {
 	// instance is the Gitea whose users sign in to Woodpecker and whose
 	// repositories it builds. It must be one the operator deploys, with the

@@ -267,6 +267,27 @@ var _ = Describe("Woodpecker", func() {
 			err := k8sClient.Create(ctx, newWoodpecker(hyperspikeiov1.WoodpeckerSpec{URL: testWoodpeckerURL, Instance: instance, GRPC: grpc}))
 			Expect(err).To(MatchError(ContainSubstring(msg)))
 		}
+		// url's host is compared without its port and case.
+		for _, url := range []string{"https://ci.example.com:8443", "https://CI.Example.com/"} {
+			err := k8sClient.Create(ctx, newWoodpecker(hyperspikeiov1.WoodpeckerSpec{URL: url, Instance: instance,
+				GRPC: &hyperspikeiov1.WoodpeckerGRPC{Host: "ci.example.com", Ingress: &hyperspikeiov1.WoodpeckerGRPCIngress{}}}))
+			Expect(err).To(MatchError(ContainSubstring("must differ from url's host")), url)
+		}
+	})
+
+	It("records an event each time GRPCReady changes", func() {
+		rec := events.NewFakeRecorder(10)
+		r := &WoodpeckerReconciler{Recorder: rec}
+		wp := &hyperspikeiov1.Woodpecker{}
+		pending := &gatewayReadiness{}
+		pending.pending("CertificatePending", "waiting for the certificate")
+		r.setGRPCCondition(wp, pending, "")
+		r.setGRPCCondition(wp, pending, "")
+		r.setGRPCCondition(wp, &gatewayReadiness{}, "the Ingress serves it")
+		Expect(rec.Events).To(HaveLen(2))
+		Expect(<-rec.Events).To(HavePrefix("Warning CertificatePending"))
+		Expect(<-rec.Events).To(HavePrefix("Normal " + reasonSynced))
+		Expect(meta.IsStatusConditionTrue(wp.Status.Conditions, conditionGRPCReady)).To(BeTrue())
 	})
 
 	It("exposes gRPC through an Ingress or a GRPCRoute, and removes them when dropped", func() {

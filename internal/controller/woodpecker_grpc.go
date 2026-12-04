@@ -251,8 +251,9 @@ func (r *WoodpeckerReconciler) setGRPCCondition(wp *hyperv1.Woodpecker, ready *g
 	if status == metav1.ConditionTrue {
 		reason, message = reasonSynced, okMessage
 	}
+	// Compare before marking: the condition found points into the slice
+	// that markCondition updates in place.
 	prev := meta.FindStatusCondition(wp.Status.Conditions, conditionGRPCReady)
-	markCondition(wp, &wp.Status.Conditions, conditionGRPCReady, status, reason, message)
 	if prev == nil || prev.Status != status || prev.Reason != reason {
 		kind := corev1.EventTypeNormal
 		if status != metav1.ConditionTrue {
@@ -260,4 +261,5 @@ func (r *WoodpeckerReconciler) setGRPCCondition(wp *hyperv1.Woodpecker, ready *g
 		}
 		r.Recorder.Eventf(wp, nil, kind, reason, "Reconcile", "%s", message)
 	}
+	markCondition(wp, &wp.Status.Conditions, conditionGRPCReady, status, reason, message)
 }
