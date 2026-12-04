@@ -343,6 +343,7 @@ rules:
   - forges.hyperspike.io
   - gitea.hyperspike.io
   - migraterepoes.hyperspike.io
+  - oauthapps.hyperspike.io
   - orgs.hyperspike.io
   - repoes.hyperspike.io
   - runners.hyperspike.io
@@ -431,6 +432,7 @@ rules:
   - backups
   - forges
   - migraterepoes
+  - oauthapps
   - orgs
   - repoes
   - runners
@@ -454,6 +456,7 @@ rules:
   - forges/finalizers
   - gitea/finalizers
   - migraterepoes/finalizers
+  - oauthapps/finalizers
   - orgs/finalizers
   - repoes/finalizers
   - runners/finalizers
@@ -470,6 +473,7 @@ rules:
   - forges/status
   - gitea/status
   - migraterepoes/status
+  - oauthapps/status
   - orgs/status
   - repoes/status
   - runners/status
@@ -676,6 +680,56 @@ rules:
   - hyperspike.io
   resources:
   - migraterepoes/status
+  verbs:
+  - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: forge-operator
+  name: forge-operator-oauthapp-editor-role
+rules:
+- apiGroups:
+  - hyperspike.io
+  resources:
+  - oauthapps
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - hyperspike.io
+  resources:
+  - oauthapps/status
+  verbs:
+  - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: forge-operator
+  name: forge-operator-oauthapp-viewer-role
+rules:
+- apiGroups:
+  - hyperspike.io
+  resources:
+  - oauthapps
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - hyperspike.io
+  resources:
+  - oauthapps/status
   verbs:
   - get
 ---

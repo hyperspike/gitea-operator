@@ -1,6 +1,6 @@
 # External instances
 
-`User`, `Org`, `Repo`, `MigrateRepo` and `Runner` can manage a Gitea or
+`User`, `Org`, `Repo`, `MigrateRepo`, `Runner` and `OAuthApp` can manage a Gitea or
 Forgejo the operator doesn't deploy, such as one outside the cluster or
 installed some other way. In place of a `Forge` by name, their `instance`
 holds a `connection`: the forge's URL and a Secret with a site

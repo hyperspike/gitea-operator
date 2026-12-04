@@ -26,6 +26,7 @@ import (
 	"strconv"
 	"strings"
 
+	g "code.gitea.io/sdk/gitea"
 	cnpgv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -68,9 +69,10 @@ const (
 	// environment.
 	woodpeckerSecretsDir = "/run/secrets/woodpecker" // #nosec G101 -- a directory, not a credential
 
-	// woodpeckerOAuthIDAnnotation on the OAuth Secret records the forge's
-	// id for the application whose credentials it holds.
-	woodpeckerOAuthIDAnnotation = "hyperspike.io/oauth-application-id"
+	// oauthApplicationIDAnnotation on a Woodpecker's or an OAuthApp's
+	// Secret records the forge's id for the OAuth2 application whose
+	// credentials it holds.
+	oauthApplicationIDAnnotation = "hyperspike.io/oauth-application-id"
 	// woodpeckerOwnerLabel marks the database objects the operator makes in
 	// the Gitea's namespace for a Woodpecker, which may be in another one.
 	// Its value is a hash, since the Woodpecker's namespace and name can be
@@ -382,9 +384,16 @@ func (r *WoodpeckerReconciler) upsertWoodpeckerSecret(ctx context.Context, wp *h
 	return err
 }
 
-// woodpeckerOAuth is the client id of the forge's OAuth2 application.
+// woodpeckerOAuth is the credentials of the forge's OAuth2 application.
 type woodpeckerOAuth struct {
-	clientID string
+	clientID     string
+	clientSecret []byte
+}
+
+// hash identifies the credentials, so the server, which reads them at
+// start, rolls when either changes.
+func (o woodpeckerOAuth) hash() string {
+	return shortHash(append([]byte(o.clientID+"\x00"), o.clientSecret...))
 }
 
 // woodpeckerOAuthName names the forge's OAuth2 application. A namespace
@@ -396,30 +405,49 @@ func woodpeckerOAuthName(wp *hyperv1.Woodpecker) string {
 
 // upsertWoodpeckerOAuth keeps the forge's OAuth2 application Woodpecker
 // signs users in with, and its credentials in the Secret <name>-oauth. The
-// forge only returns the client secret when it creates the application, so
-// when that Secret is lost, the application named for this Woodpecker is
-// deleted and created again rather than left behind.
+// forge only returns the client secret when it creates or updates the
+// application, and every update generates a new one. So when the
+// application no longer matches, or the Secret has lost its client secret,
+// the application is updated, keeping its client ID, and the new secret is
+// written straight away. The Secret's old secret is dropped first, so an
+// update whose secret can't be written is retried rather than leaving a
+// stale one. When the Secret itself is lost, the application named for
+// this Woodpecker is deleted and created again rather than left behind.
 func (r *WoodpeckerReconciler) upsertWoodpeckerOAuth(ctx context.Context, wp *hyperv1.Woodpecker,
 	h *hclient.Client) (woodpeckerOAuth, error) {
 	redirect := woodpeckerURL(wp) + "/authorize"
 	opt := createOAuth2Option(woodpeckerOAuthName(wp), redirect)
+	name := wp.Name + "-oauth"
 	secret := &corev1.Secret{}
-	err := r.Get(ctx, client.ObjectKey{Name: wp.Name + "-oauth", Namespace: wp.Namespace}, secret)
+	err := r.Get(ctx, client.ObjectKey{Name: name, Namespace: wp.Namespace}, secret)
 	if err != nil && !apierrors.IsNotFound(err) {
 		return woodpeckerOAuth{}, err
 	}
 	if err == nil {
-		id, _ := strconv.ParseInt(secret.Annotations[woodpeckerOAuthIDAnnotation], 10, 64)
+		id, _ := strconv.ParseInt(secret.Annotations[oauthApplicationIDAnnotation], 10, 64)
 		app, resp, gerr := h.GetOauth2(id)
 		switch {
 		case gerr == nil:
 			wp.Status.OAuthApplicationID = id
-			if len(app.RedirectURIs) != 1 || app.RedirectURIs[0] != redirect || app.Name != opt.Name {
-				if _, _, err := h.UpdateOauth2(id, opt); err != nil {
-					return woodpeckerOAuth{}, fmt.Errorf("updating OAuth2 application %d: %w", id, err)
+			held := woodpeckerOAuth{clientID: string(secret.Data[woodpeckerClientKey]),
+				clientSecret: secret.Data[woodpeckerClientSecret]}
+			if len(app.RedirectURIs) == 1 && app.RedirectURIs[0] == redirect && app.Name == opt.Name &&
+				held.clientID == app.ClientID && len(held.clientSecret) > 0 {
+				return held, nil
+			}
+			if len(held.clientSecret) > 0 {
+				delete(secret.Data, woodpeckerClientSecret)
+				if err := r.Update(ctx, secret); err != nil {
+					return woodpeckerOAuth{}, err
 				}
 			}
-			return woodpeckerOAuth{clientID: string(secret.Data[woodpeckerClientKey])}, nil
+			updated, _, err := h.UpdateOauth2(id, opt)
+			if err != nil {
+				return woodpeckerOAuth{}, fmt.Errorf("updating OAuth2 application %d: %w", id, err)
+			}
+			r.Recorder.Eventf(wp, nil, corev1.EventTypeNormal, "ClientSecretRegenerated", "OAuthApplicationUpdate",
+				"OAuth2 application %s updated in the forge, with a new client secret", opt.Name)
+			return r.writeWoodpeckerOAuth(ctx, wp, name, id, updated)
 		case !isNotFound(resp):
 			return woodpeckerOAuth{}, fmt.Errorf("reading OAuth2 application %d: %w", id, gerr)
 		}
@@ -434,9 +462,20 @@ func (r *WoodpeckerReconciler) upsertWoodpeckerOAuth(ctx context.Context, wp *hy
 	wp.Status.OAuthApplicationID = app.ID
 	r.Recorder.Eventf(wp, nil, corev1.EventTypeNormal, "Created", "OAuthApplicationCreate",
 		"OAuth2 application %s created in the forge", opt.Name)
-	return woodpeckerOAuth{clientID: app.ClientID}, r.upsertWoodpeckerSecret(ctx, wp, wp.Name+"-oauth",
-		map[string][]byte{woodpeckerClientKey: []byte(app.ClientID), woodpeckerClientSecret: []byte(app.ClientSecret)},
-		map[string]string{woodpeckerOAuthIDAnnotation: strconv.FormatInt(app.ID, 10)})
+	return r.writeWoodpeckerOAuth(ctx, wp, name, app.ID, app)
+}
+
+// writeWoodpeckerOAuth writes the credentials the forge returned for the
+// application id to the Secret name.
+func (r *WoodpeckerReconciler) writeWoodpeckerOAuth(ctx context.Context, wp *hyperv1.Woodpecker, name string,
+	id int64, app *g.Oauth2) (woodpeckerOAuth, error) {
+	if app == nil || app.ClientID == "" || app.ClientSecret == "" {
+		return woodpeckerOAuth{}, fmt.Errorf("OAuth2 application %d: the forge returned no credentials", id)
+	}
+	oauth := woodpeckerOAuth{clientID: app.ClientID, clientSecret: []byte(app.ClientSecret)}
+	return oauth, r.upsertWoodpeckerSecret(ctx, wp, name,
+		map[string][]byte{woodpeckerClientKey: []byte(app.ClientID), woodpeckerClientSecret: oauth.clientSecret},
+		map[string]string{oauthApplicationIDAnnotation: strconv.FormatInt(id, 10)})
 }
 
 // deleteOAuthByName deletes the admin's OAuth2 applications named name.
@@ -542,9 +581,9 @@ func woodpeckerServerPod(wp *hyperv1.Woodpecker, f *woodpeckerForge, oauth woodp
 		ObjectMeta: metav1.ObjectMeta{
 			Labels: l,
 			// The server reads its credentials at start; a new OAuth2
-			// application or agent secret rolls it.
+			// client ID or secret, or agent secret, rolls it.
 			Annotations: map[string]string{
-				"hyperspike.io/oauth-client-hash": shortHash([]byte(oauth.clientID)),
+				"hyperspike.io/oauth-client-hash": oauth.hash(),
 				woodpeckerAgentSecretHash:         shortHash(agentSecret),
 			},
 		},

@@ -43,7 +43,8 @@ Kubernetes resources.
 | [Actions runners](resources/runners.md) | `Runner` |
 | [Single sign-on](resources/auth.md) | `Auth` |
 | [Woodpecker CI](resources/woodpecker.md) | `Woodpecker`, `WoodpeckerAgent` |
-| [External instances](resources/external.md) | `instance.connection` on `User`, `Org` and `Runner` |
+| [OAuth2 applications](resources/oauthapps.md) | `OAuthApp` |
+| [External instances](resources/external.md) | `instance.connection` on `User`, `Org`, `Runner` and `OAuthApp` |
 
 ## Reference
 

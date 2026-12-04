@@ -44,6 +44,7 @@ func addKnownTypes(scheme *runtime.Scheme) error {
 		&Auth{}, &AuthList{},
 		&Backup{}, &BackupList{},
 		&MigrateRepo{}, &MigrateRepoList{},
+		&OAuthApp{}, &OAuthAppList{},
 		&Org{}, &OrgList{},
 		&Repo{}, &RepoList{},
 		&Runner{}, &RunnerList{},

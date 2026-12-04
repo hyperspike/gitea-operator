@@ -1,0 +1,318 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: oauthapps.hyperspike.io
+spec:
+  group: hyperspike.io
+  names:
+    kind: OAuthApp
+    listKind: OAuthAppList
+    plural: oauthapps
+    singular: oauthapp
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    - jsonPath: .status.clientID
+      name: Client ID
+      type: string
+    - jsonPath: .status.secretName
+      name: Secret
+      priority: 1
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Ready")].reason
+      name: Reason
+      priority: 1
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          OAuthApp is an OAuth2 and OpenID Connect application in a Gitea instance,
+          with its credentials and the forge's endpoints written to a Secret.
+          Deleting it deletes the application.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: spec is the desired state of the OAuthApp.
+            properties:
+              confidential:
+                default: true
+                description: |-
+                  confidential makes the application a confidential client, which
+                  authenticates with its client secret. Set it to false for a public
+                  client, such as a CLI or a single-page app, which can't keep a secret
+                  and uses PKCE instead. Defaults to true.
+                type: boolean
+              instance:
+                description: |-
+                  instance is the Gitea the application is registered in. The
+                  application belongs to the admin account the operator uses.
+                properties:
+                  connection:
+                    description: |-
+                      connection reaches a Gitea or Forgejo the operator doesn't deploy,
+                      such as one outside the cluster, through its API with an admin
+                      token. The operator manages users, orgs, repositories and runners in
+                      it as in its own; features that run inside the forge's pod, such as
+                      Auth login sources and backups, aren't available.
+                    properties:
+                      caSecretRef:
+                        description: |-
+                          caSecretRef is the key of a Secret holding the PEM CA certificates
+                          that signed the forge's certificate, when they aren't publicly
+                          trusted.
+                        properties:
+                          key:
+                            description: The key of the secret to select from.  Must
+                              be a valid secret key.
+                            type: string
+                          name:
+                            default: ""
+                            description: |-
+                              Name of the referent.
+                              This field is effectively required, but due to backwards compatibility is
+                              allowed to be empty. Instances of this type with an empty value here are
+                              almost certainly wrong.
+                              More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                            type: string
+                          optional:
+                            description: Specify whether the Secret or its key must
+                              be defined
+                            type: boolean
+                        required:
+                        - key
+                        type: object
+                        x-kubernetes-map-type: atomic
+                      tokenSecretRef:
+                        description: |-
+                          tokenSecretRef is the key of a Secret holding an access token of a
+                          site administrator, with the write:admin, write:organization,
+                          write:repository and write:user scopes (all, to manage everything the
+                          operator can). A change applies on the next reconcile, so it can be
+                          rotated in place.
+                        properties:
+                          key:
+                            description: The key of the secret to select from.  Must
+                              be a valid secret key.
+                            type: string
+                          name:
+                            default: ""
+                            description: |-
+                              Name of the referent.
+                              This field is effectively required, but due to backwards compatibility is
+                              allowed to be empty. Instances of this type with an empty value here are
+                              almost certainly wrong.
+                              More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                            type: string
+                          optional:
+                            description: Specify whether the Secret or its key must
+                              be defined
+                            type: boolean
+                        required:
+                        - key
+                        type: object
+                        x-kubernetes-map-type: atomic
+                      url:
+                        description: |-
+                          url of the forge's web root, such as https://git.example.com, as the
+                          operator reaches it.
+                        maxLength: 2048
+                        minLength: 1
+                        pattern: ^https?://
+                        type: string
+                    required:
+                    - tokenSecretRef
+                    - url
+                    type: object
+                  labels:
+                    additionalProperties:
+                      type: string
+                    description: labels is not read.
+                    type: object
+                  name:
+                    description: name of the Gitea. Required unless connection is
+                      set.
+                    maxLength: 253
+                    type: string
+                  namespace:
+                    description: namespace of the Gitea. Defaults to the referring
+                      object's namespace.
+                    maxLength: 63
+                    type: string
+                type: object
+                x-kubernetes-validations:
+                - message: set name or connection
+                  rule: has(self.connection) || has(self.name)
+                - message: set either name and namespace, or connection
+                  rule: '!has(self.connection) || ((!has(self.name) || size(self.name)
+                    == 0) && !has(self.namespace))'
+              name:
+                description: |-
+                  name of the application in the forge, which the forge shows users
+                  when it asks them to authorize it. Defaults to metadata.name.
+                maxLength: 255
+                minLength: 1
+                type: string
+              redirectURIs:
+                description: |-
+                  redirectURIs are the URIs the forge may send users back to after they
+                  sign in, such as https://argocd.example.com/auth/callback.
+                items:
+                  maxLength: 2048
+                  minLength: 1
+                  type: string
+                maxItems: 32
+                minItems: 1
+                type: array
+                x-kubernetes-list-type: set
+              secretLabels:
+                additionalProperties:
+                  type: string
+                description: |-
+                  secretLabels are labels put on the Secret, such as
+                  app.kubernetes.io/part-of: argocd for Argo CD to read it. They are set
+                  again whenever the Secret is written, including when it is created
+                  again after being deleted, and removed once the spec drops them.
+                  Other labels on the Secret are left alone.
+                maxProperties: 32
+                type: object
+              secretName:
+                description: |-
+                  secretName is the Secret the application's credentials are written
+                  to. It holds clientID and clientSecret; issuer, discoveryURL,
+                  authorizationURL, tokenURL and userinfoURL from the forge's OpenID
+                  Connect discovery document; and ca.crt when the forge is served with
+                  a private CA the operator knows. The Secret belongs to the OAuthApp.
+                  Defaults to "<name>-oauth-client". Deleting it, or changing the
+                  application, regenerates the client secret; the client ID stays the
+                  same.
+                maxLength: 253
+                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                type: string
+              skipSecondaryAuthorization:
+                description: |-
+                  skipSecondaryAuthorization signs users in without asking them to
+                  authorize the application, for a tool the forge's users trust. Only
+                  Gitea 1.23 and later have it; Forgejo and older Gitea ignore it.
+                type: boolean
+            required:
+            - instance
+            - redirectURIs
+            type: object
+          status:
+            description: status is the observed state of the OAuthApp.
+            properties:
+              applicationID:
+                description: applicationID is the id of the application in the forge.
+                format: int64
+                type: integer
+              clientID:
+                description: clientID is the application's client ID.
+                maxLength: 255
+                type: string
+              conditions:
+                description: |-
+                  conditions report the application's state. "Ready" is True once the
+                  application exists in the forge, matches the spec and its credentials
+                  are in the Secret, and False, with a reason, while it waits for its
+                  Gitea instance or the last attempt failed.
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              issuer:
+                description: issuer is the forge's OpenID Connect issuer URL.
+                maxLength: 2048
+                type: string
+              secretName:
+                description: secretName is the Secret the credentials were written
+                  to.
+                maxLength: 253
+                type: string
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

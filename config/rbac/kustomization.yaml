@@ -46,3 +46,5 @@ resources:
 - migraterepo_viewer_role.yaml
 - backup_editor_role.yaml
 - backup_viewer_role.yaml
+- oauthapp_editor_role.yaml
+- oauthapp_viewer_role.yaml

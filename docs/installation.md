@@ -193,7 +193,7 @@ the operator is back. To remove everything, delete your resources first
 while the operator still runs, then the operator, then the CRDs:
 
 ```sh
-kubectl delete repoes,migraterepoes,runners,orgs,users,auths,backups --all -A
+kubectl delete repoes,migraterepoes,runners,oauthapps,orgs,users,auths,backups --all -A
 kubectl delete forge --all -A
 helm uninstall forge-operator -n forge-operator-system
 kubectl get crd -o name | grep '\.hyperspike\.io$' | xargs kubectl delete

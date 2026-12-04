@@ -12,7 +12,7 @@ operator. It has one controller per kind:
   Ingress or Gateway API routes, certificates, NetworkPolicies,
   ServiceMonitors, object storage buckets and cloud identities, and backup
   schedules.
-- The **User**, **Org**, **Repo**, **MigrateRepo** and **Runner**
+- The **User**, **Org**, **Repo**, **MigrateRepo**, **Runner** and **OAuthApp**
   controllers work through the forge's HTTP API, as the instance's site
   administrator, with the token the Gitea controller keeps in the
   `<name>-admin` Secret.
@@ -106,10 +106,10 @@ password Secret it names doesn't exist, and a Secret per access token. A
   waiting for its `Org`, an `Org` waiting for its `Forge`, Secrets a spec
   references. The one thing polled is the forge's API answering after a
   start.
-- **Deleting deletes.** `User`, `Org`, `Repo` and `MigrateRepo` carry a
-  finalizer that deletes the account, org or repository in the forge. If the
-  forge refuses (a user who still owns repositories, say), the finalizer
-  stays and a Warning event says why. If the `Forge` itself is gone, the
+- **Deleting deletes.** `User`, `Org`, `Repo`, `MigrateRepo` and `OAuthApp`
+  carry a finalizer that deletes the account, org, repository or application
+  in the forge. If the forge refuses (a user who still owns repositories,
+  say), the finalizer stays and a Warning event says why. If the `Forge` itself is gone, the
   finalizer is released without calling the forge.
 
 ## Status

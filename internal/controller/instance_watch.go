@@ -291,3 +291,14 @@ func runnersOnGitea(c client.Client) handler.EventHandler {
 		})
 	})
 }
+
+// oauthAppsOnGitea requeues the OAuthApps in a Gitea instance.
+func oauthAppsOnGitea(c client.Client) handler.EventHandler {
+	return handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, obj client.Object) []reconcile.Request {
+		key := client.ObjectKeyFromObject(obj)
+		apps := &hyperv1.OAuthAppList{}
+		return requestsFor(ctx, c, apps, func() []hyperv1.OAuthApp { return apps.Items }, func(a *hyperv1.OAuthApp) bool {
+			return instanceKey(a.Spec.Instance, a.Namespace) == key
+		})
+	})
+}

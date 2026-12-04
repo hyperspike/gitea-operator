@@ -163,7 +163,7 @@ def architecture():
     ctrl = d.box("<b>Gitea</b> controller<br>StatefulSet, Services, Ingress or routes,<br>"
                  "certificates, NetworkPolicies, buckets, backups", 280, 60, 335, 90, OPERATOR,
                  icons=["controller"])
-    api = d.box("<b>User, Org, Repo, MigrateRepo, Runner</b><br>controllers", 640, 60, 320, 90,
+    api = d.box("<b>User, Org, Repo, MigrateRepo,<br>Runner, OAuthApp</b> controllers", 640, 60, 320, 90,
                 OPERATOR, icons=["controller"])
 
     # Clients, down the left.
@@ -217,11 +217,13 @@ def resources():
     repo = d.box("<b>Repo</b>", 100, 320, 160, 50, CR, icons=["crd"])
     mig = d.box("<b>MigrateRepo</b>", 300, 320, 180, 50, CR, icons=["crd"])
     runner = d.box("<b>Runner</b><br>act_runner pods", 540, 315, 180, 60, CR, icons=["crd"])
+    oauth = d.box("<b>OAuthApp</b><br>credentials Secret", 20, 20, 200, 60, CR, icons=["crd"])
 
-    d.edge(user, gitea, "spec.instance", exit=(0.5, 0), entry=(0, 0.5))
+    d.edge(user, gitea, "spec.instance", exit=(0.5, 0), entry=(0.05, 1))
     d.edge(org, gitea, "spec.instance", exit=(0.5, 0), entry=(0.196, 1))
     d.edge(auth, gitea, "spec.instance<br>(same namespace)", exit=(0.5, 0), entry=(0.891, 1))
     d.edge(backup, gitea, "spec.instance", exit=(0.5, 0), entry=(1, 0.5))
+    d.edge(oauth, gitea, "spec.instance", exit=(1, 0.5), entry=(0, 0.5))
     d.edge(repo, user, "spec.user", exit=(0.25, 0), entry=(0.75, 1))
     d.edge(repo, org, "spec.org", exit=(0.75, 0), entry=(0.2, 1))
     d.edge(mig, org, "spec.org or spec.user", exit=(0.5, 0), entry=(0.5, 1))

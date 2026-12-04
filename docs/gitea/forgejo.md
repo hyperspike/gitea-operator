@@ -35,6 +35,7 @@ Forgejo with a user.
 | Webhook types | `gitea`, `gogs`, chat types | also `forgejo` |
 | `MigrateRepo` from `http://` or `git://` | allowed | needs `[migrations] ALLOW_UNENCRYPTED` |
 | Actions secrets and variables API | 1.22 and later | every supported release |
+| `OAuthApp` `skipSecondaryAuthorization` | 1.23 and later | not available; ignored |
 | Rootless image | `<tag>-rootless` | `<tag>-rootless` |
 
 Settings in `spec.config` are passed through unchanged, so use the keys from

@@ -49,8 +49,9 @@ repositories, runners and login sources inside them.
 - **In-forge resources**: `User`, `Org` (teams, unit permissions, group sync),
   `Repo` (push mirrors, archiving, webhooks, branch protection,
   collaborators, deploy keys, topics, labels), `MigrateRepo`, `Runner`
-  (Actions runners with labels and config) and `Auth` (OpenID Connect login
-  sources). Actions secrets and variables sync from Kubernetes to repos, orgs
+  (Actions runners with labels and config), `Auth` (OpenID Connect login
+  sources) and `OAuthApp` (OAuth2 applications that sign other tools in
+  through the forge). Actions secrets and variables sync from Kubernetes to repos, orgs
   and users, and user access tokens are written to Secrets.
 
 ## Custom resources
@@ -66,6 +67,7 @@ All resources are in the `hyperspike.io/v1` API group and are namespaced.
 | `MigrateRepo` | A repository migrated (or mirrored) from GitHub, GitLab, Gogs, Gitea or git |
 | `Runner`      | Actions runners registered to an instance or an org                     |
 | `Auth`        | An OpenID Connect login source, with group-to-team mapping               |
+| `OAuthApp`    | An OAuth2 application for another tool, its credentials written to a Secret |
 | `Backup`      | One backup of an instance, written to its backup bucket                  |
 
 Samples for each live in [`config/samples`](config/samples). The

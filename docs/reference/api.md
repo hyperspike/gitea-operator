@@ -23,6 +23,7 @@ in them, and Woodpecker CI servers and agents for them.
 - [Forge](#forge)
 - [Gitea](#gitea)
 - [MigrateRepo](#migraterepo)
+- [OAuthApp](#oauthapp)
 - [Org](#org)
 - [Repo](#repo)
 - [Runner](#runner)
@@ -753,6 +754,7 @@ operator doesn't manage through connection.
 _Appears in:_
 - [AuthSpec](#authspec)
 - [BackupSpec](#backupspec)
+- [OAuthAppSpec](#oauthappspec)
 - [OrgSpec](#orgspec)
 - [RunnerSpec](#runnerspec)
 - [UserSpec](#userspec)
@@ -900,6 +902,70 @@ _Appears in:_
 | `clientsFrom` _[NetworkPolicyPeer](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#networkpolicypeer-v1-networking) array_ | clientsFrom selects other in-cluster clients of Gitea's HTTP and SSH<br />ports, such as CI systems. |  | Optional: \{\} <br /> |
 | `operatorsFrom` _[NetworkPolicyPeer](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#networkpolicypeer-v1-networking) array_ | operatorsFrom selects the operators that manage the database and cache,<br />which connect to the pods they manage. Defaults to the postgres-operator<br />(Zalando) or cnpg-system (CNPG) namespace, and valkey-operator-system. |  | Optional: \{\} <br /> |
 | `metricsFrom` _[NetworkPolicyPeer](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#networkpolicypeer-v1-networking) array_ | metricsFrom selects Prometheus, which scrapes metrics when<br />spec.prometheus is set. Defaults to every namespace, for the metrics<br />ports only. |  | Optional: \{\} <br /> |
+
+
+#### OAuthApp
+
+
+
+OAuthApp is an OAuth2 and OpenID Connect application in a Gitea instance,
+with its credentials and the forge's endpoints written to a Secret.
+Deleting it deletes the application.
+
+
+
+
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `apiVersion` _string_ | `hyperspike.io/v1` | | |
+| `kind` _string_ | `OAuthApp` | | |
+| `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  | Optional: \{\} <br /> |
+| `spec` _[OAuthAppSpec](#oauthappspec)_ | spec is the desired state of the OAuthApp. |  | Required: \{\} <br /> |
+| `status` _[OAuthAppStatus](#oauthappstatus)_ | status is the observed state of the OAuthApp. |  | Optional: \{\} <br /> |
+
+
+#### OAuthAppSpec
+
+
+
+OAuthAppSpec is an OAuth2 application in a forge, which other tools, such
+as Argo CD, Grafana or Vault, sign their users in through.
+
+
+
+_Appears in:_
+- [OAuthApp](#oauthapp)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `instance` _[InstanceType](#instancetype)_ | instance is the Gitea the application is registered in. The<br />application belongs to the admin account the operator uses. |  | Required: \{\} <br /> |
+| `name` _string_ | name of the application in the forge, which the forge shows users<br />when it asks them to authorize it. Defaults to metadata.name. |  | MaxLength: 255 <br />MinLength: 1 <br />Optional: \{\} <br /> |
+| `redirectURIs` _string array_ | redirectURIs are the URIs the forge may send users back to after they<br />sign in, such as https://argocd.example.com/auth/callback. |  | MaxItems: 32 <br />MinItems: 1 <br />items:MaxLength: 2048 <br />items:MinLength: 1 <br />Required: \{\} <br /> |
+| `confidential` _boolean_ | confidential makes the application a confidential client, which<br />authenticates with its client secret. Set it to false for a public<br />client, such as a CLI or a single-page app, which can't keep a secret<br />and uses PKCE instead. Defaults to true. | true | Optional: \{\} <br /> |
+| `skipSecondaryAuthorization` _boolean_ | skipSecondaryAuthorization signs users in without asking them to<br />authorize the application, for a tool the forge's users trust. Only<br />Gitea 1.23 and later have it; Forgejo and older Gitea ignore it. |  | Optional: \{\} <br /> |
+| `secretName` _string_ | secretName is the Secret the application's credentials are written<br />to. It holds clientID and clientSecret; issuer, discoveryURL,<br />authorizationURL, tokenURL and userinfoURL from the forge's OpenID<br />Connect discovery document; and ca.crt when the forge is served with<br />a private CA the operator knows. The Secret belongs to the OAuthApp.<br />Defaults to "<name>-oauth-client". Deleting it, or changing the<br />application, regenerates the client secret; the client ID stays the<br />same. |  | MaxLength: 253 <br />Pattern: `^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$` <br />Optional: \{\} <br /> |
+| `secretLabels` _object (keys:string, values:string)_ | secretLabels are labels put on the Secret, such as<br />app.kubernetes.io/part-of: argocd for Argo CD to read it. They are set<br />again whenever the Secret is written, including when it is created<br />again after being deleted, and removed once the spec drops them.<br />Other labels on the Secret are left alone. |  | MaxProperties: 32 <br />Optional: \{\} <br /> |
+
+
+#### OAuthAppStatus
+
+
+
+OAuthAppStatus is the observed state of an OAuthApp.
+
+
+
+_Appears in:_
+- [OAuthApp](#oauthapp)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `applicationID` _integer_ | applicationID is the id of the application in the forge. |  | Optional: \{\} <br /> |
+| `clientID` _string_ | clientID is the application's client ID. |  | MaxLength: 255 <br />Optional: \{\} <br /> |
+| `issuer` _string_ | issuer is the forge's OpenID Connect issuer URL. |  | MaxLength: 2048 <br />Optional: \{\} <br /> |
+| `secretName` _string_ | secretName is the Secret the credentials were written to. |  | MaxLength: 253 <br />Optional: \{\} <br /> |
+| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#condition-v1-meta) array_ | conditions report the application's state. "Ready" is True once the<br />application exists in the forge, matches the spec and its credentials<br />are in the Secret, and False, with a reason, while it waits for its<br />Gitea instance or the last attempt failed. |  | Optional: \{\} <br /> |
 
 
 #### ObjectSpec

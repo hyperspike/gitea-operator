@@ -184,20 +184,57 @@ var _ = Describe("Woodpecker", func() {
 		secret := &corev1.Secret{}
 		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: key.Name + "-oauth", Namespace: DEFAULT}, secret)).To(Succeed())
 		Expect(secret.Data).To(HaveKeyWithValue(woodpeckerClientSecret, []byte("csecret")))
-		Expect(secret.Annotations).To(HaveKeyWithValue(woodpeckerOAuthIDAnnotation, "7"))
+		Expect(secret.Annotations).To(HaveKeyWithValue(oauthApplicationIDAnnotation, "7"))
 
-		// A new url updates the redirect in place.
-		moved := app
+		// A matching application is left alone: an update would regenerate
+		// its secret.
+		shown := app
+		shown.ClientSecret = ""
+		same := newFakeGitea(map[string]fakeResponse{
+			"GET /api/v1/user/applications/oauth2/7": {http.StatusOK, shown},
+		})
+		defer same.Close()
+		held, err := r.upsertWoodpeckerOAuth(ctx, wp, &hclient.Client{Client: same.client()})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(same.writes()).To(BeEmpty())
+		Expect(held.clientSecret).To(Equal([]byte("csecret")))
+
+		// A new url updates the redirect in place, which regenerates the
+		// client secret; the new one is written to the Secret.
+		moved := shown
 		moved.RedirectURIs = []string{"https://old.example.com/authorize"}
+		rotated := app
+		rotated.ClientSecret = "csecret2"
 		f2 := newFakeGitea(map[string]fakeResponse{
 			"GET /api/v1/user/applications/oauth2/7":   {http.StatusOK, moved},
-			"PATCH /api/v1/user/applications/oauth2/7": {http.StatusOK, app},
+			"PATCH /api/v1/user/applications/oauth2/7": {http.StatusOK, rotated},
 		})
 		defer f2.Close()
-		_, err = r.upsertWoodpeckerOAuth(ctx, wp, &hclient.Client{Client: f2.client()})
+		updated, err := r.upsertWoodpeckerOAuth(ctx, wp, &hclient.Client{Client: f2.client()})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(f2.writes()).To(HaveLen(1))
 		Expect(f2.writes()[0].route).To(Equal("PATCH /api/v1/user/applications/oauth2/7"))
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: key.Name + "-oauth", Namespace: DEFAULT}, secret)).To(Succeed())
+		Expect(secret.Data).To(HaveKeyWithValue(woodpeckerClientSecret, []byte("csecret2")))
+		Expect(updated.hash()).NotTo(Equal(held.hash()), "a new client secret rolls the server")
+
+		// A Secret that lost its client secret, as when writing a new one
+		// failed, gets one by updating the application, keeping its client
+		// ID.
+		delete(secret.Data, woodpeckerClientSecret)
+		Expect(k8sClient.Update(ctx, secret)).To(Succeed())
+		rotated.ClientSecret = "csecret3"
+		lost := newFakeGitea(map[string]fakeResponse{
+			"GET /api/v1/user/applications/oauth2/7":   {http.StatusOK, shown},
+			"PATCH /api/v1/user/applications/oauth2/7": {http.StatusOK, rotated},
+		})
+		defer lost.Close()
+		_, err = r.upsertWoodpeckerOAuth(ctx, wp, &hclient.Client{Client: lost.client()})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(lost.writes()).To(HaveLen(1))
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: key.Name + "-oauth", Namespace: DEFAULT}, secret)).To(Succeed())
+		Expect(secret.Data).To(HaveKeyWithValue(woodpeckerClientSecret, []byte("csecret3")))
+		Expect(secret.Data).To(HaveKeyWithValue(woodpeckerClientKey, []byte("cid")))
 
 		// Without the Secret, the application is replaced, since the forge
 		// doesn't return its secret again.
