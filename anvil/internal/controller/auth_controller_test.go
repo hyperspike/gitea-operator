@@ -67,9 +67,9 @@ func newFakeBackend() *fakeBackend {
 	return &fakeBackend{nextID: 1, sources: map[string]*fakeSource{}}
 }
 
-func (*fakeBackend) Name() string                                     { return "fake" }
-func (*fakeBackend) InitDB(context.Context) error                     { return nil }
-func (*fakeBackend) ResetAdmin(context.Context, string, string) error { return nil }
+func (*fakeBackend) Name() string                                    { return "fake" }
+func (*fakeBackend) InitDB(context.Context) error                    { return nil }
+func (*fakeBackend) ResetAdmin(context.Context, backend.Admin) error { return nil }
 
 func (f *fakeBackend) EnsureOAuth2Source(_ context.Context, src backend.OAuth2Source) (int64, backend.SourceChange, error) {
 	s, ok := f.sources[src.Name]
@@ -109,9 +109,9 @@ func (f *fakeBackend) DeleteOAuth2Source(_ context.Context, name string) (backen
 
 // The init methods run only in the init containers, never from the Auth
 // reconciler.
-func (*fakeBackend) NewSecrets() ([]string, error)                     { return nil, nil }
-func (*fakeBackend) ApplyConfig(string, []string) error                { return nil }
-func (*fakeBackend) EnsureAdmin(context.Context, string, string) error { return nil }
+func (*fakeBackend) NewSecrets() ([]string, error)                    { return nil, nil }
+func (*fakeBackend) ApplyConfig(string, []string) error               { return nil }
+func (*fakeBackend) EnsureAdmin(context.Context, backend.Admin) error { return nil }
 
 func equalSource(a, b backend.OAuth2Source) bool {
 	return a.Name == b.Name && a.Provider == b.Provider && a.ClientID == b.ClientID &&

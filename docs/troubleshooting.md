@@ -45,6 +45,12 @@ password matching `<name>-admin` and logs a warning when it resets it.
 Change the Secret, not the web UI; the new password applies within a minute
 or two, as the kubelet refreshes the mounted Secret.
 
+**The pod's `configure-gitea` init container fails with "has the admin
+account's name but isn't the admin account" or "another user has taken".**
+The admin account `gitea` was renamed in the web UI and someone else took
+its name. anvil won't make that user the admin. Rename or delete the other
+user, and the next start renames the admin back.
+
 **Collaborators or topics disappear.** On a `Repo`, `collaborators` and
 `topics` are exact while their lists are non-empty: ones added in the web UI
 are removed.

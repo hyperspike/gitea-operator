@@ -82,7 +82,11 @@ func (l *Local) reconcileAdminPassword() error {
 		return nil
 	}
 
-	if err := l.backend.ResetAdmin(l.ctx, username, password); err != nil {
+	id, err := backend.AdminID()
+	if err != nil {
+		return err
+	}
+	if err := l.backend.ResetAdmin(l.ctx, backend.Admin{ID: id, Username: username, Password: password}); err != nil {
 		return err
 	}
 	slog.Warn("reset the admin account to its Secret's password, as an active admin; change the Secret, not the forge",
