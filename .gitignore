@@ -6,6 +6,7 @@
 *.dylib
 bin/*
 /manager
+/manager-linux-*
 /cloudscan/
 /gitea/
 # gitea.yaml - CR example file

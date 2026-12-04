@@ -11,12 +11,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Setup Go ${{ matrix.go-version }}
+      - name: Setup Go
         uses: actions/setup-go@v7
         with:
           go-version: 1.27
       # You can test your matrix by printing the current Go version
       - name: Display Go version
         run: go version
+      # Every architecture the image is published for (ARCHES), so a change
+      # that only builds on amd64 fails here rather than at release.
       - name: Build it
-        run: make V=1
+        run: make V=1 image-binaries

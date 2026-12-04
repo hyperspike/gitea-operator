@@ -69,7 +69,8 @@ See `README.md` for the user-facing overview.
 ## Commands
 
 ```sh
-make                 # manifests, generate, fmt, vet, then build ./manager (linux/amd64)
+make                 # manifests, generate, fmt, vet, then build ./manager (linux/amd64; GOARCH= to change)
+make image-binaries  # manager-linux-<arch> for each of ARCHES (amd64 arm64), what the image copies
 make test            # envtest + unit tests (excludes test/e2e), writes cover.out
 make test-integration # testcontainers suite in test/integration (needs Docker)
 make lint            # golangci-lint, built with kube-api-linter for api/ (.custom-gcl.yml, .golangci.yml)
@@ -134,6 +135,11 @@ module through `replace` directives, so after changing the root `go.mod` run
   it when that configuration changes. Access keys rotate weekly; IRSA and
   Pod Identity bind a role to Gitea's ServiceAccount instead. Gitea and
   Forgejo use minio-go's credential chain when no key is set.
+- Images are published for `linux/amd64` and `linux/arm64` without QEMU:
+  Go cross-compiles each architecture and the Dockerfiles only `COPY` the
+  binary for `TARGETARCH`. Keep them free of `RUN` steps and keep both
+  binaries `CGO_ENABLED=0`; a new default image the operator deploys must
+  publish arm64 too.
 - Forgejo is detected from `spec.image` (`isForgejo` in `anvil.go`); anything
   forge-specific must handle both.
 - Comments explain why and describe behaviour plainly; keep doc comments on

@@ -130,14 +130,34 @@ gosec: gosecbin forgejo-src ## Run gosec security checks
 .PHONY: build
 build: $(addprefix manager-,$(BACKENDS)) ## Build a manager binary per backend.
 
-.PHONY: $(addprefix manager-,$(BACKENDS))
-$(addprefix manager-,$(BACKENDS)): manager-%: manifests generate fmt vet ## Build the manager binary for one backend (manager-gitea, manager-forgejo).
-	$Qcd backends/$* && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build $(VV) \
+# anvil is pure Go (CGO_ENABLED=0), so each architecture is a cross compile
+# on the build host. The images only COPY these binaries, which lets buildx
+# assemble a multi-arch image without emulating the target (no QEMU).
+GOARCH ?= amd64
+# ARCHES are the architectures the images are published for.
+ARCHES ?= amd64 arm64
+GO_BUILD = CGO_ENABLED=0 GOOS=linux $(GO) build $(VV) \
 		-trimpath \
 		-gcflags all="-trimpath=/src -trimpath=$(CURDIR)" \
 		-asmflags all="-trimpath=/src -trimpath=$(CURDIR)" \
-		-installsuffix cgo \
-		-o $(CURDIR)/$@ .
+		-installsuffix cgo
+
+.PHONY: $(addprefix manager-,$(BACKENDS))
+$(addprefix manager-,$(BACKENDS)): manager-%: manifests generate fmt vet ## Build the manager binary for one backend (manager-gitea, manager-forgejo) for linux/$GOARCH.
+	$Qcd backends/$* && GOARCH=$(GOARCH) $(GO_BUILD) -o $(CURDIR)/$@ .
+
+# manager-<backend>-linux-<arch>: the binaries the images copy.
+IMAGE_BINARIES := $(foreach b,$(BACKENDS),$(foreach a,$(ARCHES),manager-$(b)-linux-$(a)))
+.PHONY: $(IMAGE_BINARIES)
+$(IMAGE_BINARIES): manifests generate fmt vet
+	$Qcd backends/$(word 2,$(subst -, ,$@)) && GOARCH=$(lastword $(subst -, ,$@)) $(GO_BUILD) -o $(CURDIR)/$@ .
+
+.PHONY: image-binaries
+image-binaries: $(IMAGE_BINARIES) ## Build every backend's manager binary for every architecture in ARCHES.
+
+.PHONY: $(addprefix image-binaries-,$(BACKENDS))
+$(addprefix image-binaries-,$(BACKENDS)): image-binaries-%: ## Build one backend's manager binary for every architecture in ARCHES.
+	$Q$(MAKE) $(foreach a,$(ARCHES),manager-$*-linux-$(a))
 
 .PHONY: check-forgejo
 check-forgejo: forgejo-src ## Check the Forgejo backend matches the Forgejo the sample deploys, and Forgejo's go.mod replaces.
@@ -161,35 +181,30 @@ $(FORGEJO_STAMP):
 run: manifests generate fmt vet ## Run a controller from your host (BACKEND=gitea|forgejo).
 	cd backends/$(BACKEND) && $(GO) run .
 
-# If you wish to build the manager image targeting other platforms you can use the --platform flag.
-# (i.e. docker build --platform linux/arm64). However, you must enable docker buildKit for it.
-# More info: https://docs.docker.com/develop/develop-images/build_enhancements/
 .PHONY: docker-build
-docker-build: build ## Build docker images: ${IMG} for Gitea, ${IMG}-forgejo for Forgejo.
-	$Q$(CONTAINER_TOOL) build --build-arg BACKEND=gitea -t ${IMG} .
-	$Q$(CONTAINER_TOOL) build --build-arg BACKEND=forgejo -t ${IMG}-forgejo .
+docker-build: manager-gitea-linux-$(GOARCH) manager-forgejo-linux-$(GOARCH) ## Build docker images for linux/$GOARCH: ${IMG} for Gitea, ${IMG}-forgejo for Forgejo.
+	$Q$(CONTAINER_TOOL) build --platform linux/$(GOARCH) --build-arg BACKEND=gitea -t ${IMG} .
+	$Q$(CONTAINER_TOOL) build --platform linux/$(GOARCH) --build-arg BACKEND=forgejo -t ${IMG}-forgejo .
 
 .PHONY: docker-push
 docker-push: ## Push docker images with the manager.
 	$(CONTAINER_TOOL) push ${IMG}
 	$(CONTAINER_TOOL) push ${IMG}-forgejo
 
-# PLATFORMS defines the target platforms for the manager image be built to provide support to multiple
-# architectures. (i.e. make docker-buildx IMG=myregistry/mypoperator:0.0.1). To use this option you need to:
-# - be able to use docker buildx. More info: https://docs.docker.com/build/buildx/
-# - have enabled BuildKit. More info: https://docs.docker.com/develop/develop-images/build_enhancements/
-# - be able to push the image to your registry (i.e. if you do not set a valid value via IMG=<myregistry/image:<tag>> then the export will fail)
-# To adequately provide solutions that are compatible with multiple platforms, you should consider using this option.
-PLATFORMS ?= linux/arm64,linux/amd64,linux/s390x,linux/ppc64le
+# docker-buildx builds and pushes multi-arch images for every architecture in
+# ARCHES: ${IMG} for Gitea and ${IMG}-forgejo for Forgejo. The Dockerfile only
+# copies the binaries built above, so no emulation is involved.
+comma := ,
+empty :=
+space := $(empty) $(empty)
+PLATFORMS ?= $(subst $(space),$(comma),$(addprefix linux/,$(ARCHES)))
 .PHONY: docker-buildx
-docker-buildx: ## Build and push docker image for the manager for cross-platform support
-	# copy existing Dockerfile and insert --platform=${BUILDPLATFORM} into Dockerfile.cross, and preserve the original Dockerfile
-	sed -e '1 s/\(^FROM\)/FROM --platform=\$$\{BUILDPLATFORM\}/; t' -e ' 1,// s//FROM --platform=\$$\{BUILDPLATFORM\}/' Dockerfile > Dockerfile.cross
+docker-buildx: image-binaries ## Build and push multi-arch docker images for both backends.
 	- $(CONTAINER_TOOL) buildx create --name anvil-builder
 	$(CONTAINER_TOOL) buildx use anvil-builder
-	- $(CONTAINER_TOOL) buildx build --push --platform=$(PLATFORMS) --build-arg BACKEND=$(BACKEND) --tag ${IMG} -f Dockerfile.cross .
+	- $(CONTAINER_TOOL) buildx build --push --platform=$(PLATFORMS) --build-arg BACKEND=gitea --tag ${IMG} .
+	- $(CONTAINER_TOOL) buildx build --push --platform=$(PLATFORMS) --build-arg BACKEND=forgejo --tag ${IMG}-forgejo .
 	- $(CONTAINER_TOOL) buildx rm anvil-builder
-	rm Dockerfile.cross
 
 .PHONY: build-installer
 build-installer: manifests generate kustomize ## Generate a consolidated YAML with CRDs and deployment.

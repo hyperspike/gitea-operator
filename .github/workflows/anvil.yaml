@@ -42,8 +42,9 @@ jobs:
         go-version: 1.27
     - name: Check go.mod and go.sum are tidy
       run: make check-tidy
+    # Every backend for every architecture the images are published for.
     - name: Build
-      run: make V=1 build
+      run: make V=1 image-binaries
     - name: Check the Forgejo backend version
       run: make check-forgejo
     - name: Test
