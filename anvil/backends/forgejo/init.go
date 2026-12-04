@@ -17,17 +17,8 @@ limitations under the License.
 package main
 
 import (
-	"context"
-	"fmt"
-	"strings"
-
-	"forgejo.org/models/db"
-	"forgejo.org/models/user"
 	"forgejo.org/modules/generate"
-	"forgejo.org/modules/optional"
 	"forgejo.org/modules/setting"
-
-	anvil "hyperspike.io/gitea-operator/anvil/internal/backend"
 )
 
 func (backend) NewSecrets() ([]string, error) {
@@ -53,47 +44,4 @@ func (backend) ApplyConfig(path string, settings []string) error {
 	}
 	setting.EnvironmentToConfig(cfg, settings)
 	return cfg.SaveTo(path)
-}
-
-func (backend) EnsureAdmin(ctx context.Context, username, password string) error {
-	// SetPassword hashes with [security] PASSWORD_HASH_ALGO, which only
-	// LoadCommonSettings reads, and CreateUser reads the [service] settings
-	// (default visibility, allowed email domains) LoadSettings reads. Load
-	// both, as "forgejo admin user create" and "change-password" do.
-	setting.LoadCommonSettings()
-	setting.LoadSettings()
-	u := &user.User{}
-	// Only the columns the password reset needs, rather than the whole
-	// User model: this runs on every start, and the forge's schema may be
-	// a release older or newer than the one anvil was built against.
-	found, err := db.GetEngine(ctx).Cols("id", "lower_name").
-		Where("lower_name = ?", strings.ToLower(username)).Get(u)
-	if err != nil {
-		return fmt.Errorf("unable to get user %s: %w", username, err)
-	}
-	if !found {
-		u = &user.User{
-			Name:               username,
-			Email:              anvil.AdminEmail,
-			IsAdmin:            true,
-			Type:               user.UserTypeIndividual,
-			Passwd:             password,
-			MustChangePassword: false,
-			Visibility:         setting.Service.DefaultUserVisibilityMode,
-		}
-		if err := user.CreateUser(ctx, u, &user.CreateUserOverwriteOptions{IsActive: optional.Some(true)}); err != nil {
-			return fmt.Errorf("unable to create admin %s: %w", username, err)
-		}
-		return nil
-	}
-	if err := u.SetPassword(password); err != nil {
-		return fmt.Errorf("unable to set password for user %s: %w", username, err)
-	}
-	u.IsAdmin = true
-	u.MustChangePassword = false
-	cols := []string{"is_admin", "passwd", "passwd_hash_algo", "salt", "must_change_password"}
-	if err := user.UpdateUserCols(ctx, u, cols...); err != nil {
-		return fmt.Errorf("unable to update user %s: %w", username, err)
-	}
-	return nil
 }

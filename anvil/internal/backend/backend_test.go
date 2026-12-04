@@ -73,3 +73,24 @@ func TestProviderChanged(t *testing.T) {
 		}
 	}
 }
+
+func TestAdminID(t *testing.T) {
+	for _, tc := range []struct {
+		env     string
+		want    int64
+		wantErr bool
+	}{
+		{env: "", want: 0},
+		{env: "42", want: 42},
+		{env: " 7\n", want: 7},
+		{env: "0", wantErr: true},
+		{env: "-3", wantErr: true},
+		{env: "gitea", wantErr: true},
+	} {
+		t.Setenv(AdminIDEnv, tc.env)
+		got, err := AdminID()
+		if (err != nil) != tc.wantErr || got != tc.want {
+			t.Errorf("AdminID with %q = %d, %v; want %d, error %t", tc.env, got, err, tc.want, tc.wantErr)
+		}
+	}
+}

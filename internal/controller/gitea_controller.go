@@ -32,6 +32,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -1776,9 +1777,14 @@ func (r *GiteaReconciler) apiUp(ctx context.Context, gitea *hyperv1.Gitea) error
 	return resp.Body.Close()
 }
 
+// adminIDKey is the admin Secret's key for the admin account's user ID,
+// which anvil reads as GITEA_ADMIN_ID.
+const adminIDKey = "id"
+
+// adminToken fills in the admin Secret's API token and the admin account's
+// user ID, once Gitea's API answers.
 func (r *GiteaReconciler) adminToken(ctx context.Context, gitea *hyperv1.Gitea) error {
 	logger := log.FromContext(ctx)
-	logger.Info("checking for admin token", "Secret", gitea.Name+"-admin")
 	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      gitea.Name + "-admin",
@@ -1792,22 +1798,49 @@ func (r *GiteaReconciler) adminToken(ctx context.Context, gitea *hyperv1.Gitea) 
 		logger.Error(err, "failed getting admin secret "+gitea.Name+"-admin ")
 		return err
 	}
-	tok, ok := secret.Data["token"]
-	if ok && len(tok) != 0 && string(tok) != "" {
-		logger.Info("token detected, skipping", "Secret", gitea.Name+"-admin")
+	if len(secret.Data["token"]) != 0 && len(secret.Data[adminIDKey]) != 0 {
 		return nil
 	}
-	logger.Info("creating admin token", "SecretName", gitea.Name+"-admin")
-	body := []byte(`{"name":"admin","scopes": ["write:admin","write:organization","write:repository","write:user"]}`)
-	url := "http://" + gitea.Name + "." + gitea.Namespace + ".svc/api/v1/users/gitea/tokens"
+	base := "http://" + gitea.Name + "." + gitea.Namespace + ".svc"
 	if gitea.Spec.TLS {
-		url = "https://" + gitea.Name + "." + gitea.Namespace + ".svc/api/v1/users/gitea/tokens"
+		base = "https://" + gitea.Name + "." + gitea.Namespace + ".svc"
 	}
 	httpClient, err := r.httpClient(ctx, gitea)
 	if err != nil {
 		logger.Error(err, "failed to get http client")
 		return err
 	}
+	if len(secret.Data["token"]) == 0 {
+		if err := r.createAdminToken(ctx, gitea, secret, httpClient, base); err != nil {
+			return err
+		}
+		// A new token can mean a new admin account: record its ID again.
+		delete(secret.Data, adminIDKey)
+	}
+	// anvil finds the admin account by this ID, so it can take the account
+	// back after a rename without mistaking another user for it.
+	if len(secret.Data[adminIDKey]) == 0 {
+		id, err := adminID(ctx, httpClient, base, string(secret.Data[USERNAME]), string(secret.Data[PASSWORD]))
+		if err != nil {
+			logger.Error(err, "failed reading the admin account's ID")
+			return err
+		}
+		secret.Data[adminIDKey] = []byte(strconv.FormatInt(id, 10))
+	}
+	if err := r.Update(ctx, secret); err != nil {
+		logger.Error(err, "failed to update secret "+gitea.Name+"-admin."+gitea.Namespace)
+		return err
+	}
+	return nil
+}
+
+// createAdminToken creates the operator's API token and puts it in secret.
+func (r *GiteaReconciler) createAdminToken(ctx context.Context, gitea *hyperv1.Gitea, secret *corev1.Secret,
+	httpClient *http.Client, base string) error {
+	logger := log.FromContext(ctx)
+	logger.Info("creating admin token", "SecretName", gitea.Name+"-admin")
+	body := []byte(`{"name":"admin","scopes": ["write:admin","write:organization","write:repository","write:user"]}`)
+	url := base + "/api/v1/users/gitea/tokens"
 	req, err := http.NewRequest("POST", url, bytes.NewBuffer(body))
 	if err != nil {
 		logger.Error(err, "failed creating new http request")
@@ -1842,15 +1875,38 @@ func (r *GiteaReconciler) adminToken(ctx context.Context, gitea *hyperv1.Gitea) 
 		return fmt.Errorf("token not found in response")
 	}
 	secret.Data["token"] = []byte(tresp.Token)
-	if err := r.Update(ctx, secret); err != nil {
-		logger.Error(err, "failed to update secret "+gitea.Name+"-admin."+gitea.Namespace)
-		return err
-	}
 	r.Recorder.Eventf(gitea, secret, corev1.EventTypeNormal, "Creating",
 		"AdminTokenCreate", "Admin token created and added to %s secret", gitea.Name+"-admin")
 	markGitea(gitea, conditionAPIToken, metav1.ConditionTrue, "Provisioned", "API token provisioned")
-
 	return nil
+}
+
+// adminID asks Gitea's API at base for the user ID of the account username
+// signs in as.
+func adminID(ctx context.Context, httpClient *http.Client, base, username, password string) (int64, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/v1/user", nil)
+	if err != nil {
+		return 0, err
+	}
+	req.SetBasicAuth(username, password)
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return 0, fmt.Errorf("GET /api/v1/user as %s: %s", username, resp.Status)
+	}
+	var u struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&u); err != nil {
+		return 0, fmt.Errorf("reading /api/v1/user: %w", err)
+	}
+	if u.ID <= 0 {
+		return 0, fmt.Errorf("/api/v1/user returned no user ID")
+	}
+	return u.ID, nil
 }
 
 type tokenResponse struct {
@@ -2081,6 +2137,20 @@ func (r *GiteaReconciler) upsertGiteaSts(ctx context.Context, gitea *hyperv1.Git
 						Name: gitea.Name + "-admin",
 					},
 					Key: PASSWORD,
+				},
+			},
+		},
+		{
+			// Optional: the operator records the ID once the account
+			// exists, after the first start.
+			Name: "GITEA_ADMIN_ID",
+			ValueFrom: &corev1.EnvVarSource{
+				SecretKeyRef: &corev1.SecretKeySelector{
+					LocalObjectReference: corev1.LocalObjectReference{
+						Name: gitea.Name + "-admin",
+					},
+					Key:      adminIDKey,
+					Optional: new(true),
 				},
 			},
 		},

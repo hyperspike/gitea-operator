@@ -74,7 +74,7 @@ The operator's own metrics endpoint has an optional NetworkPolicy too; see
 
 | Credential | Where | Rotation |
 |------------|-------|----------|
-| Site administrator `gitea`: password and API token | Secret `<name>-admin` | Generated once. The Secret is the source of truth: anvil keeps the password in the database matching it, so editing the Secret changes the password within a minute or two, without a restart, and a change made in the web UI is reset (anvil logs a warning when it does). |
+| Site administrator `gitea`: password, API token and user ID | Secret `<name>-admin` | Generated once. The Secret is the source of truth: anvil keeps the password in the database matching it, so editing the Secret changes the password within a minute or two, without a restart, and a change made in the web UI is reset (anvil logs a warning when it does). The same goes for demoting, deactivating or barring the account from signing in. If it's renamed, the next pod start renames it back, unless it owns packages or another user has taken the name. anvil finds the account by the user ID the operator records in the Secret's `id` key, and never makes another user the admin: a user who registers the name `gitea` after a rename is left alone, and the pod doesn't start until that user is renamed or deleted. |
 | Gitea's `SECRET_KEY`, `INTERNAL_TOKEN`, JWT secrets | the data volume's `app.ini` | Generated on first start and kept; carried over by a [restore](backup-restore.md#restoring). |
 | Database user | the Postgres operator's Secret | Managed by the Postgres operator. |
 | Valkey password | Secret `<name>-valkey` | Managed by the Valkey operator. |

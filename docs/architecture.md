@@ -56,7 +56,7 @@ For a `Gitea` named `<name>`, in its namespace:
 | PersistentVolumeClaim | `data-<name>-0` | always; kept when the `Gitea` is deleted, unless `storage.whenDeleted: Delete` |
 | Service, HTTP (80, or 443 with TLS) and SSH (22) | `<name>` | always |
 | ServiceAccount | `<name>` | always |
-| Secret: admin username, password and API token | `<name>-admin` | always |
+| Secret: admin username, password, API token and user ID | `<name>-admin` | always |
 | Secret: generated `app.ini` settings | `<name>-inline-config` | always |
 | Postgres cluster (`postgresql`) | `<name>-<name>` | `postgres.provider: zalando` |
 | Postgres cluster (`Cluster`) | `<name>-db` | `postgres.provider: cnpg` |

@@ -20,7 +20,6 @@ import (
 
 	model "forgejo.org/models/auth"
 	"forgejo.org/models/db"
-	"forgejo.org/models/user"
 	"forgejo.org/modules/setting"
 	service "forgejo.org/services/auth"
 	"forgejo.org/services/auth/source/oauth2"
@@ -46,21 +45,6 @@ If this is the intended configuration file complete the [database] section`, set
 	}
 	if err := db.InitEngine(ctx); err != nil {
 		return fmt.Errorf("unable to initialize the database using the configuration in %q: %w", setting.CustomConf, err)
-	}
-	return nil
-}
-
-func (backend) SetUserPassword(ctx context.Context, username, password string) error {
-	u, err := user.GetUserByName(ctx, username)
-	if err != nil {
-		return fmt.Errorf("unable to get user %s: %w", username, err)
-	}
-	if err := u.SetPassword(password); err != nil {
-		return fmt.Errorf("unable to set password for user %s: %w", username, err)
-	}
-	u.MustChangePassword = false
-	if err := user.UpdateUserCols(ctx, u, "passwd", "passwd_hash_algo", "salt", "must_change_password"); err != nil {
-		return fmt.Errorf("unable to update user %s: %w", username, err)
 	}
 	return nil
 }

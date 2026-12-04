@@ -25,6 +25,7 @@ import (
 	"gitea.dev/models/db"
 	"gitea.dev/models/user"
 
+	anvil "hyperspike.io/gitea-operator/anvil/internal/backend"
 	"hyperspike.io/gitea-operator/anvil/internal/forgetest"
 )
 
@@ -79,12 +80,12 @@ func TestEnsureAdmin(t *testing.T) {
 		}
 	}
 
-	if err := b.EnsureAdmin(ctx, name, first); err != nil {
+	if err := b.EnsureAdmin(ctx, anvil.Admin{Username: name, Password: first}); err != nil {
 		t.Fatalf("creating the admin on %s: %v", image, err)
 	}
 	check("create", first, "")
 
-	if err := b.EnsureAdmin(ctx, name, second); err != nil {
+	if err := b.EnsureAdmin(ctx, anvil.Admin{Username: name, Password: second}); err != nil {
 		t.Fatalf("resetting the admin's password on %s: %v", image, err)
 	}
 	check("reset", second, first)

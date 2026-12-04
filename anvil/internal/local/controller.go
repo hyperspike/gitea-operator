@@ -20,6 +20,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -81,10 +82,14 @@ func (l *Local) reconcileAdminPassword() error {
 		return nil
 	}
 
-	if err := l.backend.SetUserPassword(l.ctx, username, password); err != nil {
+	id, err := backend.AdminID()
+	if err != nil {
 		return err
 	}
-	slog.Warn("reset the admin password to the one in its Secret; change the Secret, not the forge",
+	if err := l.backend.ResetAdmin(l.ctx, backend.Admin{ID: id, Username: username, Password: password}); err != nil {
+		return err
+	}
+	slog.Warn("reset the admin account to its Secret's password, as an active admin; change the Secret, not the forge",
 		slog.String("username", sanitizeInput(username))) // #nosec G706 - sanitizeInput is used to prevent log injection
 	return nil
 }
@@ -133,8 +138,20 @@ func (l *Local) validateAdminPassword(username, password string) error {
 	if err != nil {
 		return fmt.Errorf("unable to create request: %w", err)
 	}
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != 200 {
 		return fmt.Errorf("unable to authenticate user: %s", resp.Status)
+	}
+	// Signing in isn't enough: an admin demoted in the web UI still signs
+	// in, but the operator then can't manage the forge.
+	var u struct {
+		IsAdmin bool `json:"is_admin"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&u); err != nil {
+		return fmt.Errorf("unable to read user: %w", err)
+	}
+	if !u.IsAdmin {
+		return fmt.Errorf("user %s isn't an admin", username)
 	}
 	slog.Info("successfully authenticated user", slog.String("username", sanitizeInput(username))) // #nosec G706 - sanitizeInput is used to prevent log injection
 	return nil

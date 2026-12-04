@@ -24,9 +24,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -95,8 +97,11 @@ type Backend interface {
 	Name() string
 	// InitDB loads the database settings from AppIni and connects.
 	InitDB(ctx context.Context) error
-	// SetUserPassword sets a user's password and clears must_change_password.
-	SetUserPassword(ctx context.Context, username, password string) error
+	// ResetAdmin sets the admin account's password, makes it an active
+	// admin free to sign in, and clears must_change_password: everything
+	// the web UI can change that would lock the operator out of the API.
+	// It neither creates nor renames the account, which EnsureAdmin does.
+	ResetAdmin(ctx context.Context, a Admin) error
 	// EnsureOAuth2Source creates an active OAuth2 login source named
 	// src.Name, or updates the existing one when the fields it manages
 	// differ. Fields it doesn't manage (e.g. an icon URL set in the web UI)
@@ -118,10 +123,38 @@ type Backend interface {
 	// at path, creating the file when it's missing, the way the forge's own
 	// environment-to-ini does. Later settings win.
 	ApplyConfig(path string, settings []string) error
-	// EnsureAdmin creates username as an active admin with password, or,
-	// when the user exists, makes it an admin, sets its password and clears
-	// must_change_password. The database schema must already be migrated.
-	EnsureAdmin(ctx context.Context, username, password string) error
+	// EnsureAdmin creates the admin account, or finds it, renames it back
+	// if it was renamed, and resets it as ResetAdmin does. It never makes
+	// an account the admin that wasn't the admin already. The database
+	// schema must already be migrated.
+	EnsureAdmin(ctx context.Context, a Admin) error
+}
+
+// Admin is the operator's admin account, as its Secret <name>-admin
+// describes it.
+type Admin struct {
+	// ID is the account's user ID, which the operator records in the
+	// Secret once the account exists. 0 until then.
+	ID       int64
+	Username string
+	Password string
+}
+
+// AdminIDEnv is the environment variable that carries Admin.ID, from the
+// admin Secret's id key. It's empty until the operator records the ID.
+const AdminIDEnv = "GITEA_ADMIN_ID"
+
+// AdminID reads Admin.ID from AdminIDEnv, 0 when it's unset.
+func AdminID() (int64, error) {
+	v := strings.TrimSpace(os.Getenv(AdminIDEnv))
+	if v == "" {
+		return 0, nil
+	}
+	id, err := strconv.ParseInt(v, 10, 64)
+	if err != nil || id <= 0 {
+		return 0, fmt.Errorf("%s=%q isn't a user ID", AdminIDEnv, v)
+	}
+	return id, nil
 }
 
 // AdminEmail is the email address the admin account is created with.

@@ -92,6 +92,19 @@ var _ = Describe("anvil sidecar", func() {
 		Expect(sts.Spec.Template.Spec.Volumes).To(ContainElement(HaveField("VolumeSource.Secret.SecretName", name+"-admin")))
 	})
 
+	It("passes the admin account's ID to anvil, optional until the operator records it", func() {
+		Expect(r.upsertGiteaSts(ctx, gitea, "aaaa")).To(Succeed())
+		sts := &appsv1.StatefulSet{}
+		Expect(k8sClient.Get(ctx, key, sts)).To(Succeed())
+		id := corev1.EnvVar{Name: "GITEA_ADMIN_ID", ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
+			LocalObjectReference: corev1.LocalObjectReference{Name: name + "-admin"},
+			Key:                  "id",
+			Optional:             new(true),
+		}}}
+		Expect(containerNamed(sts.Spec.Template.Spec.Containers, anvilContainer).Env).To(ContainElement(id))
+		Expect(containerNamed(sts.Spec.Template.Spec.InitContainers, configureContainer).Env).To(ContainElement(id))
+	})
+
 	It("brings a Role from an earlier release up to date", func() {
 		Expect(r.upsertGiteaRole(ctx, gitea)).To(Succeed())
 		role := &rbacv1.Role{}

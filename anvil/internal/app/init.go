@@ -110,7 +110,11 @@ func runConfigure(b backend.Backend) error {
 	if err := b.InitDB(ctx); err != nil {
 		return err
 	}
-	if err := b.EnsureAdmin(ctx, username, password); err != nil {
+	id, err := backend.AdminID()
+	if err != nil {
+		return err
+	}
+	if err := b.EnsureAdmin(ctx, backend.Admin{ID: id, Username: username, Password: password}); err != nil {
 		return err
 	}
 	slog.Info("admin account ready")
