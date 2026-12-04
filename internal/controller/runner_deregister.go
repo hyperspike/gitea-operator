@@ -61,8 +61,9 @@ func runnerOrdinal(runner *hyperv1.Runner, scope runnerScope, registered string)
 
 // pruneRunners removes the runner's registrations in scope whose ordinal
 // is keep or higher, so replicas scaled away and a deleted Runner don't stay
-// listed as offline. With onlyOffline, runners still connected are left: a
-// pod being scaled away finishes its job first.
+// listed as offline, along with those its ephemeral pods left when it was
+// Ephemeral. With onlyOffline, runners still connected are left: a pod
+// being scaled away finishes its job first.
 func pruneRunners(h *hyperspikeClient.Client, scope runnerScope, runner *hyperv1.Runner,
 	keep int, onlyOffline bool) (int, error) {
 	var stale []*g.ActionRunner
@@ -80,7 +81,8 @@ func pruneRunners(h *hyperspikeClient.Client, scope runnerScope, runner *hyperv1
 		}
 		for _, ar := range res.Runners {
 			n, ok := runnerOrdinal(runner, scope, ar.Name)
-			if !ok || n < keep || (onlyOffline && ar.Status != offlineStatus) {
+			owned := (ok && n >= keep) || ephemeralRegistration(runner, ar.Name)
+			if !owned || (onlyOffline && ar.Status != offlineStatus) {
 				continue
 			}
 			stale = append(stale, ar)
@@ -115,6 +117,7 @@ func (r *RunnerReconciler) finalizeRunner(ctx context.Context, runner *hyperv1.R
 	if runner.Spec.Remote == nil {
 		r.removeRegistrations(ctx, runner)
 	}
+	forgetRunnerMetrics(runner)
 	controllerutil.RemoveFinalizer(runner, runnerFinalizer)
 	return r.Update(ctx, runner)
 }
@@ -123,6 +126,21 @@ func (r *RunnerReconciler) removeRegistrations(ctx context.Context, runner *hype
 	m, _, err := r.resolveManagedRunner(ctx, runner)
 	if err != nil || m == nil {
 		log.FromContext(ctx).Info("can't reach the runner's forge; leaving its registrations", "error", err)
+		return
+	}
+	if ephemeral(runner) {
+		// The pods go with the Runner and finish their jobs, after which
+		// the forge removes their runners; the offline ones go now, with
+		// any its StatefulSet left when it was Persistent.
+		f, err := detectForge(m.h)
+		if err == nil {
+			err = removeEphemeralRegistrations(m, f, runner, func(string) bool { return false })
+		}
+		if err != nil {
+			r.Recorder.Eventf(runner, nil, corev1.EventTypeWarning, "RunnersNotRemoved", "Delete",
+				"remove the offline runners named %s<id>.%s in the settings of %s: %v",
+				ephemeralPodPrefix(runner), runner.Namespace, m.scope, err)
+		}
 		return
 	}
 	n, err := pruneRunners(m.h, m.scope, runner, 0, false)

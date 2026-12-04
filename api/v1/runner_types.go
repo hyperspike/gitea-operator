@@ -25,8 +25,26 @@ import (
 // RunnerSpec is the desired state of a set of Actions runners.
 // +kubebuilder:validation:XValidation:rule="!has(self.userNamespaces) || !self.userNamespaces || self.rootless",message="userNamespaces requires rootless"
 // +kubebuilder:validation:XValidation:rule="(has(self.org) ? 1 : 0) + (has(self.instance) && ((has(self.instance.name) && size(self.instance.name) > 0) || has(self.instance.connection)) ? 1 : 0) + (has(self.remote) ? 1 : 0) == 1",message="set exactly one of org, instance and remote"
+// +kubebuilder:validation:XValidation:rule="!has(self.mode) || self.mode != 'Ephemeral' || !has(self.remote)",message="Ephemeral runners need the forge's API: use org or instance, not remote"
+// +kubebuilder:validation:XValidation:rule="!has(self.mode) || self.mode != 'Ephemeral' || (has(self.labels) && size(self.labels) > 0)",message="Ephemeral runners need labels, to match queued jobs to them"
+// +kubebuilder:validation:XValidation:rule="!has(self.autoscaling) || (has(self.mode) && self.mode == 'Ephemeral')",message="autoscaling needs mode Ephemeral"
 type RunnerSpec struct {
-	// replicas is the number of runners. Defaults to 1.
+	// mode is how runners are run. Persistent, the default, keeps replicas
+	// long-lived runners in a StatefulSet, each with its own volume.
+	// Ephemeral starts a pod for each queued job that one of the Runner's
+	// labels matches, which runs that one job and exits: the operator polls
+	// the forge's job queue, and replicas and storage aren't used. It needs
+	// Gitea 1.26.2+ or Forgejo 15+, and on Forgejo isn't rootless.
+	// +kubebuilder:validation:Enum=Persistent;Ephemeral
+	// +optional
+	Mode RunnerMode `json:"mode,omitempty"`
+
+	// autoscaling tunes Ephemeral runners.
+	// +optional
+	Autoscaling *RunnerAutoscaling `json:"autoscaling,omitempty"`
+
+	// replicas is the number of runners. Defaults to 1. Not read with mode
+	// Ephemeral.
 	// +kubebuilder:default:=1
 	// +kubebuilder:validation:Minimum=0
 	// +optional
@@ -98,6 +116,51 @@ type RunnerSpec struct {
 	// or the Runner is deleted.
 	// +optional
 	Remote *RunnerRemote `json:"remote,omitempty"`
+}
+
+// RunnerMode is how a Runner runs its runners.
+type RunnerMode string
+
+const (
+	// RunnerModePersistent keeps long-lived runners in a StatefulSet.
+	RunnerModePersistent RunnerMode = "Persistent"
+	// RunnerModeEphemeral starts a one-job runner pod per queued job.
+	RunnerModeEphemeral RunnerMode = "Ephemeral"
+)
+
+// RunnerAutoscaling tunes how an Ephemeral Runner follows the job queue.
+type RunnerAutoscaling struct {
+	// maxRunners caps the runner pods the Runner has at once, busy or not.
+	// Defaults to 10.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=1000
+	// +optional
+	MaxRunners *int32 `json:"maxRunners,omitempty"`
+
+	// minIdle keeps this many runners registered and waiting for a job,
+	// so a job starts without waiting for a pod. Gitea only: a Forgejo
+	// runner is started for one job, which must be queued first. Defaults
+	// to 0.
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=100
+	// +optional
+	MinIdle *int32 `json:"minIdle,omitempty"`
+
+	// pollIntervalSeconds is how often the operator reads the forge's job
+	// queue. Defaults to 20.
+	// +kubebuilder:validation:Minimum=5
+	// +kubebuilder:validation:Maximum=600
+	// +optional
+	PollIntervalSeconds *int32 `json:"pollIntervalSeconds,omitempty"`
+
+	// idleTimeoutMinutes is how long a runner pod may wait without a job
+	// before the operator removes it, when the queue no longer needs it,
+	// and how long it may take to start before the operator replaces it.
+	// Defaults to 5.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=1440
+	// +optional
+	IdleTimeoutMinutes *int32 `json:"idleTimeoutMinutes,omitempty"`
 }
 
 // RunnerRemote is a forge the runners register with using a registration
@@ -209,15 +272,37 @@ type RunnerStatus struct {
 	// +optional
 	URL string `json:"url,omitempty"`
 
+	// queuedJobs is, for an Ephemeral Runner, the number of the forge's
+	// queued jobs assigned to it: each queued job goes to the Runner with
+	// the fewest labels that match it.
+	// +optional
+	QueuedJobs int32 `json:"queuedJobs,omitempty"`
+
+	// activeRunners is, for an Ephemeral Runner, the number of its runner
+	// pods running a job.
+	// +optional
+	ActiveRunners int32 `json:"activeRunners,omitempty"`
+
+	// idleRunners is, for an Ephemeral Runner, the number of its runner
+	// pods starting or waiting for a job.
+	// +optional
+	IdleRunners int32 `json:"idleRunners,omitempty"`
+
 	// provisioned is true once the runner StatefulSet has been created.
 	// It is deprecated in favour of the Ready condition: it is still set,
 	// and will be removed in a later release.
 	// +optional
 	Provisioned bool `json:"provisioned,omitempty"`
 
-	// conditions report the runner's state. "Ready" is True once its registration token, ServiceAccount and StatefulSet are in place,
+	// conditions report the runner's state. "Ready" is True once its
+	// registration token, ServiceAccount and StatefulSet, or for an
+	// Ephemeral Runner its runner pods, are in place,
 	// and False, with a reason, while it waits for its Gitea instance or
-	// the last attempt failed.
+	// the last attempt failed. An Ephemeral Runner is not Ready, with reason
+	// RunnerPodsNotStarting, after its pods didn't start within
+	// idleTimeoutMinutes, until a pod starts. For an Ephemeral Runner, "JobsUnmatched" is
+	// True while queued jobs in its org or instance match no Ephemeral
+	// Runner's labels there.
 	// +listType=map
 	// +listMapKey=type
 	// +optional
@@ -234,6 +319,9 @@ type RunnerStatus struct {
 // +kubebuilder:printcolumn:name="Reason",type="string",priority=1,JSONPath=`.status.conditions[?(@.type=="Ready")].reason`
 // +kubebuilder:printcolumn:name="URL",type="string",priority=1,JSONPath=".status.url"
 // +kubebuilder:printcolumn:name="Rootless",type="boolean",priority=1,JSONPath=".spec.rootless"
+// +kubebuilder:printcolumn:name="Mode",type="string",priority=1,JSONPath=".spec.mode"
+// +kubebuilder:printcolumn:name="Queued",type="integer",priority=1,JSONPath=".status.queuedJobs"
+// +kubebuilder:printcolumn:name="Active",type="integer",priority=1,JSONPath=".status.activeRunners"
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp"
 type Runner struct {
 	metav1.TypeMeta `json:",inline"`

@@ -114,7 +114,14 @@ func literal(v string) string {
 // runnerConfigYAML renders gitea-runner's config.yaml from spec.labels and
 // spec.config. It is always written, since gitea-runner's default
 // shutdown_timeout cancels running jobs.
-func runnerConfigYAML(runner *hyperv1.Runner) (string, error) {
+//
+// forgejo renders it for forgejo-runner, which doesn't expand ${NAME}, so
+// nothing is escaped.
+func runnerConfigYAML(runner *hyperv1.Runner, forgejo bool) (string, error) {
+	literal := literal
+	if forgejo {
+		literal = func(v string) string { return v }
+	}
 	cfg := runner.Spec.Config
 	labels := make([]string, len(runner.Spec.Labels))
 	for i, l := range runner.Spec.Labels {
@@ -149,8 +156,8 @@ func runnerConfigYAML(runner *hyperv1.Runner) (string, error) {
 // applyRunnerConfig mounts config.yaml into the runner container, points
 // gitea-runner at it, and stamps its hash on the pod template so a change
 // rolls the pods.
-func applyRunnerConfig(runner *hyperv1.Runner, tmpl *corev1.PodTemplateSpec) error {
-	cfg, err := runnerConfigYAML(runner)
+func applyRunnerConfig(runner *hyperv1.Runner, tmpl *corev1.PodTemplateSpec, forgejo bool) error {
+	cfg, err := runnerConfigYAML(runner, forgejo)
 	if err != nil {
 		return err
 	}
@@ -178,9 +185,9 @@ func applyRunnerConfig(runner *hyperv1.Runner, tmpl *corev1.PodTemplateSpec) err
 // upsertRunnerConfig writes the ConfigMap holding config.yaml. It runs
 // before the StatefulSet is updated, so the pods never mount a ConfigMap
 // that doesn't exist yet.
-func (r *RunnerReconciler) upsertRunnerConfig(ctx context.Context, runner *hyperv1.Runner) error {
+func (r *RunnerReconciler) upsertRunnerConfig(ctx context.Context, runner *hyperv1.Runner, forgejo bool) error {
 	cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: runnerConfigName(runner), Namespace: runner.Namespace}}
-	cfg, err := runnerConfigYAML(runner)
+	cfg, err := runnerConfigYAML(runner, forgejo)
 	if err != nil {
 		return err
 	}
