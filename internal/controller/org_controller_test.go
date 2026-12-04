@@ -48,7 +48,7 @@ var _ = Describe("Org Controller", func() {
 
 	AfterEach(func() {
 		cleanup(ctx, &hyperspikeiov1.Org{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: DEFAULT}})
-		cleanup(ctx, &hyperspikeiov1.Gitea{ObjectMeta: metav1.ObjectMeta{Name: giteaName, Namespace: DEFAULT}})
+		cleanup(ctx, &hyperspikeiov1.Forge{ObjectMeta: metav1.ObjectMeta{Name: giteaName, Namespace: DEFAULT}})
 	})
 
 	It("waits for a Gitea instance that does not exist, and says so in status", func() {

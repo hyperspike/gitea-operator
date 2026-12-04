@@ -39,8 +39,8 @@ import (
 var _ = Describe("Gitea Gateway API TLS", func() {
 	ctx := context.Background()
 
-	withGateway := func(name string, parents ...gwv1.ParentReference) *hyperspikeiov1.Gitea {
-		g := &hyperspikeiov1.Gitea{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT}}
+	withGateway := func(name string, parents ...gwv1.ParentReference) *hyperspikeiov1.Forge {
+		g := &hyperspikeiov1.Forge{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT}}
 		if len(parents) == 0 {
 			parents = []gwv1.ParentReference{{Name: sharedGateway, Namespace: ptr.To(gwv1.Namespace("gateway-system"))}}
 		}
@@ -145,16 +145,16 @@ var _ = Describe("Gitea Gateway API TLS", func() {
 		certKey := types.NamespacedName{Name: name + "-gateway-tls", Namespace: DEFAULT}
 		caKey := types.NamespacedName{Name: name + "-gateway-ca", Namespace: DEFAULT}
 		var (
-			r     *GiteaReconciler
-			gitea *hyperspikeiov1.Gitea
+			r     *ForgeReconciler
+			gitea *hyperspikeiov1.Forge
 		)
 
 		BeforeEach(func() {
-			r = &GiteaReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(100)}
+			r = &ForgeReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(100)}
 			g := withGateway(name)
 			g.Spec.CertIssuer = "ca"
 			Expect(k8sClient.Create(ctx, g)).To(Succeed())
-			gitea = &hyperspikeiov1.Gitea{}
+			gitea = &hyperspikeiov1.Forge{}
 			Expect(k8sClient.Get(ctx, key, gitea)).To(Succeed())
 		})
 		AfterEach(func() {
@@ -165,12 +165,12 @@ var _ = Describe("Gitea Gateway API TLS", func() {
 			cleanup(ctx, &certv1.Certificate{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT}})
 			cleanup(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name + "-tls", Namespace: DEFAULT}})
 			cleanup(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: caKey.Name, Namespace: DEFAULT}})
-			cleanup(ctx, &hyperspikeiov1.Gitea{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT}})
+			cleanup(ctx, &hyperspikeiov1.Forge{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT}})
 		})
 
 		// update changes the spec, keeping the status built in memory, as a
 		// reconcile would.
-		update := func(mutate func(g *hyperspikeiov1.Gitea)) {
+		update := func(mutate func(g *hyperspikeiov1.Forge)) {
 			status := gitea.Status.DeepCopy()
 			Expect(k8sClient.Get(ctx, key, gitea)).To(Succeed())
 			mutate(gitea)
@@ -190,7 +190,7 @@ var _ = Describe("Gitea Gateway API TLS", func() {
 		}
 
 		It("requests the listener certificate and grants it to the Gateway's namespace", func() {
-			update(func(g *hyperspikeiov1.Gitea) {
+			update(func(g *hyperspikeiov1.Forge) {
 				g.Spec.Gateway.Certificate = &hyperspikeiov1.CertificateIssuerSpec{Issuer: "letsencrypt"}
 			})
 			Expect(r.upsertGateway(ctx, gitea)).To(Succeed())
@@ -218,20 +218,20 @@ var _ = Describe("Gitea Gateway API TLS", func() {
 			Expect(condition().Reason).To(Equal("Pending"))
 
 			// A Gateway in Gitea's namespace needs no grant.
-			update(func(g *hyperspikeiov1.Gitea) {
+			update(func(g *hyperspikeiov1.Forge) {
 				g.Spec.Gateway.ParentRefs = []gwv1.ParentReference{{Name: "local"}}
 			})
 			Expect(r.upsertGateway(ctx, gitea)).To(Succeed())
 			Expect(apierrors.IsNotFound(k8sClient.Get(ctx, certKey, &gwv1.ReferenceGrant{}))).To(BeTrue())
 
 			// Unset, the Certificate goes too.
-			update(func(g *hyperspikeiov1.Gitea) { g.Spec.Gateway.Certificate = nil })
+			update(func(g *hyperspikeiov1.Forge) { g.Spec.Gateway.Certificate = nil })
 			Expect(r.upsertGateway(ctx, gitea)).To(Succeed())
 			Expect(apierrors.IsNotFound(k8sClient.Get(ctx, certKey, &certv1.Certificate{}))).To(BeTrue())
 		})
 
 		It("creates a BackendTLSPolicy with the CA of Gitea's certificate once it is issued", func() {
-			update(func(g *hyperspikeiov1.Gitea) { g.Spec.TLS = true })
+			update(func(g *hyperspikeiov1.Forge) { g.Spec.TLS = true })
 
 			// No in-cluster certificate yet.
 			Expect(r.upsertGateway(ctx, gitea)).To(Succeed())
@@ -292,7 +292,7 @@ var _ = Describe("Gitea Gateway API TLS", func() {
 			Expect(condition().Status).To(Equal(metav1.ConditionTrue))
 
 			// Without spec.tls the policy and CA go.
-			update(func(g *hyperspikeiov1.Gitea) { g.Spec.TLS = false })
+			update(func(g *hyperspikeiov1.Forge) { g.Spec.TLS = false })
 			Expect(r.upsertGateway(ctx, gitea)).To(Succeed())
 			Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, &gwv1.BackendTLSPolicy{}))).To(BeTrue())
 			Expect(apierrors.IsNotFound(k8sClient.Get(ctx, caKey, &corev1.ConfigMap{}))).To(BeTrue())

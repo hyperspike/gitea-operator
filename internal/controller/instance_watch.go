@@ -51,7 +51,7 @@ const giteaPollInterval = 10 * time.Second
 // the dependent. A ready one with no client is a TLS Gitea whose
 // certificate isn't ready, which isn't watched, so look again shortly.
 func waitForGitea(ctx context.Context, c client.Client, key types.NamespacedName) ctrl.Result {
-	g := &hyperv1.Gitea{}
+	g := &hyperv1.Forge{}
 	if err := c.Get(ctx, key, g); err == nil && g.Status.Ready {
 		return ctrl.Result{RequeueAfter: giteaPollInterval}
 	}
@@ -73,7 +73,7 @@ var readinessPredicate = predicate.Funcs{
 // readiness summarises what a dependent waits for on obj.
 func readiness(obj client.Object) string {
 	switch o := obj.(type) {
-	case *hyperv1.Gitea:
+	case *hyperv1.Forge:
 		return fmt.Sprint(o.Status.Ready)
 	case *hyperv1.User:
 		return fmt.Sprint(o.Status.Provisioned, readyStatus(o.Status.Conditions))

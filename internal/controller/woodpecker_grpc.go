@@ -129,7 +129,7 @@ func woodpeckerGRPCRouteSpec(wp *hyperv1.Woodpecker) gwv1.GRPCRouteSpec {
 // upsertWoodpeckerGRPC keeps what spec.grpc asks for (an Ingress or a
 // GRPCRoute, the Certificate and the ReferenceGrant), deletes what it no
 // longer asks for, and sets GRPCReady.
-func (r *WoodpeckerReconciler) upsertWoodpeckerGRPC(ctx context.Context, wp *hyperv1.Woodpecker, git *hyperv1.Gitea) error {
+func (r *WoodpeckerReconciler) upsertWoodpeckerGRPC(ctx context.Context, wp *hyperv1.Woodpecker, git *hyperv1.Forge) error {
 	g := wp.Spec.GRPC
 	key := types.NamespacedName{Name: woodpeckerGRPCName(wp), Namespace: wp.Namespace}
 	certKey := types.NamespacedName{Name: woodpeckerGRPCCertName(wp), Namespace: wp.Namespace}

@@ -53,12 +53,12 @@ const (
 
 // markGitea records a condition on the Gitea's status in memory. Reconcile
 // writes the status once, at the end.
-func markGitea(gitea *hyperv1.Gitea, conditionType string, status metav1.ConditionStatus, reason, message string) {
+func markGitea(gitea *hyperv1.Forge, conditionType string, status metav1.ConditionStatus, reason, message string) {
 	markCondition(gitea, &gitea.Status.Conditions, conditionType, status, reason, message)
 }
 
 // markReady sets the Ready condition and status.ready together.
-func markReady(gitea *hyperv1.Gitea, ready bool, reason, message string) {
+func markReady(gitea *hyperv1.Forge, ready bool, reason, message string) {
 	status := metav1.ConditionFalse
 	if ready {
 		status = metav1.ConditionTrue
@@ -73,7 +73,7 @@ func markReady(gitea *hyperv1.Gitea, ready bool, reason, message string) {
 // conflict instead of overwriting a newer one, and it always carries
 // status.ready, which the schema requires and a plain diff would leave out
 // while it stays false.
-func (r *GiteaReconciler) writeGiteaStatus(ctx context.Context, gitea *hyperv1.Gitea, before *hyperv1.GiteaStatus) error {
+func (r *ForgeReconciler) writeGiteaStatus(ctx context.Context, gitea *hyperv1.Forge, before *hyperv1.ForgeStatus) error {
 	if equality.Semantic.DeepEqual(before, &gitea.Status) {
 		return nil
 	}
@@ -104,7 +104,7 @@ func (r *GiteaReconciler) writeGiteaStatus(ctx context.Context, gitea *hyperv1.G
 // instanceUp reports whether Gitea's StatefulSet has a ready pod running its
 // current template. The StatefulSet is owned, so its status changes trigger a
 // reconcile.
-func (r *GiteaReconciler) instanceUp(ctx context.Context, gitea *hyperv1.Gitea) (bool, error) {
+func (r *ForgeReconciler) instanceUp(ctx context.Context, gitea *hyperv1.Forge) (bool, error) {
 	sts := &appsv1.StatefulSet{}
 	err := r.Get(ctx, types.NamespacedName{Name: gitea.Name, Namespace: gitea.Namespace}, sts)
 	if apierrors.IsNotFound(err) {
@@ -142,7 +142,7 @@ var (
 
 // postgresProvider names the operator that runs the Gitea's database:
 // spec.postgres.provider, or the Zalando operator when it's unset.
-func postgresProvider(gitea *hyperv1.Gitea) string {
+func postgresProvider(gitea *hyperv1.Forge) string {
 	if gitea.Spec.Postgres.Provider == Cnpg {
 		return Cnpg
 	}
@@ -150,7 +150,7 @@ func postgresProvider(gitea *hyperv1.Gitea) string {
 }
 
 // postgresName is the name of the Gitea's Postgres CR.
-func postgresName(gitea *hyperv1.Gitea) string {
+func postgresName(gitea *hyperv1.Forge) string {
 	if gitea.Spec.Postgres.Provider == Cnpg {
 		return gitea.Name + "-db"
 	}
@@ -159,7 +159,7 @@ func postgresName(gitea *hyperv1.Gitea) string {
 
 // postgresServed reports whether the CRD of the Gitea's Postgres provider is
 // installed.
-func (r *GiteaReconciler) postgresServed(gitea *hyperv1.Gitea) bool {
+func (r *ForgeReconciler) postgresServed(gitea *hyperv1.Forge) bool {
 	if gitea.Spec.Postgres.Provider == Cnpg {
 		return kindServed(r.RESTMapper(), cnpgClusterGVK)
 	}

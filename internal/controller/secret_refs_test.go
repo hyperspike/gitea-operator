@@ -41,7 +41,7 @@ var _ = Describe("Referenced secrets", func() {
 	}
 
 	It("indexes the secrets spec.smtp references", func() {
-		gitea := &hyperspikeiov1.Gitea{}
+		gitea := &hyperspikeiov1.Forge{}
 		Expect(giteaSecretRefs(gitea)).To(BeEmpty())
 		gitea.Spec.SMTP = &hyperspikeiov1.SMTPSpec{User: selector("smtp", "user"), Password: selector("smtp", "password")}
 		Expect(giteaSecretRefs(gitea)).To(Equal([]string{"smtp"}))
@@ -50,7 +50,7 @@ var _ = Describe("Referenced secrets", func() {
 	})
 
 	It("indexes the secrets spec.configFrom and spec.indexer.url reference", func() {
-		gitea := &hyperspikeiov1.Gitea{}
+		gitea := &hyperspikeiov1.Forge{}
 		gitea.Spec.ConfigFrom = []hyperspikeiov1.ConfigFromSource{
 			{Section: sectionMailer, Key: "PASSWD", SecretKeyRef: *selector("values", "passwd")},
 			{Section: "oauth2_client", Key: "X", SecretKeyRef: *selector("values", "x")},

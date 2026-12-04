@@ -39,7 +39,7 @@ const objectPrefixAnnotation = "hyperspike.io/object-name-prefix"
 // Gitea without the annotation that already holds the object finalizer had
 // its resources created by a release from before the rename, which neither
 // recorded a prefix nor used any but the legacy one.
-func objectPrefix(gitea *hyperv1.Gitea) string {
+func objectPrefix(gitea *hyperv1.Forge) string {
 	switch p := gitea.Annotations[objectPrefixAnnotation]; p {
 	case hclient.NamePrefix, hclient.LegacyNamePrefix:
 		return p
@@ -52,7 +52,7 @@ func objectPrefix(gitea *hyperv1.Gitea) string {
 
 // setObjectPrefix records prefix on the Gitea, in memory; upsertObject
 // stores it with the finalizer.
-func setObjectPrefix(gitea *hyperv1.Gitea, prefix string) {
+func setObjectPrefix(gitea *hyperv1.Forge, prefix string) {
 	if gitea.Annotations == nil {
 		gitea.Annotations = map[string]string{}
 	}
@@ -77,7 +77,7 @@ var (
 // releases always used that name, so it is kept whenever the provider
 // accepts it and existing buckets are still found. Otherwise (too long, no ingress host, or dots on GCS) the name is
 // shortened, with a hash of the full name to keep it unique.
-func objectBucketName(gitea *hyperv1.Gitea) string {
+func objectBucketName(gitea *hyperv1.Forge) string {
 	full := objectPrefix(gitea) + "-" + gitea.Name + "-" + gitea.Namespace + "-" + gitea.Spec.Ingress.Host
 	gcs := objectStorageType(gitea) == GCS
 	if bucketNameRE.MatchString(full) && !strings.Contains(full, "..") && (!gcs || !strings.Contains(full, ".")) {
@@ -90,7 +90,7 @@ func objectBucketName(gitea *hyperv1.Gitea) string {
 // service account) that the Gitea accesses its bucket as. As with the
 // bucket, the earlier name <prefix>-<name>-<namespace> is kept when the
 // provider accepts it; GCP service account IDs are limited to 30 characters.
-func objectUserName(gitea *hyperv1.Gitea) string {
+func objectUserName(gitea *hyperv1.Forge) string {
 	full := objectPrefix(gitea) + "-" + gitea.Name + "-" + gitea.Namespace
 	switch objectStorageType(gitea) {
 	case GCS:
@@ -106,7 +106,7 @@ func objectUserName(gitea *hyperv1.Gitea) string {
 	}
 }
 
-func objectStorageType(gitea *hyperv1.Gitea) string {
+func objectStorageType(gitea *hyperv1.Forge) string {
 	if gitea.Spec.ObjectStorage == nil {
 		return ""
 	}

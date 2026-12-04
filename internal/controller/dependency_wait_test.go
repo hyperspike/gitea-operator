@@ -58,7 +58,7 @@ var _ = Describe("Dependency waits", func() {
 		cleanup(ctx, &hyperspikeiov1.Repo{ObjectMeta: metav1.ObjectMeta{Name: repoName, Namespace: DEFAULT}})
 		cleanup(ctx, &hyperspikeiov1.User{ObjectMeta: metav1.ObjectMeta{Name: userName, Namespace: DEFAULT}})
 		cleanup(ctx, &hyperspikeiov1.Org{ObjectMeta: metav1.ObjectMeta{Name: orgName, Namespace: DEFAULT}})
-		cleanup(ctx, &hyperspikeiov1.Gitea{ObjectMeta: metav1.ObjectMeta{Name: giteaName, Namespace: DEFAULT}})
+		cleanup(ctx, &hyperspikeiov1.Forge{ObjectMeta: metav1.ObjectMeta{Name: giteaName, Namespace: DEFAULT}})
 	})
 
 	It("releases a never-provisioned User whose Gitea isn't ready", func() {
@@ -123,7 +123,7 @@ var _ = Describe("Dependency waits", func() {
 	})
 
 	It("polls a Postgres or Valkey kind that is watched only when the Gitea controls the object", func() {
-		r := &GiteaReconciler{watched: map[string]bool{kindValkey: true}}
+		r := &ForgeReconciler{watched: map[string]bool{kindValkey: true}}
 		Expect(r.pollUnlessWatched(kindValkey, true).RequeueAfter).To(BeZero())
 		Expect(r.pollUnlessWatched(kindValkey, false).RequeueAfter).To(BeNumerically(">", 0))
 		Expect(r.pollUnlessWatched(kindCNPG, true).RequeueAfter).To(BeNumerically(">", 0))
@@ -138,7 +138,7 @@ var _ = Describe("upsertSecret on a Secret another controller owns", func() {
 	AfterEach(func() {
 		cleanup(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: DEFAULT}})
 		cleanup(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: giteaName + "-owner", Namespace: DEFAULT}})
-		cleanup(ctx, &hyperspikeiov1.Gitea{ObjectMeta: metav1.ObjectMeta{Name: giteaName, Namespace: DEFAULT}})
+		cleanup(ctx, &hyperspikeiov1.Forge{ObjectMeta: metav1.ObjectMeta{Name: giteaName, Namespace: DEFAULT}})
 	})
 
 	It("updates the data and leaves the other owner in place", func() {
@@ -154,7 +154,7 @@ var _ = Describe("upsertSecret on a Secret another controller owns", func() {
 			Data: map[string][]byte{"a": []byte("before")},
 		})).To(Succeed())
 
-		r := &GiteaReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(10)}
+		r := &ForgeReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(10)}
 		Expect(r.upsertSecret(ctx, gitea, key.Name, map[string]string{"a": "after"}, false)).To(Succeed())
 		Expect(r.upsertSecret(ctx, gitea, key.Name, map[string]string{"a": "after"}, false)).To(Succeed())
 

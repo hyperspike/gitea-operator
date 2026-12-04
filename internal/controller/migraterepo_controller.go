@@ -334,7 +334,7 @@ func (r *MigrateRepoReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return b.For(&hyperv1.MigrateRepo{}).
 		Watches(&hyperv1.User{}, reposForOwner(mgr.GetClient(), listMigrateRepos), readinessChanged).
 		Watches(&hyperv1.Org{}, reposForOwner(mgr.GetClient(), listMigrateRepos), readinessChanged).
-		Watches(&hyperv1.Gitea{}, reposOnGitea(mgr.GetClient(), listMigrateRepos), readinessChanged).
+		Watches(&hyperv1.Forge{}, reposOnGitea(mgr.GetClient(), listMigrateRepos), readinessChanged).
 		Named("migraterepo").
 		Complete(r)
 }

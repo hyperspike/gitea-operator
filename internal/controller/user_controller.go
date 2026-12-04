@@ -470,6 +470,6 @@ func (r *UserReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		For(&hyperv1.User{}).
 		// Token Secrets: deleting one replaces its token.
 		Owns(&corev1.Secret{}).
-		Watches(&hyperv1.Gitea{}, usersOnGitea(mgr.GetClient()), readinessChanged).
+		Watches(&hyperv1.Forge{}, usersOnGitea(mgr.GetClient()), readinessChanged).
 		Complete(r)
 }

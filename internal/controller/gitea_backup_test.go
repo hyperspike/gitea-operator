@@ -42,7 +42,7 @@ import (
 )
 
 func TestBackupBucketName(t *testing.T) {
-	g := &hyperv1.Gitea{ObjectMeta: metav1.ObjectMeta{
+	g := &hyperv1.Forge{ObjectMeta: metav1.ObjectMeta{
 		Name: "git", Namespace: "forge", UID: "0b9c4c6e-8f6e-4f0e-9a51-6a3f0c1d2e3f",
 	}}
 	if got, want := backupBucketName(g), "forge-operator-backup-git-forge-0b9c4c6e8f6e"; got != want {
@@ -106,15 +106,15 @@ var _ = Describe("Gitea backups", func() {
 	var (
 		name  string
 		mock  *mockObjectClient
-		r     *GiteaReconciler
+		r     *ForgeReconciler
 		clock *clocktesting.FakePassiveClock
 	)
 
-	newGitea := func(backup *hyperv1.GiteaBackupSpec) *hyperv1.Gitea {
+	newGitea := func(backup *hyperv1.GiteaBackupSpec) *hyperv1.Forge {
 		GinkgoHelper()
-		g := &hyperv1.Gitea{
+		g := &hyperv1.Forge{
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT},
-			Spec: hyperv1.GiteaSpec{
+			Spec: hyperv1.ForgeSpec{
 				Ingress:       hyperv1.IngressSpec{Host: "backup.example.com"},
 				ObjectStorage: &hyperv1.ObjectSpec{Type: S3, Region: "us-east-2"},
 				Backup:        backup,
@@ -124,7 +124,7 @@ var _ = Describe("Gitea backups", func() {
 		sa := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT}}
 		Expect(k8sClient.Create(ctx, sa)).To(Succeed())
 		DeferCleanup(func() {
-			fetched := &hyperv1.Gitea{}
+			fetched := &hyperv1.Forge{}
 			if k8sClient.Get(ctx, types.NamespacedName{Name: name, Namespace: DEFAULT}, fetched) == nil {
 				controllerutil.RemoveFinalizer(fetched, objectFinalizer)
 				_ = k8sClient.Update(ctx, fetched)
@@ -188,7 +188,7 @@ var _ = Describe("Gitea backups", func() {
 		name = fmt.Sprintf("backup-%d", backupGiteaSeq.Add(1))
 		mock = newMockObjectClient("aws")
 		clock = clocktesting.NewFakePassiveClock(time.Now())
-		r = &GiteaReconciler{
+		r = &ForgeReconciler{
 			Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(50),
 			NewObjectClient: mock.factory, Clock: clock,
 		}

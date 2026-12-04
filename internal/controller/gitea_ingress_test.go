@@ -34,8 +34,8 @@ var _ = Describe("Gitea Ingress", func() {
 	ctx := context.Background()
 	const backendProtocol = "nginx.ingress.kubernetes.io/backend-protocol"
 
-	gitea := func(class string, tls bool, annotations map[string]string) *hyperspikeiov1.Gitea {
-		g := &hyperspikeiov1.Gitea{ObjectMeta: metav1.ObjectMeta{Name: "ing", Namespace: DEFAULT}}
+	gitea := func(class string, tls bool, annotations map[string]string) *hyperspikeiov1.Forge {
+		g := &hyperspikeiov1.Forge{ObjectMeta: metav1.ObjectMeta{Name: "ing", Namespace: DEFAULT}}
 		g.Spec.TLS = tls
 		g.Spec.Ingress.Host = testGatewayHost
 		g.Spec.Ingress.ClassName = class
@@ -77,14 +77,14 @@ var _ = Describe("Gitea Ingress", func() {
 	It("updates an existing Ingress and keeps annotations others added", func() {
 		const name = "ingress-update"
 		newGitea(ctx, name)
-		g := &hyperspikeiov1.Gitea{}
+		g := &hyperspikeiov1.Forge{}
 		key := types.NamespacedName{Name: name, Namespace: DEFAULT}
 		Expect(k8sClient.Get(ctx, key, g)).To(Succeed())
 		DeferCleanup(func() {
 			cleanup(ctx, &netv1.Ingress{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT}})
 			cleanup(ctx, g)
 		})
-		r := &GiteaReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(10)}
+		r := &ForgeReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(10)}
 		Expect(r.upsertGiteaIngress(ctx, g)).To(Succeed())
 
 		ing := &netv1.Ingress{}

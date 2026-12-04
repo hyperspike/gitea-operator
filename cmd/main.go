@@ -253,16 +253,26 @@ func main() {
 			os.Exit(1)
 		}
 	}
-	if err = (&controller.GiteaReconciler{
+	forgeReconciler := &controller.ForgeReconciler{
 		Client:             mgr.GetClient(),
 		Scheme:             mgr.GetScheme(),
-		Recorder:           mgr.GetEventRecorder("gitea-controller"),
+		Recorder:           mgr.GetEventRecorder("forge-controller"),
 		OpenShift:          openShift,
 		OperatorNamespace:  operatorNamespace(),
 		EKSClusterName:     eksClusterName,
 		EKSClusterRegion:   eksClusterRegion,
 		OIDCIssuer:         issuer,
 		WebhookAllowedHost: webhookHost,
+	}
+	if err = forgeReconciler.SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "Forge")
+		os.Exit(1)
+	}
+	if err = (&controller.GiteaReconciler{
+		Client:    mgr.GetClient(),
+		APIReader: mgr.GetAPIReader(),
+		Recorder:  mgr.GetEventRecorder("gitea-controller"),
+		Forge:     forgeReconciler,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "Gitea")
 		os.Exit(1)

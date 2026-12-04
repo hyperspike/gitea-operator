@@ -28,10 +28,10 @@ import (
 )
 
 var _ = Describe("Object storage names", func() {
-	gitea := func(name, namespace, host, storageType string) *hyperspikeiov1.Gitea {
-		return &hyperspikeiov1.Gitea{
+	gitea := func(name, namespace, host, storageType string) *hyperspikeiov1.Forge {
+		return &hyperspikeiov1.Forge{
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
-			Spec: hyperspikeiov1.GiteaSpec{
+			Spec: hyperspikeiov1.ForgeSpec{
 				Ingress:       hyperspikeiov1.IngressSpec{Host: host},
 				ObjectStorage: &hyperspikeiov1.ObjectSpec{Type: storageType},
 			},
@@ -40,7 +40,7 @@ var _ = Describe("Object storage names", func() {
 	long := strings.Repeat("a", 60)
 
 	DescribeTable("buckets",
-		func(g *hyperspikeiov1.Gitea, want string) {
+		func(g *hyperspikeiov1.Forge, want string) {
 			got := objectBucketName(g)
 			if want != "" {
 				Expect(got).To(Equal(want))
@@ -70,7 +70,7 @@ var _ = Describe("Object storage names", func() {
 	})
 
 	DescribeTable("users",
-		func(g *hyperspikeiov1.Gitea, want string, max int) {
+		func(g *hyperspikeiov1.Forge, want string, max int) {
 			got := objectUserName(g)
 			if want != "" {
 				Expect(got).To(Equal(want))

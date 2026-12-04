@@ -127,7 +127,7 @@ func (m *mockObjectClient) DeleteKey(user, access string) error {
 }
 
 // upsertKeys runs upsertObject and returns the access key it gave Gitea.
-func upsertKeys(ctx context.Context, r *GiteaReconciler, g *hyperspikeiov1.Gitea) (string, string, error) {
+func upsertKeys(ctx context.Context, r *ForgeReconciler, g *hyperspikeiov1.Forge) (string, string, error) {
 	access, err := r.upsertObject(ctx, g)
 	return access.access, access.secret, err
 }
@@ -154,23 +154,23 @@ var _ = Describe("Gitea object storage", func() {
 	var (
 		name   string
 		mock   *mockObjectClient
-		r      *GiteaReconciler
+		r      *ForgeReconciler
 		bucket string
 		user   string
 	)
 
-	newObjectGitea := func(spec hyperspikeiov1.ObjectSpec) *hyperspikeiov1.Gitea {
+	newObjectGitea := func(spec hyperspikeiov1.ObjectSpec) *hyperspikeiov1.Forge {
 		GinkgoHelper()
-		g := &hyperspikeiov1.Gitea{
+		g := &hyperspikeiov1.Forge{
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT},
-			Spec: hyperspikeiov1.GiteaSpec{
+			Spec: hyperspikeiov1.ForgeSpec{
 				Ingress:       hyperspikeiov1.IngressSpec{Host: host},
 				ObjectStorage: &spec,
 			},
 		}
 		Expect(k8sClient.Create(ctx, g)).To(Succeed())
 		DeferCleanup(func() {
-			fetched := &hyperspikeiov1.Gitea{}
+			fetched := &hyperspikeiov1.Forge{}
 			if k8sClient.Get(ctx, types.NamespacedName{Name: name, Namespace: DEFAULT}, fetched) == nil {
 				controllerutil.RemoveFinalizer(fetched, objectFinalizer)
 				_ = k8sClient.Update(ctx, fetched)
@@ -192,7 +192,7 @@ var _ = Describe("Gitea object storage", func() {
 		bucket = "forge-operator-" + name + "-" + DEFAULT + "-" + host
 		user = "forge-operator-" + name + "-" + DEFAULT
 		mock = newMockObjectClient("aws")
-		r = &GiteaReconciler{
+		r = &ForgeReconciler{
 			Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(20),
 			NewObjectClient: mock.factory,
 		}
@@ -200,9 +200,9 @@ var _ = Describe("Gitea object storage", func() {
 	})
 
 	Describe("name prefix", func() {
-		stored := func() *hyperspikeiov1.Gitea {
+		stored := func() *hyperspikeiov1.Forge {
 			GinkgoHelper()
-			fetched := &hyperspikeiov1.Gitea{}
+			fetched := &hyperspikeiov1.Forge{}
 			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: name, Namespace: DEFAULT}, fetched)).To(Succeed())
 			return fetched
 		}

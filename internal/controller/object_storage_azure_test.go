@@ -38,10 +38,10 @@ const azureTestHost = "azure.example.com"
 var _ = Describe("Gitea object storage on Azure", func() {
 	ctx := context.Background()
 
-	azureGitea := func(name string) *hyperspikeiov1.Gitea {
-		return &hyperspikeiov1.Gitea{
+	azureGitea := func(name string) *hyperspikeiov1.Forge {
+		return &hyperspikeiov1.Forge{
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT},
-			Spec: hyperspikeiov1.GiteaSpec{
+			Spec: hyperspikeiov1.ForgeSpec{
 				Ingress:       hyperspikeiov1.IngressSpec{Host: azureTestHost},
 				ObjectStorage: &hyperspikeiov1.ObjectSpec{Type: Azure, Region: "westeurope"},
 			},
@@ -115,7 +115,7 @@ var _ = Describe("Gitea object storage on Azure", func() {
 	It("refuses Forgejo before calling Azure", func() {
 		g := azureGitea("az-forgejo")
 		g.Spec.Image = "codeberg.org/forgejo/forgejo:17.0.2"
-		r := &GiteaReconciler{
+		r := &ForgeReconciler{
 			Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(5),
 			NewObjectClient: func(context.Context, *hclient.ObjectOpts) (hclient.ObjectClient, error) {
 				Fail("called Azure for a Forgejo")

@@ -66,7 +66,7 @@ func namespacePeer(name string) netv1.NetworkPolicyPeer {
 
 // giteaPodSelector selects the Gitea pods of an instance. Runner pods share
 // the app.kubernetes.io labels, so they are excluded by role.
-func giteaPodSelector(gitea *hyperv1.Gitea) metav1.LabelSelector {
+func giteaPodSelector(gitea *hyperv1.Forge) metav1.LabelSelector {
 	return metav1.LabelSelector{
 		MatchLabels: labels(gitea.Name),
 		MatchExpressions: []metav1.LabelSelectorRequirement{{
@@ -79,7 +79,7 @@ func giteaPodSelector(gitea *hyperv1.Gitea) metav1.LabelSelector {
 // Ingress class; ok is false when the class has no default. Gateway
 // implementations run their proxies in no standard place, so spec.gateway
 // has no default.
-func ingressPeers(gitea *hyperv1.Gitea) (peers []netv1.NetworkPolicyPeer, ok bool) {
+func ingressPeers(gitea *hyperv1.Forge) (peers []netv1.NetworkPolicyPeer, ok bool) {
 	if np := gitea.Spec.NetworkPolicy; len(np.IngressFrom) > 0 {
 		return np.IngressFrom, true
 	}
@@ -97,14 +97,14 @@ func ingressPeers(gitea *hyperv1.Gitea) (peers []netv1.NetworkPolicyPeer, ok boo
 	return nil, false
 }
 
-func metricsPeers(gitea *hyperv1.Gitea) []netv1.NetworkPolicyPeer {
+func metricsPeers(gitea *hyperv1.Forge) []netv1.NetworkPolicyPeer {
 	if np := gitea.Spec.NetworkPolicy; len(np.MetricsFrom) > 0 {
 		return np.MetricsFrom
 	}
 	return []netv1.NetworkPolicyPeer{{NamespaceSelector: &metav1.LabelSelector{}}}
 }
 
-func operatorPeers(gitea *hyperv1.Gitea, defaultNamespace string) []netv1.NetworkPolicyPeer {
+func operatorPeers(gitea *hyperv1.Forge, defaultNamespace string) []netv1.NetworkPolicyPeer {
 	if np := gitea.Spec.NetworkPolicy; len(np.OperatorsFrom) > 0 {
 		return np.OperatorsFrom
 	}
@@ -124,7 +124,7 @@ func numberedPort(n int) []netv1.NetworkPolicyPort {
 }
 
 // giteaNetworkPolicy admits the clients of Gitea's HTTP and SSH ports.
-func giteaNetworkPolicy(gitea *hyperv1.Gitea, operatorNamespace string) *netv1.NetworkPolicy {
+func giteaNetworkPolicy(gitea *hyperv1.Forge, operatorNamespace string) *netv1.NetworkPolicy {
 	np := gitea.Spec.NetworkPolicy
 	runners := netv1.NetworkPolicyPeer{
 		NamespaceSelector: &metav1.LabelSelector{},
@@ -177,7 +177,7 @@ func woodpeckerPeer() netv1.NetworkPolicyPeer {
 // backendNetworkPolicy admits Gitea, the backend's own pods (replication)
 // and the operator managing it to a database or cache, plus Prometheus on
 // its metrics port. extra are further clients.
-func backendNetworkPolicy(gitea *hyperv1.Gitea, name string, pods map[string]string,
+func backendNetworkPolicy(gitea *hyperv1.Forge, name string, pods map[string]string,
 	operatorNamespace string, metricsPort int, extra ...netv1.NetworkPolicyPeer) *netv1.NetworkPolicy {
 	gp := giteaPodSelector(gitea)
 	operators := operatorPeers(gitea, operatorNamespace)
@@ -203,7 +203,7 @@ func backendNetworkPolicy(gitea *hyperv1.Gitea, name string, pods map[string]str
 }
 
 // databasePods selects the Postgres pods of the instance's database.
-func databasePods(gitea *hyperv1.Gitea) (map[string]string, string) {
+func databasePods(gitea *hyperv1.Forge) (map[string]string, string) {
 	if gitea.Spec.Postgres.Provider == "cnpg" {
 		return map[string]string{"cnpg.io/cluster": gitea.Name + "-db"}, cnpgOperatorNamespace
 	}
@@ -212,7 +212,7 @@ func databasePods(gitea *hyperv1.Gitea) (map[string]string, string) {
 
 // desiredNetworkPolicies returns the policies for the instance, keyed by name.
 // Disabled, it returns none.
-func desiredNetworkPolicies(gitea *hyperv1.Gitea, operatorNamespace string) map[string]*netv1.NetworkPolicy {
+func desiredNetworkPolicies(gitea *hyperv1.Forge, operatorNamespace string) map[string]*netv1.NetworkPolicy {
 	out := map[string]*netv1.NetworkPolicy{}
 	if gitea.Spec.NetworkPolicy == nil || !gitea.Spec.NetworkPolicy.Enabled {
 		return out
@@ -232,13 +232,13 @@ func desiredNetworkPolicies(gitea *hyperv1.Gitea, operatorNamespace string) map[
 
 // networkPolicyNames are every policy the operator may create for an
 // instance, so disabled ones can be deleted.
-func networkPolicyNames(gitea *hyperv1.Gitea) []string {
+func networkPolicyNames(gitea *hyperv1.Forge) []string {
 	return []string{gitea.Name, gitea.Name + "-db", gitea.Name + "-valkey"}
 }
 
 // upsertNetworkPolicies creates or updates the instance's NetworkPolicies and
 // deletes the ones it no longer wants (all of them when disabled).
-func (r *GiteaReconciler) upsertNetworkPolicies(ctx context.Context, gitea *hyperv1.Gitea) error {
+func (r *ForgeReconciler) upsertNetworkPolicies(ctx context.Context, gitea *hyperv1.Forge) error {
 	logger := log.FromContext(ctx)
 	want := desiredNetworkPolicies(gitea, r.OperatorNamespace)
 	if np := gitea.Spec.NetworkPolicy; np != nil && np.Enabled {

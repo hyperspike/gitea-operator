@@ -12,16 +12,19 @@ See `README.md` for the user-facing overview.
 
 ## Layout
 
-- `api/v1/` — CRD types: `Gitea`, `User`, `Org`, `Repo`, `MigrateRepo`,
-  `Runner`, `Auth`, plus shared refs (`refs.go`). `zz_generated.deepcopy.go` is generated.
+- `api/v1/` — CRD types: `Forge`, `User`, `Org`, `Repo`, `MigrateRepo`,
+  `Runner`, `Auth`, plus shared refs (`refs.go`). `Gitea` is the deprecated
+  name of `Forge`, sharing its spec and status. `zz_generated.deepcopy.go`
+  is generated.
 - `cmd/` — manager entrypoint: flags, namespace watching (`namespaces.go`),
   OpenShift detection (`openshift.go`).
 - `internal/controller/` — reconcilers. `gitea_controller.go` is the large one
   (StatefulSet, Services, Ingress, TLS, Postgres, Valkey, Prometheus); its
-  concerns are split into `gitea_*.go`, `storage.go`, `network_policy.go`,
-  `pod_template.go`, `secret_refs.go`, `conditions.go`. `anvil.go` picks the
+  concerns are split into `gitea_*.go` (the reconciler is `ForgeReconciler`;
+  `gitea_legacy.go` moves deprecated `Gitea`s onto `Forge`s), `storage.go`,
+  `network_policy.go`, `pod_template.go`, `secret_refs.go`, `conditions.go`. `anvil.go` picks the
   sidecar image.
-- `internal/client/` — Gitea API client built from a `Gitea` CR (`Build`,
+- `internal/client/` — Gitea API client built from a `Forge` CR (`Build`,
   `BuildFromOrg`), used by the User/Org/Repo/Runner/MigrateRepo controllers.
 - `anvil/` — the sidecar that runs in every forge pod. **Separate Go modules**
   with their own Makefile; run its `make` targets from `anvil/`. It talks to the
@@ -113,7 +116,7 @@ module through `replace` directives, so after changing the root `go.mod` run
   A new CRD must be added to the `resourceNames` marker in
   `internal/crds/apply.go`; the manager may only read and patch CRDs listed
   there.
-- Changes to the `Gitea` pod's config roll the pod through the StatefulSet
+- Changes to the `Forge` pod's config roll the pod through the StatefulSet
   (config hash). Credential changes apply immediately because referenced
   Secrets are watched (`secret_refs.go`) — new Secret references need the same.
 - Controllers report state through `metav1.Condition`s and Kubernetes events;

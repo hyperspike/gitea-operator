@@ -50,7 +50,7 @@ const postgresResourcesHashKey = "hyperspike.io/resources-hash"
 
 // postgresResources is spec.postgres.resources, or the requests and limits
 // the operator has always given each Postgres instance.
-func postgresResources(gitea *hyperv1.Gitea) corev1.ResourceRequirements {
+func postgresResources(gitea *hyperv1.Forge) corev1.ResourceRequirements {
 	if r := gitea.Spec.Postgres.Resources; r != nil {
 		return *r.DeepCopy()
 	}

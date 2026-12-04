@@ -18,32 +18,27 @@ spec:
     - jsonPath: .status.conditions[?(@.type=="Ready")].status
       name: Ready
       type: string
-    - jsonPath: .status.conditions[?(@.type=="Ready")].reason
-      name: Reason
-      priority: 1
+    - jsonPath: .status.conditions[?(@.type=="Migrated")].reason
+      name: Migrated
       type: string
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
-    - jsonPath: .status.host
-      name: Host
-      priority: 1
-      type: string
-    - jsonPath: .spec.rootless
-      name: Rootless
-      priority: 1
-      type: boolean
-    - jsonPath: .spec.image
-      name: Image
-      priority: 1
-      type: string
+    deprecated: true
+    deprecationWarning: hyperspike.io/v1 Gitea is deprecated; use hyperspike.io/v1
+      Forge, which the operator has created from it
     name: v1
     schema:
       openAPIV3Schema:
         description: |-
-          Gitea is a Gitea or Forgejo instance (spec.image picks which), with its
-          database, cache, configuration, ingress or Gateway routes, TLS, object
-          storage and backups.
+          Gitea is the deprecated name of Forge, kept so existing instances move to
+          Forge without downtime. The operator creates a Forge of the same name from
+          each Gitea, moves the objects the Gitea owns to it, and copies the Gitea's
+          spec to the Forge and the Forge's status back, adding a Migrated
+          condition. Once anything other than the operator writes the Forge's spec,
+          such as kubectl apply or Argo CD, the Forge is managed directly and the
+          Gitea is no longer read. Deleting a Gitea deletes its Forge unless the
+          Forge is managed directly.
         properties:
           apiVersion:
             description: |-
@@ -63,7 +58,9 @@ spec:
           metadata:
             type: object
           spec:
-            description: spec is the desired state of the Gitea.
+            description: |-
+              spec is copied to the Forge of the same name until the Forge is
+              managed directly.
             properties:
               affinity:
                 description: affinity for the Gitea pod.
@@ -2983,7 +2980,7 @@ spec:
               rule: '!has(self.objectStorage) || !has(self.objectStorage.type) ||
                 self.objectStorage.type != ''azure'' || !has(self.image) || !self.image.lowerAscii().matches(''^([^@]*forgejo[^@]*/|([^@]*/)?[^@:/]*forgejo)'')'
           status:
-            description: status is the observed state of the Gitea.
+            description: status is the Forge's status, with a Migrated condition.
             properties:
               backup:
                 description: backup reports the instance's backups.

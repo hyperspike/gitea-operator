@@ -43,17 +43,17 @@ var _ = Describe("Gitea restore", func() {
 	var (
 		name   string
 		mock   *mockObjectClient
-		r      *GiteaReconciler
+		r      *ForgeReconciler
 		source = &hyperv1.BackupDestination{
 			Type: S3, Region: "us-east-2", Bucket: "forge-operator-backup-old-default-0123456789ab", Path: "nightly/",
 		}
 	)
 
-	newGitea := func(restore *hyperv1.GiteaRestoreSpec) *hyperv1.Gitea {
+	newGitea := func(restore *hyperv1.GiteaRestoreSpec) *hyperv1.Forge {
 		GinkgoHelper()
-		g := &hyperv1.Gitea{
+		g := &hyperv1.Forge{
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT},
-			Spec: hyperv1.GiteaSpec{
+			Spec: hyperv1.ForgeSpec{
 				Ingress:       hyperv1.IngressSpec{Host: "restore.example.com"},
 				ObjectStorage: &hyperv1.ObjectSpec{Type: S3, Region: "us-east-2"},
 				Restore:       restore,
@@ -63,7 +63,7 @@ var _ = Describe("Gitea restore", func() {
 		sa := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT}}
 		Expect(k8sClient.Create(ctx, sa)).To(Succeed())
 		DeferCleanup(func() {
-			fetched := &hyperv1.Gitea{}
+			fetched := &hyperv1.Forge{}
 			if k8sClient.Get(ctx, types.NamespacedName{Name: name, Namespace: DEFAULT}, fetched) == nil {
 				controllerutil.RemoveFinalizer(fetched, objectFinalizer)
 				_ = k8sClient.Update(ctx, fetched)
@@ -108,7 +108,7 @@ var _ = Describe("Gitea restore", func() {
 	BeforeEach(func() {
 		name = fmt.Sprintf("restore-%d", restoreGiteaSeq.Add(1))
 		mock = newMockObjectClient(S3)
-		r = &GiteaReconciler{
+		r = &ForgeReconciler{
 			Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(50),
 			NewObjectClient: mock.factory,
 		}
@@ -196,10 +196,10 @@ var _ = Describe("Gitea restore", func() {
 	})
 
 	Describe("validation", func() {
-		base := func() *hyperv1.Gitea {
-			return &hyperv1.Gitea{
+		base := func() *hyperv1.Forge {
+			return &hyperv1.Forge{
 				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT},
-				Spec: hyperv1.GiteaSpec{
+				Spec: hyperv1.ForgeSpec{
 					Ingress:       hyperv1.IngressSpec{Host: "restore.example.com"},
 					ObjectStorage: &hyperv1.ObjectSpec{Type: S3},
 				},

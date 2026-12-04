@@ -42,11 +42,11 @@ var _ = Describe("Gitea Controller", func() {
 
 	AfterEach(func() {
 		cleanup(ctx, &zalandov1.Postgresql{ObjectMeta: metav1.ObjectMeta{Name: key.Name + "-" + key.Name, Namespace: DEFAULT}})
-		cleanup(ctx, &hyperspikeiov1.Gitea{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: DEFAULT}})
+		cleanup(ctx, &hyperspikeiov1.Forge{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: DEFAULT}})
 	})
 
 	It("ignores a Gitea that no longer exists", func() {
-		r := &GiteaReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(100)}
+		r := &ForgeReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(100)}
 		res, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(res.RequeueAfter).To(BeZero())
@@ -55,7 +55,7 @@ var _ = Describe("Gitea Controller", func() {
 	It("provisions a Postgresql and waits for it to come up", func() {
 		newGitea(ctx, key.Name)
 
-		r := &GiteaReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(100)}
+		r := &ForgeReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(100)}
 		res, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(res.RequeueAfter).To(BeNumerically(">", 0))
@@ -88,7 +88,7 @@ var _ = Describe("Gitea Controller", func() {
 		})
 		Expect(k8sClient.Status().Update(ctx, g)).To(Succeed())
 
-		r := &GiteaReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(100)}
+		r := &ForgeReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(100)}
 		_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
 		Expect(err).NotTo(HaveOccurred())
 
@@ -101,7 +101,7 @@ var _ = Describe("Gitea Controller", func() {
 	It("emits DatabaseUp once, when the database comes up", func() {
 		newGitea(ctx, key.Name)
 		recorder := events.NewFakeRecorder(100)
-		r := &GiteaReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: recorder}
+		r := &ForgeReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: recorder}
 		_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
 		Expect(err).NotTo(HaveOccurred())
 
@@ -137,14 +137,14 @@ var _ = Describe("Gitea Controller", func() {
 
 	It("reports a Postgres provider whose operator isn't installed instead of failing", func() {
 		// envtest installs the Zalando CRD but not CloudNativePG's.
-		g := &hyperspikeiov1.Gitea{
+		g := &hyperspikeiov1.Forge{
 			ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: DEFAULT},
-			Spec:       hyperspikeiov1.GiteaSpec{Postgres: hyperspikeiov1.PostgresSpec{Provider: Cnpg}},
+			Spec:       hyperspikeiov1.ForgeSpec{Postgres: hyperspikeiov1.PostgresSpec{Provider: Cnpg}},
 		}
 		Expect(k8sClient.Create(ctx, g)).To(Succeed())
 
 		recorder := events.NewFakeRecorder(10)
-		r := &GiteaReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: recorder}
+		r := &ForgeReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: recorder}
 		res, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(res.RequeueAfter).To(Equal(time.Minute))
@@ -165,7 +165,7 @@ var _ = Describe("Gitea Controller", func() {
 		var (
 			mock     *mockObjectClient
 			recorder *events.FakeRecorder
-			r        *GiteaReconciler
+			r        *ForgeReconciler
 		)
 
 		// deleting creates a Gitea holding the object storage finalizer,
@@ -174,11 +174,11 @@ var _ = Describe("Gitea Controller", func() {
 		// prefix recorded (none, as from before the rename), and deletes it.
 		deletingWith := func(storage *hyperspikeiov1.ObjectSpec, prefix string) {
 			GinkgoHelper()
-			g := &hyperspikeiov1.Gitea{
+			g := &hyperspikeiov1.Forge{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: key.Name, Namespace: DEFAULT, Finalizers: []string{objectFinalizer},
 				},
-				Spec: hyperspikeiov1.GiteaSpec{
+				Spec: hyperspikeiov1.ForgeSpec{
 					Ingress:       hyperspikeiov1.IngressSpec{Host: "git.example.com"},
 					ObjectStorage: storage,
 				},
@@ -197,14 +197,14 @@ var _ = Describe("Gitea Controller", func() {
 		BeforeEach(func() {
 			mock = newMockObjectClient("aws")
 			recorder = events.NewFakeRecorder(100)
-			r = &GiteaReconciler{
+			r = &ForgeReconciler{
 				Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: recorder,
 				NewObjectClient: mock.factory,
 			}
 		})
 
 		gone := func() bool {
-			return apierrors.IsNotFound(k8sClient.Get(ctx, key, &hyperspikeiov1.Gitea{}))
+			return apierrors.IsNotFound(k8sClient.Get(ctx, key, &hyperspikeiov1.Forge{}))
 		}
 		noPostgresql := func() {
 			GinkgoHelper()
@@ -216,7 +216,7 @@ var _ = Describe("Gitea Controller", func() {
 		It("deletes the object storage and releases the Gitea without a running database", func() {
 			storage := &hyperspikeiov1.ObjectSpec{Type: S3}
 			deleting(storage)
-			g := &hyperspikeiov1.Gitea{Spec: hyperspikeiov1.GiteaSpec{
+			g := &hyperspikeiov1.Forge{Spec: hyperspikeiov1.ForgeSpec{
 				Ingress: hyperspikeiov1.IngressSpec{Host: "git.example.com"}, ObjectStorage: storage,
 			}}
 			g.Name, g.Namespace = key.Name, DEFAULT
@@ -274,8 +274,8 @@ var _ = Describe("Gitea Controller", func() {
 	})
 })
 
-func mustGetGitea(ctx context.Context, key types.NamespacedName) *hyperspikeiov1.Gitea {
-	g := &hyperspikeiov1.Gitea{}
+func mustGetGitea(ctx context.Context, key types.NamespacedName) *hyperspikeiov1.Forge {
+	g := &hyperspikeiov1.Forge{}
 	Expect(k8sClient.Get(ctx, key, g)).To(Succeed())
 	return g
 }

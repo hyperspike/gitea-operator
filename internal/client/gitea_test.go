@@ -114,7 +114,7 @@ func (f *forgeServer) authorizations() []string {
 func useServer(t *testing.T, url string) {
 	t.Helper()
 	original := ServiceURL
-	ServiceURL = func(*hyperv1.Gitea) string { return url }
+	ServiceURL = func(*hyperv1.Forge) string { return url }
 	t.Cleanup(func() { ServiceURL = original })
 }
 
@@ -129,11 +129,11 @@ func testScheme(t *testing.T) *runtime.Scheme {
 	return s
 }
 
-func instance(tlsOn, ready bool) *hyperv1.Gitea {
-	return &hyperv1.Gitea{
+func instance(tlsOn, ready bool) *hyperv1.Forge {
+	return &hyperv1.Forge{
 		ObjectMeta: metav1.ObjectMeta{Name: testName, Namespace: testNS},
-		Spec:       hyperv1.GiteaSpec{TLS: tlsOn},
-		Status:     hyperv1.GiteaStatus{Ready: ready},
+		Spec:       hyperv1.ForgeSpec{TLS: tlsOn},
+		Status:     hyperv1.ForgeStatus{Ready: ready},
 	}
 }
 
@@ -165,7 +165,7 @@ func tlsSecretWithCA(ca []byte) *corev1.Secret {
 	}
 }
 
-func build(t *testing.T, objs ...rclient.Object) (*Client, *hyperv1.Gitea, error) {
+func build(t *testing.T, objs ...rclient.Object) (*Client, *hyperv1.Forge, error) {
 	t.Helper()
 	c := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(objs...).Build()
 	return Build(context.Background(), c, &hyperv1.InstanceType{Name: testName}, testNS)
@@ -291,7 +291,7 @@ func connection(url string, ca bool) *hyperv1.InstanceType {
 	return &hyperv1.InstanceType{Connection: conn}
 }
 
-func buildConnection(t *testing.T, instance *hyperv1.InstanceType, objs ...rclient.Object) (*Client, *hyperv1.Gitea, error) {
+func buildConnection(t *testing.T, instance *hyperv1.InstanceType, objs ...rclient.Object) (*Client, *hyperv1.Forge, error) {
 	t.Helper()
 	c := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(objs...).Build()
 	return Build(context.Background(), c, instance, testNS)

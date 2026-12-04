@@ -33,19 +33,19 @@ var _ = Describe("Gitea metrics token", func() {
 	ctx := context.Background()
 	const name = "metrics-token-test"
 	var (
-		r     *GiteaReconciler
-		gitea *hyperspikeiov1.Gitea
+		r     *ForgeReconciler
+		gitea *hyperspikeiov1.Forge
 	)
 
 	BeforeEach(func() {
-		r = &GiteaReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(20)}
+		r = &ForgeReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(20)}
 		newGitea(ctx, name)
-		gitea = &hyperspikeiov1.Gitea{}
+		gitea = &hyperspikeiov1.Forge{}
 		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: name, Namespace: DEFAULT}, gitea)).To(Succeed())
 	})
 	AfterEach(func() {
 		cleanup(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name + "-metrics-token", Namespace: DEFAULT}})
-		cleanup(ctx, &hyperspikeiov1.Gitea{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT}})
+		cleanup(ctx, &hyperspikeiov1.Forge{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT}})
 	})
 
 	It("has no token and metrics off without spec.prometheus", func() {

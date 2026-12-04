@@ -67,7 +67,7 @@ their first sign-in.
 
 **`Auth` changes don't take effect.** Check `RestartPending`: the forge
 restarts to load new provider settings. If the `Auth` has no status at all,
-it's in a different namespace from the `Gitea`, or `spec.instance.name`
+it's in a different namespace from the `Forge`, or `spec.instance.name`
 doesn't match; anvil only takes `Auth`s for its own instance and namespace.
 
 **Ingress returns 502 with `spec.tls`.** Gitea serves HTTPS; the ingress
@@ -87,7 +87,7 @@ for any ingress class other than `nginx` or `openshift-default`, and for
 Gateways.
 
 **Volume didn't grow.** Look for `StorageNotExpandable` or
-`StorageShrinkUnsupported` events on the `Gitea`.
+`StorageShrinkUnsupported` events on the `Forge`.
 
 **Runner pods fail to start.** They need privileges; check the namespace's
 Pod Security level. `userNamespaces` needs node support (Kubernetes 1.33+,
@@ -100,7 +100,7 @@ for `http://`) through `spec.config`.
 **Object storage or backups failing.** The operator's cloud identity is
 missing a permission, or the cloud flags are unset. Compare with the
 [object storage](object-storage/README.md) page for your cloud; the
-`Gitea`'s events carry the cloud's error.
+`Forge`'s events carry the cloud's error.
 
 ## Reporting a bug
 

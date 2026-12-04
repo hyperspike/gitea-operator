@@ -60,21 +60,21 @@ type objectAccess struct {
 	requeue time.Duration
 }
 
-func objectCredentials(gitea *hyperv1.Gitea) string {
+func objectCredentials(gitea *hyperv1.Forge) string {
 	if c := gitea.Spec.ObjectStorage.Credentials; c != "" {
 		return c
 	}
 	return credentialsAccessKey
 }
 
-func (r *GiteaReconciler) now() time.Time {
+func (r *ForgeReconciler) now() time.Time {
 	if r.Clock != nil {
 		return r.Clock.Now()
 	}
 	return time.Now()
 }
 
-func (r *GiteaReconciler) objectClient(ctx context.Context, opts *hclient.ObjectOpts) (hclient.ObjectClient, error) {
+func (r *ForgeReconciler) objectClient(ctx context.Context, opts *hclient.ObjectOpts) (hclient.ObjectClient, error) {
 	if r.NewObjectClient != nil {
 		return r.NewObjectClient(ctx, opts)
 	}
@@ -84,7 +84,7 @@ func (r *GiteaReconciler) objectClient(ctx context.Context, opts *hclient.Object
 // The operator reads the cluster's OIDC issuer for IRSA.
 // +kubebuilder:rbac:urls=/.well-known/openid-configuration,verbs=get
 
-func (r *GiteaReconciler) upsertObject(ctx context.Context, gitea *hyperv1.Gitea) (objectAccess, error) {
+func (r *ForgeReconciler) upsertObject(ctx context.Context, gitea *hyperv1.Forge) (objectAccess, error) {
 	logger := log.FromContext(ctx)
 
 	// Forgejo has no Azure Blob storage, and Azure no S3 API.
@@ -180,7 +180,7 @@ func (r *GiteaReconciler) upsertObject(ctx context.Context, gitea *hyperv1.Gitea
 }
 
 // objectSecret returns the data of the <name>-object Secret, or nil.
-func (r *GiteaReconciler) objectSecret(ctx context.Context, gitea *hyperv1.Gitea) (*corev1.Secret, map[string]string, error) {
+func (r *ForgeReconciler) objectSecret(ctx context.Context, gitea *hyperv1.Forge) (*corev1.Secret, map[string]string, error) {
 	scrt := &corev1.Secret{}
 	err := r.Get(ctx, types.NamespacedName{Name: gitea.Name + "-object", Namespace: gitea.Namespace}, scrt)
 	if apierrors.IsNotFound(err) {
@@ -206,7 +206,7 @@ func parseTime(s string, fallback time.Time) time.Time {
 // upsertObjectKey keeps Gitea's access key in the <name>-object Secret, and
 // rotates it on S3, GCS and Azure: a new key replaces it every keyRotation,
 // and the old one is deleted (on Azure, regenerated) keyGrace later.
-func (r *GiteaReconciler) upsertObjectKey(ctx context.Context, gitea *hyperv1.Gitea, c hclient.ObjectClient) (objectAccess, error) {
+func (r *ForgeReconciler) upsertObjectKey(ctx context.Context, gitea *hyperv1.Forge, c hclient.ObjectClient) (objectAccess, error) {
 	logger := log.FromContext(ctx)
 	user := objectUserName(gitea)
 	name := gitea.Name + "-object"
@@ -293,7 +293,7 @@ func (r *GiteaReconciler) upsertObjectKey(ctx context.Context, gitea *hyperv1.Gi
 
 // dropObjectKey removes the user and key of a Gitea that no longer uses an
 // access key.
-func (r *GiteaReconciler) dropObjectKey(ctx context.Context, gitea *hyperv1.Gitea, c hclient.ObjectClient) error {
+func (r *ForgeReconciler) dropObjectKey(ctx context.Context, gitea *hyperv1.Forge, c hclient.ObjectClient) error {
 	scrt, _, err := r.objectSecret(ctx, gitea)
 	if err != nil || scrt == nil {
 		return err
@@ -306,7 +306,7 @@ func (r *GiteaReconciler) dropObjectKey(ctx context.Context, gitea *hyperv1.Gite
 	return client.IgnoreNotFound(r.Delete(ctx, scrt))
 }
 
-func (r *GiteaReconciler) roleOpts(gitea *hyperv1.Gitea) *hclient.RoleOpts {
+func (r *ForgeReconciler) roleOpts(gitea *hyperv1.Forge) *hclient.RoleOpts {
 	opts := &hclient.RoleOpts{
 		Name:           objectUserName(gitea),
 		Bucket:         objectBucketName(gitea),
@@ -322,7 +322,7 @@ func (r *GiteaReconciler) roleOpts(gitea *hyperv1.Gitea) *hclient.RoleOpts {
 	return opts
 }
 
-func (r *GiteaReconciler) giteaSa(ctx context.Context, gitea *hyperv1.Gitea) (*corev1.ServiceAccount, error) {
+func (r *ForgeReconciler) giteaSa(ctx context.Context, gitea *hyperv1.Forge) (*corev1.ServiceAccount, error) {
 	sa := &corev1.ServiceAccount{}
 	err := r.Get(ctx, types.NamespacedName{Name: gitea.Name, Namespace: gitea.Namespace}, sa)
 	return sa, err
@@ -330,7 +330,7 @@ func (r *GiteaReconciler) giteaSa(ctx context.Context, gitea *hyperv1.Gitea) (*c
 
 // upsertObjectRole binds an IAM role to Gitea's ServiceAccount, through IRSA
 // or EKS Pod Identity, and returns its ARN.
-func (r *GiteaReconciler) upsertObjectRole(ctx context.Context, gitea *hyperv1.Gitea, c hclient.ObjectClient) (string, error) {
+func (r *ForgeReconciler) upsertObjectRole(ctx context.Context, gitea *hyperv1.Forge, c hclient.ObjectClient) (string, error) {
 	mode := objectCredentials(gitea)
 	wi, ok := c.(hclient.WorkloadIdentity)
 	if !ok {
@@ -376,7 +376,7 @@ func (r *GiteaReconciler) upsertObjectRole(ctx context.Context, gitea *hyperv1.G
 
 // ownedRole is the role an earlier upsertObjectRole bound, as opts for
 // deleting it: the role is the operator's when it has the operator's name.
-func (r *GiteaReconciler) ownedRole(gitea *hyperv1.Gitea, arn string) *hclient.RoleOpts {
+func (r *ForgeReconciler) ownedRole(gitea *hyperv1.Forge, arn string) *hclient.RoleOpts {
 	opts := r.roleOpts(gitea)
 	opts.Cluster, opts.ClusterRegion = r.EKSClusterName, r.EKSClusterRegion
 	opts.RoleARN = arn
@@ -387,7 +387,7 @@ func (r *GiteaReconciler) ownedRole(gitea *hyperv1.Gitea, arn string) *hclient.R
 }
 
 // dropObjectRole removes the role of a Gitea that went back to an access key.
-func (r *GiteaReconciler) dropObjectRole(ctx context.Context, gitea *hyperv1.Gitea, c hclient.ObjectClient) error {
+func (r *ForgeReconciler) dropObjectRole(ctx context.Context, gitea *hyperv1.Forge, c hclient.ObjectClient) error {
 	sa, err := r.giteaSa(ctx, gitea)
 	if err != nil {
 		return client.IgnoreNotFound(err)
@@ -412,7 +412,7 @@ func (r *GiteaReconciler) dropObjectRole(ctx context.Context, gitea *hyperv1.Git
 	return r.Update(ctx, sa)
 }
 
-func (r *GiteaReconciler) deleteObject(ctx context.Context, gitea *hyperv1.Gitea) error {
+func (r *ForgeReconciler) deleteObject(ctx context.Context, gitea *hyperv1.Forge) error {
 	logger := log.FromContext(ctx)
 	bucketName := objectBucketName(gitea)
 	userName := objectUserName(gitea)

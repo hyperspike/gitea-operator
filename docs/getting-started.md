@@ -49,7 +49,7 @@ it's ready `kubectl get crd | grep hyperspike.io` lists them. See
 ```yaml
 # gitea.yaml
 apiVersion: hyperspike.io/v1
-kind: Gitea
+kind: Forge
 metadata:
   name: gitea
   namespace: git
@@ -63,7 +63,7 @@ spec:
 ```sh
 kubectl create namespace git
 kubectl apply -f gitea.yaml
-kubectl -n git get gitea gitea -w
+kubectl -n git get forge gitea -w
 ```
 
 The operator creates a Postgres cluster, waits for it, then starts Gitea in a
@@ -72,8 +72,8 @@ Gitea's API answers, usually within a few minutes. To see what it's waiting
 for:
 
 ```sh
-kubectl -n git get gitea gitea -o wide
-kubectl -n git describe gitea gitea   # conditions and events
+kubectl -n git get forge gitea -o wide
+kubectl -n git describe forge gitea   # conditions and events
 ```
 
 ## 4. Sign in
@@ -152,7 +152,7 @@ there with `main` protected.
 ## 6. Try the samples
 
 [`config/samples`](../config/samples) has an example of every kind, built
-to work together against a `Gitea` named `gitea` on CloudNativePG:
+to work together against a `Forge` named `gitea` on CloudNativePG:
 
 | Sample | Creates |
 |--------|---------|
@@ -170,7 +170,7 @@ Apply the ones you want into a fresh namespace, the instance first:
 ```sh
 kubectl create namespace samples
 kubectl -n samples apply -f config/samples/v1_gitea.yaml
-kubectl -n samples wait gitea/gitea --for=condition=Ready --timeout=10m
+kubectl -n samples wait forge/gitea --for=condition=Ready --timeout=10m
 kubectl -n samples apply -f config/samples/user.yaml \
   -f config/samples/org.yaml -f config/samples/repo.yaml \
   -f config/samples/v1_migraterepo.yaml
@@ -184,7 +184,7 @@ the second command doesn't matter. Sign in as `demo` with the password
 
 ## 7. Clean up
 
-Deleting a `User`, `Org` or `Repo` deletes it in Gitea. Deleting the `Gitea`
+Deleting a `User`, `Org` or `Repo` deletes it in Gitea. Deleting the `Forge`
 deletes the instance and its database cluster. Gitea's data volume, which
 holds the repositories, is kept unless `spec.storage.whenDeleted` is
 `Delete`, so delete its claim too:

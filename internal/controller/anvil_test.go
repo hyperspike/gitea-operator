@@ -24,8 +24,8 @@ import (
 )
 
 var _ = Describe("anvil sidecar image", func() {
-	withImage := func(img string) *hyperspikeiov1.Gitea {
-		return &hyperspikeiov1.Gitea{Spec: hyperspikeiov1.GiteaSpec{Image: img}}
+	withImage := func(img string) *hyperspikeiov1.Forge {
+		return &hyperspikeiov1.Forge{Spec: hyperspikeiov1.ForgeSpec{Image: img}}
 	}
 	setVersion := func(v string) {
 		old := Version

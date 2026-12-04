@@ -49,14 +49,14 @@ const (
 	reasonStorageExpanding     = "StorageExpanding"
 )
 
-func giteaSize(gitea *hyperv1.Gitea) resource.Quantity {
+func giteaSize(gitea *hyperv1.Forge) resource.Quantity {
 	if s := gitea.Spec.Storage; s != nil && s.GiteaSize != nil {
 		return *s.GiteaSize
 	}
 	return defaultGiteaSize
 }
 
-func databaseSize(gitea *hyperv1.Gitea) resource.Quantity {
+func databaseSize(gitea *hyperv1.Forge) resource.Quantity {
 	if s := gitea.Spec.Storage; s != nil && s.DatabaseSize != nil {
 		return *s.DatabaseSize
 	}
@@ -146,7 +146,7 @@ func sizeString(q resource.Quantity) string {
 // giteaVolumeRetention is the Gitea StatefulSet's claim retention policy:
 // spec.storage.whenDeleted when the Gitea is deleted, and Retain on scale
 // down, which a one-replica StatefulSet never does.
-func giteaVolumeRetention(gitea *hyperv1.Gitea) *appsv1.StatefulSetPersistentVolumeClaimRetentionPolicy {
+func giteaVolumeRetention(gitea *hyperv1.Forge) *appsv1.StatefulSetPersistentVolumeClaimRetentionPolicy {
 	deleted := appsv1.RetainPersistentVolumeClaimRetentionPolicyType
 	if gitea.Spec.Storage != nil && gitea.Spec.Storage.WhenDeleted == hyperv1.VolumeDelete {
 		deleted = appsv1.DeletePersistentVolumeClaimRetentionPolicyType

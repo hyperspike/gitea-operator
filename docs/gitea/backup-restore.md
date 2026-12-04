@@ -69,7 +69,7 @@ kubectl get backups
 A `Backup` moves through `Pending` (destination chosen), `Running` (anvil
 writing) and `Completed`, or `Failed` with `status.message` saying why.
 `status.forge` records the image it was taken from, and
-`status.destination` where its files are. The `Gitea`'s `status.backup`
+`status.destination` where its files are. The `Forge`'s `status.backup`
 shows the bucket, the last scheduled time and the last successful backup.
 
 Take one before every forge upgrade.
@@ -82,17 +82,17 @@ Take one before every forge upgrade.
   when you're done.
 - Deleting a `Backup` deletes its files. The bucket keeps their versions for
   30 days, so a mistaken delete can be recovered from the cloud console.
-- Deleting the `Gitea` keeps the backup bucket and its `Backup`s, so you can
+- Deleting the `Forge` keeps the backup bucket and its `Backup`s, so you can
   restore from them.
 
 ## Restoring
 
-A backup restores into a **new** `Gitea` of the same forge (Gitea or
+A backup restores into a **new** `Forge` of the same forge (Gitea or
 Forgejo), at the backup's version or newer:
 
 ```yaml
 apiVersion: hyperspike.io/v1
-kind: Gitea
+kind: Forge
 metadata:
   name: gitea-restored
 spec:
@@ -131,14 +131,14 @@ removed.
 
 Constraints:
 
-- `restore` can only be set when the `Gitea` is created, and can't change.
+- `restore` can only be set when the `Forge` is created, and can't change.
   Removing it after the restore has no effect.
 - anvil refuses to restore into a database that already has tables.
 - The backup must be in the same cloud as the new instance's object storage.
 
 ### Restoring in place
 
-There's no in-place restore: restore into a new `Gitea`, check it, then move
+There's no in-place restore: restore into a new `Forge`, check it, then move
 your hostname over (change `spec.ingress.host` on both) and delete the old
 instance. Resources that name the old instance in `spec.instance` (`User`,
 `Org`, `Auth`) need pointing at the new one; check they report `Ready`

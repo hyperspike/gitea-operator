@@ -36,20 +36,20 @@ var _ = Describe("anvil sidecar", func() {
 	const name = "anvil-test"
 	key := types.NamespacedName{Name: name, Namespace: DEFAULT}
 	var (
-		r     *GiteaReconciler
-		gitea *hyperspikeiov1.Gitea
+		r     *ForgeReconciler
+		gitea *hyperspikeiov1.Forge
 	)
 
 	BeforeEach(func() {
-		r = &GiteaReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(20)}
+		r = &ForgeReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(20)}
 		newGitea(ctx, name)
-		gitea = &hyperspikeiov1.Gitea{}
+		gitea = &hyperspikeiov1.Forge{}
 		Expect(k8sClient.Get(ctx, key, gitea)).To(Succeed())
 	})
 	AfterEach(func() {
 		cleanup(ctx, &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT}})
 		cleanup(ctx, &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT}})
-		cleanup(ctx, &hyperspikeiov1.Gitea{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT}})
+		cleanup(ctx, &hyperspikeiov1.Forge{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT}})
 	})
 
 	It("lets the sidecar update Auths to manage its finalizer", func() {

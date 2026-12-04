@@ -1,6 +1,6 @@
 # Exposing Gitea
 
-A `Gitea` is always reachable in-cluster on the Service `<name>`: HTTP on
+A `Forge` is always reachable in-cluster on the Service `<name>`: HTTP on
 port 80 (443 with `spec.tls`) and SSH on port 22. From outside, it's
 exposed through an Ingress (the default) or through Gateway API routes, and
 SSH optionally through its own LoadBalancer.
@@ -87,11 +87,11 @@ spec:
 
 The `GatewayReady` condition reports whether the certificate is issued and
 the Gateways accepted the routes and the policy. The operator runs without
-the Gateway API CRDs; a `Gitea` that sets `spec.gateway` then reports
+the Gateway API CRDs; a `Forge` that sets `spec.gateway` then reports
 `GatewayAPIMissing` until they're installed.
 
 `ingress` and `gateway` are mutually exclusive; the API server rejects a
-`Gitea` with both.
+`Forge` with both.
 
 ## SSH
 

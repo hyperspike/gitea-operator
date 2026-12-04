@@ -125,7 +125,7 @@ func applyRestricted(pod *corev1.PodSpec, openShift bool) {
 // StatefulSet selects the pod by; they win over spec.podLabels. It runs
 // before the config and template hashes are recorded, so those win over
 // spec.podAnnotations, whose keys under hyperspike.io/ are dropped.
-func applyPodOptions(gitea *hyperv1.Gitea, t *corev1.PodTemplateSpec, selector map[string]string) {
+func applyPodOptions(gitea *hyperv1.Forge, t *corev1.PodTemplateSpec, selector map[string]string) {
 	t.Labels = maps.Clone(gitea.Spec.PodLabels)
 	if t.Labels == nil {
 		t.Labels = map[string]string{}

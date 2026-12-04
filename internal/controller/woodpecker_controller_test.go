@@ -61,7 +61,7 @@ var _ = Describe("Woodpecker", func() {
 
 	AfterEach(func() {
 		cleanup(ctx, &hyperspikeiov1.Woodpecker{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace}})
-		cleanup(ctx, &hyperspikeiov1.Gitea{ObjectMeta: metav1.ObjectMeta{Name: giteaName, Namespace: DEFAULT}})
+		cleanup(ctx, &hyperspikeiov1.Forge{ObjectMeta: metav1.ObjectMeta{Name: giteaName, Namespace: DEFAULT}})
 		for _, obj := range []client.Object{&cnpgv1.Database{}, &cnpgv1.DatabaseRole{}, &corev1.Secret{}} {
 			Expect(k8sClient.DeleteAllOf(ctx, obj, client.InNamespace(DEFAULT),
 				client.HasLabels{woodpeckerOwnerLabel})).To(Succeed())
@@ -93,8 +93,8 @@ var _ = Describe("Woodpecker", func() {
 	})
 
 	It("keeps its database and role on the Gitea's cluster, and removes them with it", func() {
-		git := &hyperspikeiov1.Gitea{ObjectMeta: metav1.ObjectMeta{Name: giteaName, Namespace: DEFAULT},
-			Spec: hyperspikeiov1.GiteaSpec{Postgres: hyperspikeiov1.PostgresSpec{Provider: Cnpg}}}
+		git := &hyperspikeiov1.Forge{ObjectMeta: metav1.ObjectMeta{Name: giteaName, Namespace: DEFAULT},
+			Spec: hyperspikeiov1.ForgeSpec{Postgres: hyperspikeiov1.PostgresSpec{Provider: Cnpg}}}
 		Expect(k8sClient.Create(ctx, git)).To(Succeed())
 		wp := newWoodpecker(hyperspikeiov1.WoodpeckerSpec{URL: testWoodpeckerURL, Instance: instance})
 		Expect(k8sClient.Create(ctx, wp)).To(Succeed())
@@ -221,8 +221,8 @@ var _ = Describe("Woodpecker", func() {
 	It("configures the server through files, not its environment", func() {
 		wp := newWoodpecker(hyperspikeiov1.WoodpeckerSpec{URL: testWoodpeckerURL, Admins: []string{"alice", "bob"}, Open: true})
 		wp.Name = key.Name
-		git := &hyperspikeiov1.Gitea{ObjectMeta: metav1.ObjectMeta{Name: giteaName, Namespace: DEFAULT},
-			Spec: hyperspikeiov1.GiteaSpec{Ingress: hyperspikeiov1.IngressSpec{Host: "git.wp.example"}}}
+		git := &hyperspikeiov1.Forge{ObjectMeta: metav1.ObjectMeta{Name: giteaName, Namespace: DEFAULT},
+			Spec: hyperspikeiov1.ForgeSpec{Ingress: hyperspikeiov1.IngressSpec{Host: "git.wp.example"}}}
 		tmpl := woodpeckerServerPod(wp, &woodpeckerForge{h: &hclient.Client{}, git: git, org: testOrgName}, woodpeckerOAuth{clientID: "cid"}, []byte("shared"), false)
 		env := map[string]string{}
 		for _, e := range tmpl.Spec.Containers[0].Env {
@@ -297,7 +297,7 @@ var _ = Describe("Woodpecker", func() {
 				Annotations: map[string]string{"example.com/a": "b"}},
 				Certificate: &hyperspikeiov1.CertificateIssuerSpec{Issuer: "acme"}}})
 		Expect(k8sClient.Create(ctx, wp)).To(Succeed())
-		git := &hyperspikeiov1.Gitea{Spec: hyperspikeiov1.GiteaSpec{CertIssuer: "selfsigned"}}
+		git := &hyperspikeiov1.Forge{Spec: hyperspikeiov1.ForgeSpec{CertIssuer: "selfsigned"}}
 		r := reconciler()
 		grpcKey := types.NamespacedName{Name: key.Name + "-grpc", Namespace: DEFAULT}
 		certKey := types.NamespacedName{Name: key.Name + "-grpc-tls", Namespace: DEFAULT}

@@ -41,7 +41,7 @@ The operator itself doesn't touch `Auth`s: the [anvil](../architecture.md#anvil)
 sidecar in the named instance's pod watches them and writes the login source
 into the forge's database, matching it by the `Auth`'s name. So:
 
-- Create the `Auth` in the **same namespace** as its `Gitea`. With several
+- Create the `Auth` in the **same namespace** as its `Forge`. With several
   instances in a namespace, each anvil only takes the `Auth`s whose
   `spec.instance.name` names its own.
 - The forge only reads a login source's provider settings (client ID,

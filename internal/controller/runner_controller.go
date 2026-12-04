@@ -749,7 +749,7 @@ func (r *RunnerReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&corev1.Pod{}).
 		Owns(&rbacv1.RoleBinding{}).
 		Watches(&hyperv1.Org{}, runnersForOrg(mgr.GetClient()), readinessChanged).
-		Watches(&hyperv1.Gitea{}, runnersOnGitea(mgr.GetClient()), readinessChanged)
+		Watches(&hyperv1.Forge{}, runnersOnGitea(mgr.GetClient()), readinessChanged)
 	b, err := watchSecretRefs(mgr, b, &hyperv1.Runner{}, &hyperv1.RunnerList{}, runnerSecretRefs)
 	if err != nil {
 		return err

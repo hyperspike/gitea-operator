@@ -188,7 +188,7 @@ var _ = Describe("Org Gitea calls", func() {
 	})
 
 	Describe("upsertOrg", func() {
-		gitea := &hyperspikeiov1.Gitea{}
+		gitea := &hyperspikeiov1.Forge{}
 
 		It("creates a missing org", func() {
 			f := newFakeGitea(map[string]fakeResponse{

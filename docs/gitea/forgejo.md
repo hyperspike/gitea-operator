@@ -5,7 +5,7 @@ Setting `spec.image` to a Forgejo image deploys
 
 ```yaml
 apiVersion: hyperspike.io/v1
-kind: Gitea
+kind: Forge
 metadata:
   name: forge
 spec:
@@ -18,7 +18,7 @@ spec:
 
 The operator treats an image as Forgejo when its repository name (not its
 tag or digest) contains `forgejo`, so mirrors such as
-`registry.example.com/forgejo/forgejo` work too. The kind stays `Gitea`,
+`registry.example.com/forgejo/forgejo` work too. The kind stays `Forge`,
 and every other resource (`User`, `Org`, `Repo`, `Runner`, `Auth`,
 `Backup`) works the same way against either forge.
 

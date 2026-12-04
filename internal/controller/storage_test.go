@@ -39,7 +39,7 @@ var _ = Describe("Volume sizes", func() {
 	Describe("growPVC", func() {
 		var (
 			recorder *events.FakeRecorder
-			owner    *hyperspikeiov1.Gitea
+			owner    *hyperspikeiov1.Forge
 		)
 		storageClass := func(name string, expand bool) {
 			sc := &storagev1.StorageClass{
@@ -79,7 +79,7 @@ var _ = Describe("Volume sizes", func() {
 
 		BeforeEach(func() {
 			recorder = events.NewFakeRecorder(10)
-			owner = &hyperspikeiov1.Gitea{ObjectMeta: metav1.ObjectMeta{Name: "storage-test", Namespace: DEFAULT}}
+			owner = &hyperspikeiov1.Forge{ObjectMeta: metav1.ObjectMeta{Name: "storage-test", Namespace: DEFAULT}}
 		})
 
 		It("grows a PVC whose StorageClass allows expansion", func() {
@@ -123,7 +123,7 @@ var _ = Describe("Volume sizes", func() {
 	DescribeTable("growSize only grows a database volume",
 		func(current, want, wantSize string, wantGrow bool) {
 			recorder := events.NewFakeRecorder(1)
-			size, grow := growSize(recorder, &hyperspikeiov1.Gitea{}, "database", current, gib(want))
+			size, grow := growSize(recorder, &hyperspikeiov1.Forge{}, "database", current, gib(want))
 			Expect(size).To(Equal(wantSize))
 			Expect(grow).To(Equal(wantGrow))
 		},
@@ -147,7 +147,7 @@ var _ = Describe("Volume sizes", func() {
 	It("sizes the Gitea data volume from the spec", func() {
 		const name = "storage-sts"
 		newGitea(ctx, name)
-		gitea := &hyperspikeiov1.Gitea{}
+		gitea := &hyperspikeiov1.Forge{}
 		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: name, Namespace: DEFAULT}, gitea)).To(Succeed())
 		size := gib("5Gi")
 		gitea.Spec.Storage = &hyperspikeiov1.GiteaStorageSpec{GiteaSize: &size}
@@ -156,7 +156,7 @@ var _ = Describe("Volume sizes", func() {
 			cleanup(ctx, gitea)
 		})
 
-		r := &GiteaReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(20)}
+		r := &ForgeReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(20)}
 		Expect(r.upsertGiteaSts(ctx, gitea, "")).To(Succeed())
 		sts := &appsv1.StatefulSet{}
 		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: name, Namespace: DEFAULT}, sts)).To(Succeed())

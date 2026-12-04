@@ -33,8 +33,8 @@ var _ = Describe("NetworkPolicies", func() {
 	ctx := context.Background()
 	const opNS = "forge-operator-system"
 
-	instance := func() *hyperspikeiov1.Gitea {
-		g := &hyperspikeiov1.Gitea{ObjectMeta: metav1.ObjectMeta{Name: "np", Namespace: DEFAULT}}
+	instance := func() *hyperspikeiov1.Forge {
+		g := &hyperspikeiov1.Forge{ObjectMeta: metav1.ObjectMeta{Name: "np", Namespace: DEFAULT}}
 		g.Spec.NetworkPolicy = &hyperspikeiov1.NetworkPolicySpec{Enabled: true}
 		return g
 	}
@@ -141,7 +141,7 @@ var _ = Describe("NetworkPolicies", func() {
 	It("creates, updates and deletes the policies", func() {
 		const name = "np-reconcile"
 		newGitea(ctx, name)
-		g := &hyperspikeiov1.Gitea{}
+		g := &hyperspikeiov1.Forge{}
 		key := types.NamespacedName{Name: name, Namespace: DEFAULT}
 		Expect(k8sClient.Get(ctx, key, g)).To(Succeed())
 		DeferCleanup(func() {
@@ -150,7 +150,7 @@ var _ = Describe("NetworkPolicies", func() {
 			}
 			cleanup(ctx, g)
 		})
-		r := &GiteaReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(20), OperatorNamespace: opNS}
+		r := &ForgeReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(20), OperatorNamespace: opNS}
 
 		g.Spec.NetworkPolicy = &hyperspikeiov1.NetworkPolicySpec{Enabled: true}
 		Expect(r.upsertNetworkPolicies(ctx, g)).To(Succeed())
