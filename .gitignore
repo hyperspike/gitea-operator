@@ -38,10 +38,22 @@ blank.yaml
 cilium/
 
 gcp-creds.json
+# Terraform and OpenTofu: provider caches, state, plans, crash logs, and
+# variable files, which hold account IDs and sometimes secrets.
 .terraform/
 .terraform.lock.hcl
-terraform.tfstate
-terraform.tfstate.backup
+*.tfstate
+*.tfstate.*
+.terraform.tfstate.lock.info
+*.tfplan
+crash.log
+crash.*.log
+*.tfvars
+*.tfvars.json
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
 kubeconfig
 ebs.yaml$
 dist/chart-manifests.yaml

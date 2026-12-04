@@ -1,0 +1,75 @@
+{{- with .Values.cloud.aws.ack }}
+{{- if .enabled }}
+{{- range $name := list .roleName .boundaryName }}
+{{- if or (hasPrefix "forge-operator-" $name) (hasPrefix "gitea-operator-" $name) }}
+{{- fail (printf "cloud.aws.ack: %s must not start with forge-operator- or gitea-operator-, the prefixes of what the operator manages" $name) }}
+{{- end }}
+{{- end }}
+{{- if not (has .identity (list "podIdentity" "irsa")) }}
+{{- fail "cloud.aws.ack.identity must be podIdentity or irsa" }}
+{{- end }}
+# What the operator may grant the IAM users and roles it creates for Gitea.
+apiVersion: iam.services.k8s.aws/v1alpha1
+kind: Policy
+metadata:
+  name: {{ include "forge-operator.resourceName" (dict "suffix" "boundary" "context" $) }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "forge-operator.cloudLabels" $ | nindent 4 }}
+spec:
+  name: {{ .boundaryName }}
+  description: "Permissions boundary of the IAM users and roles forge-operator creates for Gitea: their buckets and keys, nothing else."
+  policyDocument: {{ include "forge-operator.awsPolicy" (dict "file" "boundary" "context" $) | quote }}
+---
+apiVersion: iam.services.k8s.aws/v1alpha1
+kind: Policy
+metadata:
+  name: {{ include "forge-operator.resourceName" (dict "suffix" "operator" "context" $) }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "forge-operator.cloudLabels" $ | nindent 4 }}
+spec:
+  name: {{ .roleName }}
+  description: "forge-operator: creates, rotates and deletes Gitea's buckets, keys and IAM users or roles."
+  policyDocument: {{ include "forge-operator.awsPolicy" (dict "file" "operator" "context" $) | quote }}
+---
+{{- $account := include "forge-operator.awsAccount" $ }}
+{{- $trust := dict }}
+{{- if eq .identity "podIdentity" }}
+{{- $cluster := required "cloud.aws.ack.clusterName is required for podIdentity" .clusterName }}
+{{- $trust = dict "Effect" "Allow" "Principal" (dict "Service" "pods.eks.amazonaws.com") "Action" (list "sts:AssumeRole" "sts:TagSession") "Condition" (dict "StringEquals" (dict "aws:SourceAccount" $account) "ArnEquals" (dict "aws:SourceArn" (printf "arn:%s:eks:%s:%s:cluster/%s" .partition .clusterRegion $account $cluster))) }}
+{{- else }}
+{{- $issuer := required "cloud.aws.ack.oidcProvider is required for irsa" .oidcProvider | trimPrefix "https://" }}
+{{- $sa := printf "system:serviceaccount:%s:%s" $.Release.Namespace (include "forge-operator.serviceAccountName" $) }}
+{{- $trust = dict "Effect" "Allow" "Principal" (dict "Federated" (printf "arn:%s:iam::%s:oidc-provider/%s" .partition $account $issuer)) "Action" "sts:AssumeRoleWithWebIdentity" "Condition" (dict "StringEquals" (dict (printf "%s:sub" $issuer) $sa (printf "%s:aud" $issuer) "sts.amazonaws.com")) }}
+{{- end }}
+apiVersion: iam.services.k8s.aws/v1alpha1
+kind: Role
+metadata:
+  name: {{ include "forge-operator.resourceName" (dict "suffix" "operator" "context" $) }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "forge-operator.cloudLabels" $ | nindent 4 }}
+spec:
+  name: {{ .roleName }}
+  description: "forge-operator's controller manager, {{ $.Release.Namespace }}/{{ include "forge-operator.serviceAccountName" $ }}."
+  assumeRolePolicyDocument: {{ dict "Version" "2012-10-17" "Statement" (list $trust) | toJson | quote }}
+  policies:
+  - {{ include "forge-operator.awsARN" (dict "kind" "policy" "name" .roleName "context" $) }}
+{{- if eq .identity "podIdentity" }}
+---
+apiVersion: eks.services.k8s.aws/v1alpha1
+kind: PodIdentityAssociation
+metadata:
+  name: {{ include "forge-operator.resourceName" (dict "suffix" "operator" "context" $) }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "forge-operator.cloudLabels" $ | nindent 4 }}
+spec:
+  clusterName: {{ .clusterName }}
+  namespace: {{ $.Release.Namespace }}
+  serviceAccount: {{ include "forge-operator.serviceAccountName" $ }}
+  roleARN: {{ include "forge-operator.awsRoleARN" $ }}
+{{- end }}
+{{- end }}
+{{- end }}

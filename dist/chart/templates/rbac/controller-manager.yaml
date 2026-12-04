@@ -12,9 +12,9 @@ metadata:
     {{- toYaml . | nindent 4 }}
     {{- end }}
     {{- end }}
-  {{- with .Values.serviceAccount.annotations }}
+  {{- with include "forge-operator.serviceAccountAnnotations" . }}
   annotations:
-    {{- toYaml . | nindent 4 }}
+    {{- . | nindent 4 }}
   {{- end }}
   name: {{ include "forge-operator.serviceAccountName" . }}
   namespace: {{ .Release.Namespace }}

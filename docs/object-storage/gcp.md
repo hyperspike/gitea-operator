@@ -25,23 +25,74 @@ Deleting the Gitea destroys the versions of the key the operator created;
 Cloud KMS keeps destroyed versions recoverable for its scheduled-destruction
 period.
 
-## The operator's identity
+## Setting up
 
-Bind the operator's Kubernetes ServiceAccount through GKE Workload Identity
-Federation. Its principal is:
+The operator authenticates through GKE Workload Identity Federation: its
+Kubernetes ServiceAccount is the principal, with no Google service account
+to impersonate and nothing to annotate. Its principal is:
 
 ```
 principal://iam.googleapis.com/projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/PROJECT_ID.svc.id.goog/subject/ns/NAMESPACE/sa/forge-operator-controller-manager
 ```
 
-## The operator's role
+Grant it the [custom role below](#the-operators-role) on the project, one of
+three ways.
 
-Create a custom role with these permissions and grant it to that principal on
-the project:
+### With Terraform
+
+```hcl
+module "forge_operator" {
+  # Pin ref to the release of the operator you install.
+  source = "github.com/hyperspike/forge-operator//terraform/gcp?ref=main"
+
+  project_id = "my-project"
+}
+```
+
+It enables the Cloud Storage, Cloud KMS and IAM APIs, creates the role and
+binds it to the principal; set `namespace` and `service_account` if you
+install the chart under another name.
+
+### With the chart and Config Connector
+
+With [Config Connector](https://cloud.google.com/config-connector/docs/overview)
+running in the cluster, the chart creates an `IAMCustomRole` and an
+`IAMPolicyMember` for the operator:
 
 ```yaml
-# forge-operator-role.yaml
+# values.yaml
+cloud:
+  gcp:
+    configConnector:
+      enabled: true
+      projectID: my-project
+      projectNumber: "123456789012"   # quoted
+      # namespace: config-connector    # where Config Connector watches; the release's by default
+```
+
+Config Connector's own service account needs `roles/iam.roleAdmin` and
+`roles/resourcemanager.projectIamAdmin` (or the narrower permissions in
+them) to create these.
+
+### By hand
+
+```sh
+gcloud iam roles create forgeOperator --project PROJECT_ID --file terraform/gcp/policies/role.yaml
+gcloud projects add-iam-policy-binding PROJECT_ID \
+  --role projects/PROJECT_ID/roles/forgeOperator \
+  --member "principal://iam.googleapis.com/projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/PROJECT_ID.svc.id.goog/subject/ns/NAMESPACE/sa/forge-operator-controller-manager"
+```
+
+## The operator's role
+
+[`terraform/gcp/policies/role.yaml`](../../terraform/gcp/policies/role.yaml):
+
+```yaml
+# The forge-operator's custom role. docs/object-storage/gcp.md shows it, the
+# Terraform module in terraform/gcp creates it, and the chart's Config
+# Connector resources render it.
 title: Forge Operator
+description: Creates, rotates the HMAC keys of and deletes Gitea's buckets, keys and service accounts.
 stage: GA
 includedPermissions:
 # Buckets, and the objects in them when a bucket or backup is deleted.
@@ -74,23 +125,18 @@ includedPermissions:
 - cloudkms.cryptoKeyVersions.destroy
 ```
 
-```sh
-gcloud iam roles create forgeOperator --project PROJECT_ID --file forge-operator-role.yaml
-gcloud projects add-iam-policy-binding PROJECT_ID \
-  --role projects/PROJECT_ID/roles/forgeOperator \
-  --member "principal://iam.googleapis.com/projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/PROJECT_ID.svc.id.goog/subject/ns/NAMESPACE/sa/forge-operator-controller-manager"
-```
-
 Predefined roles cover the same ground more broadly:
 `roles/storage.admin`, `roles/storage.hmacKeyAdmin` (Storage Admin has no
 HMAC key permissions), `roles/iam.serviceAccountCreator`,
 `roles/iam.serviceAccountDeleter`, `roles/cloudkms.admin` and
-`roles/browser` (for `resourcemanager.projects.get`).
+`roles/browser` (for `resourcemanager.projects.get`). Avoid `roles/editor`
+and `roles/owner`.
+
+Bucket permissions in the role apply to every bucket in the project, and
+`cloudkms.cryptoKeys.setIamPolicy` to every key. To keep the operator away
+from other buckets and keys, give Gitea's storage a project of its own.
 
 A `kmsKey` you supply must grant the project's Cloud Storage service agent
 (`service-PROJECT_NUMBER@gs-project-accounts.iam.gserviceaccount.com`)
 `roles/cloudkms.cryptoKeyEncrypterDecrypter`; the operator doesn't change its
 policy.
-
-`hack/gcp/forge-operator.tf` grants roles to the operator of a test GKE
-cluster.

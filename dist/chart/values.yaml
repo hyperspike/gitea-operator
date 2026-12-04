@@ -159,6 +159,79 @@ serviceAccount:
   ##
   # labels: {}
 
+## The operator's cloud identity, for object storage on S3, GCS or Azure,
+## created by a Kubernetes-native cloud controller already running in the
+## cluster: AWS Controllers for Kubernetes (the IAM controller, and the EKS one
+## for Pod Identity), Google Config Connector or Azure Service Operator v2.
+## Each makes the least-privilege role of docs/object-storage and binds it to
+## the operator's ServiceAccount, and the chart passes the operator the flags
+## that go with it. The Terraform modules in terraform/ make the same identity
+## from outside the cluster; use one or the other.
+##
+cloud:
+  aws:
+    ack:
+      enabled: false
+      ## The AWS account and partition the role is created in.
+      accountID: ""
+      partition: aws
+      ## How the operator's pod gets the role: podIdentity (needs the ACK EKS
+      ## controller and the eks-pod-identity-agent add-on) or irsa.
+      identity: podIdentity
+      ## The EKS cluster. Needed for podIdentity, and to let the operator give
+      ## Gitea Pod Identity; empty leaves the EKS permissions out.
+      clusterName: ""
+      ## The cluster's region, needed with clusterName.
+      clusterRegion: ""
+      ## The cluster's OIDC issuer without https://, for irsa, e.g.
+      ## oidc.eks.us-east-2.amazonaws.com/id/EXAMPLED539D4633E53DE1B71EXAMPLE
+      oidcProvider: ""
+      ## The operator's role and policy. Neither may start with
+      ## forge-operator- or gitea-operator-, the prefixes of what the operator
+      ## manages.
+      roleName: forge-operator
+      ## The permissions boundary the operator sets on the IAM users and roles
+      ## it creates for Gitea.
+      boundaryName: ForgeOperatorBoundary
+
+  gcp:
+    configConnector:
+      enabled: false
+      ## The project, by ID and number, Gitea's storage is created in and the
+      ## GKE cluster's Workload Identity pool belongs to.
+      projectID: ""
+      projectNumber: ""
+      ## The custom role's ID.
+      roleID: forgeOperator
+      ## Namespace Config Connector watches for these resources. Empty means
+      ## the release's.
+      namespace: ""
+
+  azure:
+    serviceOperator:
+      enabled: false
+      ## The subscription and existing resource group the operator creates
+      ## storage accounts in; the operator's identity is made there too.
+      subscriptionID: ""
+      resourceGroup: ""
+      location: ""
+      ## The AKS cluster's OIDC issuer URL, with workload identity enabled.
+      oidcIssuer: ""
+      ## Resource IDs of the Key Vault bucket keys are created in (empty when
+      ## every Gitea sets kmsKey) and of the encryption identity, which needs
+      ## Key Vault Crypto Service Encryption User on it. See
+      ## docs/object-storage/azure.md.
+      keyVaultID: ""
+      encryptionIdentityID: ""
+      ## Subnets (resource IDs, with the Microsoft.Storage service endpoint)
+      ## and public addresses or CIDRs that may reach the storage accounts.
+      subnets: []
+      ipRanges: []
+      ## The operator's managed identity and custom role. Role names are
+      ## unique in the tenant.
+      identityName: forge-operator
+      roleName: Forge Operator
+
 ## Controller metrics endpoint.
 ## Enable to expose /metrics endpoint
 ##

@@ -19,6 +19,7 @@ manager=$chart/templates/manager/manager.yaml
 service=$chart/templates/metrics/controller-manager-metrics-service.yaml
 netpol=$chart/templates/network-policy/allow-metrics-traffic.yaml
 cert=$chart/templates/cert-manager/metrics-certs.yaml
+serviceaccount=$chart/templates/rbac/controller-manager.yaml
 
 selector='{{- include "forge-operator.selectorLabels" . | nindent INDENT }}'
 secret='{{ include "forge-operator.metricsCertSecretName" . }}'
@@ -53,3 +54,21 @@ patch "$service" 'forge-operator.selectorLabels' \
 
 patch "$netpol" 'forge-operator.selectorLabels' \
 	's/(  podSelector:\n    matchLabels:\n)      control-plane: controller-manager\n/$1      '"${selector//INDENT/6}"'\n/'
+
+# The operator's cloud identity (cloud.* values, templates/cloud): its flags
+# after the user's args, its environment and pod labels, and its
+# ServiceAccount annotations under the user's.
+patch "$manager" 'forge-operator.cloudArgs' \
+	's/(\{\{- range \.Values\.manager\.args \}\}\n\s*- \{\{ tpl \. \$ \}\}\n(\s*)\{\{- end \}\})/$1\n$2\{\{- with include "forge-operator.cloudArgs" . \}\}\{\{ . | trim | nindent 8 \}\}\{\{ end \}\}/'
+patch "$manager" 'forge-operator.cloudEnv' \
+	's/\n(\s*)command:\n(\s*)- \/manager\n/\n$1\{\{- with include "forge-operator.cloudEnv" . \}\}\n$1env:\n$1  \{\{- . | trim | nindent 10 \}\}\n$1\{\{- end \}\}\n$1command:\n$2- \/manager\n/'
+patch "$manager" 'forge-operator.cloudPodLabels' \
+	's/(\n(\s*)\{\{- include "forge-operator.selectorLabels" \. \| nindent 8 \}\})/$1\n$2\{\{- with include "forge-operator.cloudPodLabels" . \}\}\{\{ . | trim | nindent 8 \}\}\{\{ end \}\}/'
+patch "$serviceaccount" 'forge-operator.serviceAccountAnnotations' \
+	's/\{\{- with \.Values\.serviceAccount\.annotations \}\}\n(\s*)annotations:\n(\s*)\{\{- toYaml \. \| nindent 4 \}\}/\{\{- with include "forge-operator.serviceAccountAnnotations" . \}\}\n$1annotations:\n$2\{\{- . | nindent 4 \}\}/'
+
+# The policies the cloud templates render, kept with the Terraform modules.
+for cloud in aws gcp azure; do
+	mkdir -p "$chart/files/cloud/$cloud"
+	cp terraform/$cloud/policies/* "$chart/files/cloud/$cloud/"
+done

@@ -575,3 +575,66 @@ func TestAzureRotationRetry(t *testing.T) {
 		}
 	}
 }
+
+// TestAWSPermissionsBoundary sets --aws-permissions-boundary on the IAM
+// users and roles the operator creates, and on ones made before the boundary
+// was configured before granting them anything: the operator's
+// least-privilege policy only lets it grant bounded users and roles.
+func TestAWSPermissionsBoundary(t *testing.T) {
+	const boundary = "arn:aws:iam::" + cloudscan.AccountID + ":policy/ForgeOperatorBoundary"
+	setBoundary := func(t *testing.T, arn string) {
+		previous := hclient.AWS.PermissionsBoundary
+		hclient.AWS.PermissionsBoundary = arn
+		t.Cleanup(func() { hclient.AWS.PermissionsBoundary = previous })
+	}
+	bounded := func(t *testing.T, rec *cloudscan.Recorder, entity string) {
+		t.Helper()
+		if got := rec.Boundaries()[entity]; got != boundary {
+			t.Errorf("%s has boundary %q, want %q (recorded %v)", entity, got, boundary, rec.Boundaries())
+		}
+	}
+
+	t.Run("created", func(t *testing.T) {
+		setBoundary(t, boundary)
+		for _, fixture := range []string{"s3.yaml", "s3-irsa.yaml", "s3-pod-identity.yaml"} {
+			env := newCloudScanEnv(t, filepath.Join("testdata", "cloudscan", fixture))
+			env.upsert(t)
+			if objectCredentials(env.gitea) == credentialsAccessKey {
+				bounded(t, env.rec, "user "+objectUserName(env.gitea))
+			} else {
+				bounded(t, env.rec, "role "+env.r.roleOpts(env.gitea).Name)
+			}
+		}
+	})
+
+	t.Run("existing role", func(t *testing.T) {
+		setBoundary(t, "")
+		env := newCloudScanEnv(t, filepath.Join("testdata", "cloudscan", "s3-irsa.yaml"))
+		env.upsert(t)
+		role := "role " + env.r.roleOpts(env.gitea).Name
+		if got := env.rec.Boundaries()[role]; got != "" {
+			t.Fatalf("%s has boundary %q with none configured", role, got)
+		}
+		// The boundary is part of the role's hash, so configuring one
+		// brings the next reconcile back to the role.
+		setBoundary(t, boundary)
+		env.upsert(t)
+		bounded(t, env.rec, role)
+	})
+
+	t.Run("existing user", func(t *testing.T) {
+		setBoundary(t, "")
+		env := newCloudScanEnv(t, filepath.Join("testdata", "cloudscan", "s3.yaml"))
+		env.upsert(t)
+		user := objectUserName(env.gitea)
+		setBoundary(t, boundary)
+		ba, ok := env.client(t).(hclient.BackupAccess)
+		if !ok {
+			t.Fatal("the S3 client grants no backups")
+		}
+		if err := ba.GrantBackup(hclient.Principal{User: user}, backupBucketName(env.gitea)); err != nil {
+			t.Fatalf("GrantBackup: %v (recorder: %v)", err, env.rec.Err())
+		}
+		bounded(t, env.rec, "user "+user)
+	})
+}

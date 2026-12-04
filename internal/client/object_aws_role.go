@@ -55,12 +55,16 @@ func (a *AWSObjectClient) ensureRole(opts *RoleOpts) (string, error) {
 	var missing *iamtypes.NoSuchEntityException
 	switch {
 	case errors.As(err, &missing):
-		out, err := a.iam.CreateRole(a.ctx, &iam.CreateRoleInput{
+		in := &iam.CreateRoleInput{
 			RoleName:                 &opts.Name,
 			AssumeRolePolicyDocument: &trust,
 			Description:              aws.String(namePrefix(a.prefix) + ": lets Gitea " + opts.Namespace + "/" + opts.ServiceAccount + " use its bucket"),
 			Tags:                     []iamtypes.Tag{{Key: aws.String(tagKey(a.prefix, "bucket")), Value: aws.String(opts.Bucket)}},
-		})
+		}
+		if a.boundary != "" {
+			in.PermissionsBoundary = &a.boundary
+		}
+		out, err := a.iam.CreateRole(a.ctx, in)
 		if err != nil {
 			return "", err
 		}
@@ -68,6 +72,15 @@ func (a *AWSObjectClient) ensureRole(opts *RoleOpts) (string, error) {
 	case err != nil:
 		return "", err
 	default:
+		// A role made before the boundary was configured gets it first: the
+		// operator's policy only lets it change bounded roles.
+		if a.boundary != "" && roleBoundary(role.Role) != a.boundary {
+			if _, err := a.iam.PutRolePermissionsBoundary(a.ctx, &iam.PutRolePermissionsBoundaryInput{
+				RoleName: &opts.Name, PermissionsBoundary: &a.boundary,
+			}); err != nil {
+				return "", err
+			}
+		}
 		// Keep the trust current, e.g. after switching IRSA to Pod Identity.
 		if _, err := a.iam.UpdateAssumeRolePolicy(a.ctx, &iam.UpdateAssumeRolePolicyInput{
 			RoleName: &opts.Name, PolicyDocument: &trust,
@@ -82,6 +95,14 @@ func (a *AWSObjectClient) ensureRole(opts *RoleOpts) (string, error) {
 		return "", err
 	}
 	return arn, nil
+}
+
+// roleBoundary is the ARN of role's permissions boundary, or "".
+func roleBoundary(role *iamtypes.Role) string {
+	if role == nil || role.PermissionsBoundary == nil {
+		return ""
+	}
+	return aws.ToString(role.PermissionsBoundary.PermissionsBoundaryArn)
 }
 
 // trustPolicy lets only Gitea's ServiceAccount assume the role.

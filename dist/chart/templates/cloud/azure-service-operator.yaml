@@ -1,0 +1,116 @@
+{{- with .Values.cloud.azure.serviceOperator }}
+{{- if .enabled }}
+{{- $sub := printf "/subscriptions/%s" (required "cloud.azure.serviceOperator.subscriptionID is required" .subscriptionID) }}
+{{- $rg := printf "%s/resourceGroups/%s" $sub (required "cloud.azure.serviceOperator.resourceGroup is required" .resourceGroup) }}
+{{- $identity := include "forge-operator.resourceName" (dict "suffix" "operator" "context" $) }}
+{{- $role := $.Files.Get "files/cloud/azure/role.json" | fromJson }}
+apiVersion: managedidentity.azure.com/v1api20230131
+kind: UserAssignedIdentity
+metadata:
+  name: {{ $identity }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "forge-operator.cloudLabels" $ | nindent 4 }}
+spec:
+  azureName: {{ .identityName }}
+  location: {{ required "cloud.azure.serviceOperator.location is required" .location }}
+  owner:
+    armId: {{ $rg }}
+  operatorSpec:
+    # The manager reads its client ID from here; the role assignments, the
+    # principal ID.
+    configMaps:
+      clientId:
+        name: {{ include "forge-operator.azureIdentityConfigMap" $ }}
+        key: clientId
+      principalId:
+        name: {{ include "forge-operator.azureIdentityConfigMap" $ }}
+        key: principalId
+---
+apiVersion: managedidentity.azure.com/v1api20230131
+kind: FederatedIdentityCredential
+metadata:
+  name: {{ $identity }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "forge-operator.cloudLabels" $ | nindent 4 }}
+spec:
+  azureName: {{ .identityName }}
+  owner:
+    name: {{ $identity }}
+  audiences:
+  - api://AzureADTokenExchange
+  issuer: {{ required "cloud.azure.serviceOperator.oidcIssuer is required" .oidcIssuer }}
+  subject: system:serviceaccount:{{ $.Release.Namespace }}:{{ include "forge-operator.serviceAccountName" $ }}
+---
+apiVersion: authorization.azure.com/v1api20220401
+kind: RoleDefinition
+metadata:
+  name: {{ $identity }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "forge-operator.cloudLabels" $ | nindent 4 }}
+spec:
+  owner:
+    armId: {{ $sub }}
+  roleName: {{ .roleName | quote }}
+  description: {{ $role.Description | quote }}
+  type: CustomRole
+  permissions:
+  - actions:
+      {{- toYaml $role.Actions | nindent 6 }}
+  assignableScopesReferences:
+  - armId: {{ $sub }}
+{{- /*
+The custom role is assigned only where each of its actions applies: the
+resource group for storage accounts, the encryption identity for
+assign/action, and the subnets for joinViaServiceEndpoint/action.
+*/}}
+{{- $scopes := dict "storage" $rg "encryption" (required "cloud.azure.serviceOperator.encryptionIdentityID is required" .encryptionIdentityID) }}
+{{- range $i, $subnet := .subnets }}
+{{- $_ := set $scopes (printf "subnet-%d" $i) $subnet }}
+{{- end }}
+{{- range $name, $scope := $scopes }}
+---
+apiVersion: authorization.azure.com/v1api20220401
+kind: RoleAssignment
+metadata:
+  name: {{ include "forge-operator.resourceName" (dict "suffix" (printf "operator-%s" $name) "context" $) }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "forge-operator.cloudLabels" $ | nindent 4 }}
+spec:
+  owner:
+    armId: {{ $scope }}
+  principalIdFromConfig:
+    name: {{ include "forge-operator.azureIdentityConfigMap" $ }}
+    key: principalId
+  principalType: ServicePrincipal
+  roleDefinitionReference:
+    group: authorization.azure.com
+    kind: RoleDefinition
+    name: {{ $identity }}
+{{- end }}
+{{- with .keyVaultID }}
+---
+# Creating, rotating and deleting the bucket keys.
+apiVersion: authorization.azure.com/v1api20220401
+kind: RoleAssignment
+metadata:
+  name: {{ include "forge-operator.resourceName" (dict "suffix" "operator-keys" "context" $) }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "forge-operator.cloudLabels" $ | nindent 4 }}
+spec:
+  owner:
+    armId: {{ . }}
+  principalIdFromConfig:
+    name: {{ include "forge-operator.azureIdentityConfigMap" $ }}
+    key: principalId
+  principalType: ServicePrincipal
+  roleDefinitionReference:
+    # Key Vault Crypto Officer
+    armId: {{ $sub }}/providers/Microsoft.Authorization/roleDefinitions/14b46e9e-c2b7-41b4-b07b-48a6ebf60603
+{{- end }}
+{{- end }}
+{{- end }}

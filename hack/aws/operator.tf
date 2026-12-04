@@ -1,116 +1,13 @@
-data "aws_iam_policy_document" "forge_operator_assume_role_policy" {
-	statement {
-		actions = ["sts:AssumeRoleWithWebIdentity"]
+# The operator's least-privilege role, through IRSA, from the module users
+# install it with. The cluster name also lets Gitea use Pod Identity.
+module "forge_operator" {
+	source = "../../terraform/aws"
 
-		principals {
-			type = "Federated"
-			identifiers = ["arn:aws:iam::${data.aws_caller_identity.current.account_id}:oidc-provider/${replace(aws_eks_cluster.eks.identity[0].oidc[0].issuer, "https://", "")}"]
-		}
-		condition {
-			test = "StringEquals"
-			variable = "${replace(aws_eks_cluster.eks.identity[0].oidc[0].issuer, "https://", "")}:sub"
-			values = ["system:serviceaccount:forge-operator-system:forge-operator-controller-manager"]
-		}
-		condition {
-			test = "StringEquals"
-			variable = "${replace(aws_eks_cluster.eks.identity[0].oidc[0].issuer, "https://", "")}:aud"
-			values = ["sts.amazonaws.com"]
-		}
-	}
+	identity          = "irsa"
+	oidc_provider_arn = aws_iam_openid_connect_provider.eks.arn
+	cluster_name      = aws_eks_cluster.eks.name
 }
 
-resource "aws_iam_role" "forge_operator_role" {
-	name = "forge-operator-role"
-	assume_role_policy = data.aws_iam_policy_document.forge_operator_assume_role_policy.json
+output "forge_operator_helm_values" {
+	value = module.forge_operator.helm_values
 }
-
-data "aws_iam_policy_document" "forge_operator_policy_document" {
-	statement {
-		actions = [
-			"iam:CreateUser",
-			"iam:DeleteUser",
-			"iam:CreatePolicy",
-			"iam:CreateAccessKey",
-			"iam:DeleteAccessKey",
-			"iam:AttachUserPolicy",
-			"iam:DetachUserPolicy",
-			"iam:PutUserPolicy",
-			"iam:DeleteUserPolicy",
-			"iam:DeletePolicy",
-			"iam:CreatePolicyVersion",
-			"iam:DeletePolicyVersion",
-			"iam:GetPolicyVersion",
-			"iam:ListPolicyVersions",
-			"iam:ListAttachedUserPolicies",
-			"iam:ListUsers",
-			"iam:ListAccessKeys",
-			"iam:ListPolicies",
-
-			"s3:CreateBucket",
-			"s3:DeleteBucket",
-			"s3:ListBucket",
-			"s3:ListBucketVersions",
-			"s3:ListAllMyBuckets",
-			"s3:DeleteObject",
-			"s3:DeleteObjectVersion",
-			"s3:PutBucketPublicAccessBlock",
-			"s3:PutBucketVersioning",
-			"s3:PutEncryptionConfiguration",
-			"s3:PutBucketPolicy",
-			"s3:PutLifecycleConfiguration",
-			"s3:PutBucketTagging",
-
-			# Roles for Gitea using IRSA or EKS Pod Identity.
-			"iam:CreateRole",
-			"iam:TagRole",
-			"iam:GetRole",
-			"iam:UpdateAssumeRolePolicy",
-			"iam:PutRolePolicy",
-			"iam:DeleteRolePolicy",
-			"iam:DeleteRole",
-			"iam:PassRole",
-			"iam:GetOpenIDConnectProvider",
-			"eks:CreatePodIdentityAssociation",
-			"eks:ListPodIdentityAssociations",
-			"eks:UpdatePodIdentityAssociation",
-			"eks:DeletePodIdentityAssociation",
-			"eks:TagResource",
-
-			# A KMS key per bucket, scheduled for deletion with it.
-			"kms:CreateKey",
-			"kms:TagResource",
-			"kms:DescribeKey",
-			"kms:EnableKeyRotation",
-			"kms:CreateAlias",
-			"kms:DeleteAlias",
-			"kms:ScheduleKeyDeletion",
-		]
-
-		resources = ["*"]
-	}
-}
-
-resource "aws_iam_policy" "forge_operator_policy" {
-	name = "forge-operator-policy"
-	description = "Policy for Forge Operator"
-	policy = data.aws_iam_policy_document.forge_operator_policy_document.json
-}
-
-resource "aws_iam_role_policy_attachment" "forge_operator" {
-	role = aws_iam_role.forge_operator_role.name
-	policy_arn = aws_iam_policy.forge_operator_policy.arn
-}
-
-#data "template_file" "forge_operator" {
-#	template = file("${path.module}/forge-operator.yaml.tpl")
-
-#	vars = {
-#		role_arn = aws_iam_role.forge_operator_role.arn
-#		operator_image = var.operator_image
-#	}
-#}
-
-#resource "local_file" "forge_operator" {
-#	content = data.template_file.forge_operator.rendered
-#	filename = "${path.module}/forge-operator.yaml"
-#}

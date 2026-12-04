@@ -55,6 +55,7 @@ The chart's [values](../dist/chart/values.yaml) cover:
 | `manager.resources` | 10m/64Mi requests, 500m/128Mi limits | |
 | `manager.nodeSelector`, `tolerations`, `affinity` | | Placement of the manager pods. |
 | `serviceAccount.annotations` | | Bind a cloud identity for [object storage](object-storage/README.md), e.g. `eks.amazonaws.com/role-arn`. |
+| `cloud.aws.ack`, `cloud.gcp.configConnector`, `cloud.azure.serviceOperator` | off | Create the operator's [cloud identity](object-storage/README.md#setting-up-the-operators-identity) with ACK, Config Connector or Azure Service Operator, and set the flags that go with it. |
 | `metrics.enabled`, `metrics.secure` | `true`, `true` | The [operator's metrics](gitea/monitoring.md#the-operators-metrics) on port 8443. |
 | `certManager.enabled` | `false` | Serve metrics with a cert-manager certificate. |
 | `prometheus.enabled` | `false` | Add a ServiceMonitor for the manager. |
@@ -114,6 +115,7 @@ Flags with an environment variable fall back to it when unset.
 | `--metrics-cert-name`, `--metrics-cert-key` | | `tls.crt`, `tls.key` | File names in `--metrics-cert-path`. |
 | `--health-probe-bind-address` | | `:8081` | `/healthz` and `/readyz`. |
 | `--enable-http2` | | `false` | HTTP/2 for the metrics server. Off because of HTTP/2 rapid reset CVEs. |
+| `--aws-permissions-boundary` | `AWS_PERMISSIONS_BOUNDARY` | | Permissions boundary for the IAM users and roles made for `type: s3` storage. See [AWS](object-storage/aws.md#the-operators-policy). |
 | `--eks-cluster-name` | `EKS_CLUSTER_NAME` | | EKS cluster for `credentials: podIdentity`. |
 | `--eks-cluster-region` | `EKS_CLUSTER_REGION` | bucket's region | Region of `--eks-cluster-name`. |
 | `--oidc-issuer` | `OIDC_ISSUER` | read from the API server | Service account token issuer, for `credentials: irsa`. |

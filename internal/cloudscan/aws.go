@@ -19,6 +19,7 @@ func (r *Recorder) serveAWSIAM(w http.ResponseWriter, req *http.Request, body []
 		return err
 	}
 	action := form.Get("Action")
+	r.awsActions["iam:"+action] = true
 	result := ""
 	switch action {
 	case "ListUsers", "ListPolicies", "ListAccessKeys", "ListAttachedUserPolicies":
@@ -103,8 +104,21 @@ func (r *Recorder) serveAWSIAM(w http.ResponseWriter, req *http.Request, body []
 		if tags := queryTags(form); len(tags) > 0 {
 			values["tags"] = tags
 		}
+		if pb := form.Get("PermissionsBoundary"); pb != "" {
+			values["permissions_boundary"] = pb
+		}
 		r.roles[name] = r.plan.add("aws_iam_role", awsProvider, name, values)
 		result = r.roleXML(r.roles[name])
+	case "PutUserPermissionsBoundary", "PutRolePermissionsBoundary":
+		entities, name := r.users, form.Get("UserName")
+		if action == "PutRolePermissionsBoundary" {
+			entities, name = r.roles, form.Get("RoleName")
+		}
+		entity := entities[name]
+		if entity == nil {
+			return iamError(w, "NoSuchEntity", "The entity with name "+name+" cannot be found.")
+		}
+		entity.values["permissions_boundary"] = form.Get("PermissionsBoundary")
 	case "UpdateAssumeRolePolicy":
 		role := r.roles[form.Get("RoleName")]
 		if role == nil {
@@ -144,8 +158,13 @@ func iamError(w http.ResponseWriter, code, message string) error {
 
 func (r *Recorder) roleXML(role *resource) string {
 	v := role.values
+	boundary := ""
+	if pb, _ := v["permissions_boundary"].(string); pb != "" {
+		boundary = "<PermissionsBoundary><PermissionsBoundaryType>Policy</PermissionsBoundaryType>" +
+			"<PermissionsBoundaryArn>" + xmlEscape(pb) + "</PermissionsBoundaryArn></PermissionsBoundary>"
+	}
 	return "<Role><Path>/</Path><RoleName>" + xmlEscape(v[attrName].(string)) + "</RoleName><RoleId>AROACLOUDSCAN</RoleId><Arn>" +
-		xmlEscape(v["arn"].(string)) + "</Arn><CreateDate>2026-01-01T00:00:00Z</CreateDate></Role>"
+		xmlEscape(v["arn"].(string)) + "</Arn><CreateDate>2026-01-01T00:00:00Z</CreateDate>" + boundary + "</Role>"
 }
 
 // queryTags reads Tags.member.N.Key/Value from an AWS Query request.
@@ -180,6 +199,19 @@ func (r *Recorder) serveEKS(w http.ResponseWriter, req *http.Request, body []byt
 		return errUnmapped{"EKS " + req.Method + " " + req.URL.RequestURI()}
 	}
 	cluster, id := m[1], m[2]
+	switch {
+	case req.Method == http.MethodGet && id == "":
+		r.awsActions["eks:ListPodIdentityAssociations"] = true
+	case req.Method == http.MethodPost && id == "":
+		// Associating a role passes it to EKS.
+		r.awsActions["eks:CreatePodIdentityAssociation"] = true
+		r.awsActions["iam:PassRole"] = true
+	case req.Method == http.MethodPost:
+		r.awsActions["eks:UpdatePodIdentityAssociation"] = true
+		r.awsActions["iam:PassRole"] = true
+	case req.Method == http.MethodDelete:
+		r.awsActions["eks:DeletePodIdentityAssociation"] = true
+	}
 	var in struct {
 		Namespace, ServiceAccount, RoleArn string
 		Tags                               map[string]string
@@ -246,6 +278,7 @@ var signedRegion = regexp.MustCompile(`Credential=[^/]+/[^/]+/([^/]+)/`)
 // serveAWSKMS answers the JSON 1.1 protocol KMS speaks.
 func (r *Recorder) serveAWSKMS(w http.ResponseWriter, req *http.Request, body []byte) error {
 	op := strings.TrimPrefix(req.Header.Get("X-Amz-Target"), "TrentService.")
+	r.awsActions["kms:"+op] = true
 	var in struct {
 		KeyID                string `json:"KeyId"`
 		TargetKeyID          string `json:"TargetKeyId"`
@@ -364,6 +397,22 @@ func (r *Recorder) kmsKeyMetadata(id string) map[string]any {
 	}
 }
 
+// s3Actions are the IAM actions each S3 request serveS3 answers needs, by
+// method and subresource. Deleting a batch of objects deletes versions too.
+var s3Actions = map[string][]string{
+	"GET ":                  {"s3:ListAllMyBuckets"},
+	"PUT ":                  {"s3:CreateBucket"},
+	"PUT publicAccessBlock": {"s3:PutBucketPublicAccessBlock"},
+	"PUT versioning":        {"s3:PutBucketVersioning"},
+	"PUT encryption":        {"s3:PutEncryptionConfiguration"},
+	"PUT policy":            {"s3:PutBucketPolicy"},
+	"PUT lifecycle":         {"s3:PutLifecycleConfiguration"},
+	"PUT tagging":           {"s3:PutBucketTagging"},
+	"GET versions":          {"s3:ListBucketVersions"},
+	"POST delete":           {"s3:DeleteObject", "s3:DeleteObjectVersion"},
+	"DELETE ":               {"s3:DeleteBucket"},
+}
+
 // serveS3 answers the path-style S3 REST API.
 func (r *Recorder) serveS3(w http.ResponseWriter, req *http.Request, body []byte) error {
 	bucket := strings.Trim(req.URL.Path, "/")
@@ -374,6 +423,9 @@ func (r *Recorder) serveS3(w http.ResponseWriter, req *http.Request, body []byte
 		}
 	}
 	bucketRef := r.link(r.buckets, bucket, bucket, "id")
+	for _, action := range s3Actions[req.Method+" "+sub] {
+		r.awsActions[action] = true
+	}
 	switch req.Method + " " + sub {
 	case "GET ":
 		if bucket != "" {

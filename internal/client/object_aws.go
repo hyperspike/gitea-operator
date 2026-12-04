@@ -33,7 +33,23 @@ type AWSObjectClient struct {
 	region string
 	kmsKey string
 	prefix string
+	// boundary is AWS.PermissionsBoundary when the client was made.
+	boundary string
 }
+
+// AWSSettings is the operator's AWS configuration that isn't per Gitea. main
+// sets it from the operator's flags.
+type AWSSettings struct {
+	// PermissionsBoundary is the ARN of a managed policy the operator sets as
+	// the permissions boundary of every IAM user and role it creates for
+	// Gitea, and of existing ones before it next grants them a policy. With
+	// the operator's own policy requiring it, nothing the operator grants
+	// can reach past the boundary.
+	PermissionsBoundary string
+}
+
+// AWS is the operator's AWS configuration.
+var AWS AWSSettings
 
 // AWSClients are the AWS service clients an AWSObjectClient uses.
 type AWSClients struct {
@@ -51,6 +67,7 @@ func NewAWSObjectClient(ctx context.Context, c AWSClients, opts *ObjectOpts) Obj
 	return &AWSObjectClient{
 		ctx: ctx, svc: c.S3, iam: c.IAM, kms: c.KMS, sts: c.STS, eks: c.EKS,
 		region: opts.Region, kmsKey: opts.KMSKey, prefix: opts.NamePrefix,
+		boundary: AWS.PermissionsBoundary,
 	}
 }
 
@@ -65,6 +82,7 @@ func (a *AWSObjectClient) Auth(opts *ObjectOpts) error {
 	a.region = cfg.Region
 	a.kmsKey = opts.KMSKey
 	a.prefix = opts.NamePrefix
+	a.boundary = AWS.PermissionsBoundary
 	a.svc = s3.NewFromConfig(cfg, func(o *s3.Options) {
 		// An endpoint set with AWS_ENDPOINT_URL is S3-compatible storage
 		// or an emulator, not AWS. Address buckets by path there: a
@@ -307,9 +325,15 @@ func (a *AWSObjectClient) Credentials(userName, bucketName string) (string, stri
 		return "", "", err
 	}
 	if !found {
-		if _, err := a.iam.CreateUser(a.ctx, &iam.CreateUserInput{UserName: &userName}); err != nil {
+		in := &iam.CreateUserInput{UserName: &userName}
+		if a.boundary != "" {
+			in.PermissionsBoundary = &a.boundary
+		}
+		if _, err := a.iam.CreateUser(a.ctx, in); err != nil {
 			return "", "", err
 		}
+	} else if err := a.boundUser(userName); err != nil {
+		return "", "", err
 	}
 	keyARN, err := a.bucketKey(bucketName, false)
 	if err != nil {
@@ -351,6 +375,20 @@ func (a *AWSObjectClient) Credentials(userName, bucketName string) (string, stri
 		return "", "", err
 	}
 	return a.NewKey(userName, "")
+}
+
+// boundUser sets the permissions boundary on an existing user, which may
+// predate it. It runs before the user is granted a policy, because the
+// operator's policy only lets it attach policies to bounded users. Setting
+// the boundary the user already has changes nothing.
+func (a *AWSObjectClient) boundUser(userName string) error {
+	if a.boundary == "" {
+		return nil
+	}
+	_, err := a.iam.PutUserPermissionsBoundary(a.ctx, &iam.PutUserPermissionsBoundaryInput{
+		UserName: &userName, PermissionsBoundary: &a.boundary,
+	})
+	return err
 }
 
 // updatePolicy makes document the default version of policy, unless it

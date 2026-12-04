@@ -1,0 +1,262 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "Buckets",
+      "Effect": "Allow",
+      "Action": [
+        "s3:CreateBucket",
+        "s3:DeleteBucket",
+        "s3:ListBucket",
+        "s3:ListBucketVersions",
+        "s3:DeleteObject",
+        "s3:DeleteObjectVersion",
+        "s3:PutBucketPublicAccessBlock",
+        "s3:PutBucketVersioning",
+        "s3:PutEncryptionConfiguration",
+        "s3:PutBucketPolicy",
+        "s3:PutLifecycleConfiguration",
+        "s3:PutBucketTagging"
+      ],
+      "Resource": [
+        "arn:${partition}:s3:::forge-operator-*",
+        "arn:${partition}:s3:::forge-operator-*/*",
+        "arn:${partition}:s3:::gitea-operator-*",
+        "arn:${partition}:s3:::gitea-operator-*/*"
+      ]
+    },
+    {
+      "Sid": "List",
+      "Effect": "Allow",
+      "Action": [
+        "s3:ListAllMyBuckets",
+        "iam:ListUsers",
+        "iam:ListPolicies"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "BoundedUsers",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreateUser",
+        "iam:PutUserPermissionsBoundary"
+      ],
+      "Resource": [
+        "arn:${partition}:iam::${account_id}:user/forge-operator-*",
+        "arn:${partition}:iam::${account_id}:user/gitea-operator-*"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "iam:PermissionsBoundary": "${boundary_arn}"
+        }
+      }
+    },
+    {
+      "Sid": "GrantBoundedUsers",
+      "Effect": "Allow",
+      "Action": "iam:AttachUserPolicy",
+      "Resource": [
+        "arn:${partition}:iam::${account_id}:user/forge-operator-*",
+        "arn:${partition}:iam::${account_id}:user/gitea-operator-*"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "iam:PermissionsBoundary": "${boundary_arn}"
+        },
+        "ArnLike": {
+          "iam:PolicyARN": [
+            "arn:${partition}:iam::${account_id}:policy/forge-operator-*",
+            "arn:${partition}:iam::${account_id}:policy/gitea-operator-*"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "Users",
+      "Effect": "Allow",
+      "Action": [
+        "iam:DeleteUser",
+        "iam:CreateAccessKey",
+        "iam:DeleteAccessKey",
+        "iam:ListAccessKeys",
+        "iam:DetachUserPolicy"
+      ],
+      "Resource": [
+        "arn:${partition}:iam::${account_id}:user/forge-operator-*",
+        "arn:${partition}:iam::${account_id}:user/gitea-operator-*"
+      ]
+    },
+    {
+      "Sid": "Policies",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreatePolicy",
+        "iam:DeletePolicy",
+        "iam:CreatePolicyVersion",
+        "iam:DeletePolicyVersion",
+        "iam:GetPolicyVersion",
+        "iam:ListPolicyVersions"
+      ],
+      "Resource": [
+        "arn:${partition}:iam::${account_id}:policy/forge-operator-*",
+        "arn:${partition}:iam::${account_id}:policy/gitea-operator-*"
+      ]
+    },
+    {
+      "Sid": "BoundedRoles",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreateRole",
+        "iam:PutRolePermissionsBoundary",
+        "iam:PutRolePolicy",
+        "iam:UpdateAssumeRolePolicy"
+      ],
+      "Resource": [
+        "arn:${partition}:iam::${account_id}:role/forge-operator-*",
+        "arn:${partition}:iam::${account_id}:role/gitea-operator-*"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "iam:PermissionsBoundary": "${boundary_arn}"
+        }
+      }
+    },
+    {
+      "Sid": "Roles",
+      "Effect": "Allow",
+      "Action": [
+        "iam:GetRole",
+        "iam:TagRole",
+        "iam:DeleteRolePolicy",
+        "iam:DeleteRole"
+      ],
+      "Resource": [
+        "arn:${partition}:iam::${account_id}:role/forge-operator-*",
+        "arn:${partition}:iam::${account_id}:role/gitea-operator-*"
+      ]
+    },
+    {
+      "Sid": "IRSAIssuer",
+      "Effect": "Allow",
+      "Action": "iam:GetOpenIDConnectProvider",
+      "Resource": "arn:${partition}:iam::${account_id}:oidc-provider/*"
+    },
+    {
+      "Sid": "PodIdentityPassRole",
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": [
+        "arn:${partition}:iam::${account_id}:role/forge-operator-*",
+        "arn:${partition}:iam::${account_id}:role/gitea-operator-*"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "iam:PassedToService": "pods.eks.amazonaws.com"
+        }
+      }
+    },
+    {
+      "Sid": "PodIdentity",
+      "Effect": "Allow",
+      "Action": [
+        "eks:CreatePodIdentityAssociation",
+        "eks:ListPodIdentityAssociations",
+        "eks:UpdatePodIdentityAssociation",
+        "eks:DeletePodIdentityAssociation",
+        "eks:TagResource"
+      ],
+      "Resource": [
+        "arn:${partition}:eks:${eks_region}:${account_id}:cluster/${cluster_name}",
+        "arn:${partition}:eks:${eks_region}:${account_id}:podidentityassociation/${cluster_name}/*"
+      ]
+    },
+    {
+      "Sid": "CreateKeys",
+      "Effect": "Allow",
+      "Action": [
+        "kms:CreateKey",
+        "kms:TagResource"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "ForAnyValue:StringEquals": {
+          "aws:TagKeys": [
+            "forge-operator/bucket",
+            "gitea-operator/bucket"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "DescribeKeys",
+      "Effect": "Allow",
+      "Action": "kms:DescribeKey",
+      "Resource": "arn:${partition}:kms:*:${account_id}:key/*"
+    },
+    {
+      "Sid": "KeyAliases",
+      "Effect": "Allow",
+      "Action": [
+        "kms:CreateAlias",
+        "kms:DeleteAlias"
+      ],
+      "Resource": [
+        "arn:${partition}:kms:*:${account_id}:alias/forge-operator/*",
+        "arn:${partition}:kms:*:${account_id}:alias/gitea-operator/*"
+      ]
+    },
+    {
+      "Sid": "BucketKeys",
+      "Effect": "Allow",
+      "Action": [
+        "kms:CreateAlias",
+        "kms:DeleteAlias",
+        "kms:EnableKeyRotation",
+        "kms:ScheduleKeyDeletion"
+      ],
+      "Resource": "arn:${partition}:kms:*:${account_id}:key/*",
+      "Condition": {
+        "Null": {
+          "aws:ResourceTag/forge-operator/bucket": "false"
+        }
+      }
+    },
+    {
+      "Sid": "LegacyBucketKeys",
+      "Effect": "Allow",
+      "Action": [
+        "kms:CreateAlias",
+        "kms:DeleteAlias",
+        "kms:EnableKeyRotation",
+        "kms:ScheduleKeyDeletion"
+      ],
+      "Resource": "arn:${partition}:kms:*:${account_id}:key/*",
+      "Condition": {
+        "Null": {
+          "aws:ResourceTag/gitea-operator/bucket": "false"
+        }
+      }
+    },
+    {
+      "Sid": "KeepTheBoundary",
+      "Effect": "Deny",
+      "Action": [
+        "iam:CreatePolicyVersion",
+        "iam:DeletePolicy",
+        "iam:DeletePolicyVersion",
+        "iam:SetDefaultPolicyVersion"
+      ],
+      "Resource": "${boundary_arn}"
+    },
+    {
+      "Sid": "KeepBoundaries",
+      "Effect": "Deny",
+      "Action": [
+        "iam:DeleteUserPermissionsBoundary",
+        "iam:DeleteRolePermissionsBoundary"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
