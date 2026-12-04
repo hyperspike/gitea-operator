@@ -24,7 +24,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	"hyperspike.io/gitea-operator/anvil/test/utils"
+	"hyperspike.io/forge-operator/anvil/test/utils"
 )
 
 const namespace = "anvil-system"

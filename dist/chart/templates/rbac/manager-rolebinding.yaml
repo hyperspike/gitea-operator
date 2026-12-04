@@ -10,10 +10,10 @@ metadata:
 {{- end }}
   labels:
     app.kubernetes.io/managed-by: {{ .Release.Service }}
-    app.kubernetes.io/name: {{ include "gitea-operator.name" . }}
+    app.kubernetes.io/name: {{ include "forge-operator.name" . }}
     helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}
     app.kubernetes.io/instance: {{ .Release.Name }}
-  name: {{ include "gitea-operator.resourceName" (dict "suffix" "manager-rolebinding" "context" $) }}
+  name: {{ include "forge-operator.resourceName" (dict "suffix" "manager-rolebinding" "context" $) }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   {{- if .Values.rbac.namespaced }}
@@ -21,8 +21,8 @@ roleRef:
   {{- else }}
   kind: ClusterRole
   {{- end }}
-  name: {{ include "gitea-operator.resourceName" (dict "suffix" "manager-role" "context" $) }}
+  name: {{ include "forge-operator.resourceName" (dict "suffix" "manager-role" "context" $) }}
 subjects:
 - kind: ServiceAccount
-  name: {{ include "gitea-operator.serviceAccountName" . }}
+  name: {{ include "forge-operator.serviceAccountName" . }}
   namespace: {{ .Release.Namespace }}

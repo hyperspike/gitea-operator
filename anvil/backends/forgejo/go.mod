@@ -1,11 +1,11 @@
-module hyperspike.io/gitea-operator/anvil/backends/forgejo
+module hyperspike.io/forge-operator/anvil/backends/forgejo
 
 go 1.27.4
 
 require (
 	code.forgejo.org/xorm/xorm v1.4.1
 	forgejo.org v0.0.0-00010101000000-000000000000
-	hyperspike.io/gitea-operator/anvil v0.0.0
+	hyperspike.io/forge-operator/anvil v0.0.0
 )
 
 require (
@@ -242,7 +242,7 @@ require (
 	gopkg.in/evanphx/json-patch.v4 v4.13.0 // indirect
 	gopkg.in/inf.v0 v0.9.1 // indirect
 	gopkg.in/ini.v1 v1.68.0 // indirect
-	hyperspike.io/gitea-operator v0.0.16 // indirect
+	hyperspike.io/forge-operator v0.0.16 // indirect
 	k8s.io/api v0.37.3 // indirect
 	k8s.io/apiextensions-apiserver v0.37.3 // indirect
 	k8s.io/apimachinery v0.37.3 // indirect
@@ -271,7 +271,7 @@ require (
 // `make forgejo-src` (see FORGEJO_VERSION in the Makefile).
 replace forgejo.org => ./.forgejo-src
 
-replace hyperspike.io/gitea-operator/anvil => ../..
+replace hyperspike.io/forge-operator/anvil => ../..
 
 // Replacements copied from forgejo.org's own go.mod; keep in sync on upgrade.
 replace github.com/hashicorp/go-version => github.com/6543/go-version v1.3.1
@@ -283,7 +283,7 @@ replace github.com/gliderlabs/ssh => code.forgejo.org/forgejo/ssh v0.0.0-2024121
 replace git.sr.ht/~mariusor/go-xsd-duration => code.forgejo.org/forgejo/go-xsd-duration v0.0.0-20220703122237-02e73435a078
 
 // The operator API lives in the root module of this repository.
-replace hyperspike.io/gitea-operator => ../../..
+replace hyperspike.io/forge-operator => ../../..
 
 // actionlint (via act) does not build against the final yaml/v4 API; newer
 // k8s.io modules from the operator would otherwise pull v4.0.0 in.

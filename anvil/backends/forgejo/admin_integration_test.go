@@ -26,8 +26,8 @@ import (
 	"forgejo.org/models/user"
 	"forgejo.org/modules/optional"
 
-	anvil "hyperspike.io/gitea-operator/anvil/internal/backend"
-	"hyperspike.io/gitea-operator/anvil/internal/forgetest"
+	anvil "hyperspike.io/forge-operator/anvil/internal/backend"
+	"hyperspike.io/forge-operator/anvil/internal/forgetest"
 )
 
 const adminName, adminPassword = "operator", "drift-Passw0rd"

@@ -52,7 +52,7 @@ import (
 	_ "forgejo.org/models/user"
 	_ "forgejo.org/models/webhook"
 
-	"hyperspike.io/gitea-operator/anvil/internal/backup"
+	"hyperspike.io/forge-operator/anvil/internal/backup"
 )
 
 var _ backup.Forge = backend{}

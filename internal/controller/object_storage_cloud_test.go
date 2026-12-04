@@ -33,8 +33,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
-	hyperspikeiov1 "hyperspike.io/gitea-operator/api/v1"
-	"hyperspike.io/gitea-operator/test/fakes"
+	hyperspikeiov1 "hyperspike.io/forge-operator/api/v1"
+	"hyperspike.io/forge-operator/test/fakes"
 )
 
 // unsetEnv unsets key for the current spec, as in a pod without it, and

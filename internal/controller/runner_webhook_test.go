@@ -37,8 +37,8 @@ import (
 	"k8s.io/client-go/tools/events"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	hyperspikeiov1 "hyperspike.io/gitea-operator/api/v1"
-	hclient "hyperspike.io/gitea-operator/internal/client"
+	hyperspikeiov1 "hyperspike.io/forge-operator/api/v1"
+	hclient "hyperspike.io/forge-operator/internal/client"
 )
 
 // sign signs the job event body the tests deliver.
@@ -84,7 +84,7 @@ var _ = Describe("Runner webhook", func() {
 
 	It("finds the host forges must be allowed to deliver to", func() {
 		for url, host := range map[string]string{
-			"http://gitea-operator-runner-webhook.gitea-operator-system.svc:9444": "gitea-operator-runner-webhook.gitea-operator-system.svc",
+			"http://forge-operator-runner-webhook.forge-operator-system.svc:9444": "forge-operator-runner-webhook.forge-operator-system.svc",
 			"https://hooks.example.com/ops":                                       "hooks.example.com",
 		} {
 			Expect(WebhookHost(url)).To(Equal(host))

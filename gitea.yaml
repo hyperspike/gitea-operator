@@ -2,7 +2,7 @@ apiVersion: hyperspike.io/v1
 kind: Gitea
 metadata:
   labels:
-    app.kubernetes.io/name: gitea-operator
+    app.kubernetes.io/name: forge-operator
     app.kubernetes.io/managed-by: kustomize
   name: git
 spec:
@@ -26,7 +26,7 @@ apiVersion: hyperspike.io/v1
 kind: User
 metadata:
   labels:
-    app.kubernetes.io/name: gitea-operator
+    app.kubernetes.io/name: forge-operator
     app.kubernetes.io/managed-by: kustomize
   name: dan
 spec:
@@ -49,7 +49,7 @@ stringData:
 #kind: Org
 #metadata:
 #  labels:
-#    app.kubernetes.io/name: gitea-operator
+#    app.kubernetes.io/name: forge-operator
 #    app.kubernetes.io/managed-by: kustomize
 #  name: demo
 #spec:
@@ -68,7 +68,7 @@ stringData:
 #kind: Repo
 #metadata:
 #  labels:
-#    app.kubernetes.io/name: gitea-operator
+#    app.kubernetes.io/name: forge-operator
 #    app.kubernetes.io/managed-by: kustomize
 #  name: repo-sample
 #spec:
@@ -80,7 +80,7 @@ stringData:
 #kind: Repo
 #metadata:
 #  labels:
-#    app.kubernetes.io/name: gitea-operator
+#    app.kubernetes.io/name: forge-operator
 #    app.kubernetes.io/managed-by: kustomize
 #  name: infra
 #spec:

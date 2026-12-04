@@ -1,4 +1,4 @@
-# Gitea Operator - AI Coding Assistant Guide
+# Forge Operator - AI Coding Assistant Guide
 
 ## Project Architecture
 

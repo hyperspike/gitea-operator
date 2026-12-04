@@ -4,7 +4,7 @@ apiVersion: hyperspike.io/v1
 kind: Backup
 metadata:
   labels:
-    app.kubernetes.io/name: gitea-operator
+    app.kubernetes.io/name: forge-operator
     app.kubernetes.io/managed-by: kustomize
   name: before-upgrade
 spec:

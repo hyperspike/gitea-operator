@@ -28,7 +28,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
-	hyperspikeiov1 "hyperspike.io/gitea-operator/api/v1"
+	hyperspikeiov1 "hyperspike.io/forge-operator/api/v1"
 )
 
 var _ = Describe("cluster domain", func() {

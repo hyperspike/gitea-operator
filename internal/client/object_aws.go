@@ -32,6 +32,7 @@ type AWSObjectClient struct {
 	eks    *eks.Client
 	region string
 	kmsKey string
+	prefix string
 }
 
 // AWSClients are the AWS service clients an AWSObjectClient uses.
@@ -49,7 +50,7 @@ type AWSClients struct {
 func NewAWSObjectClient(ctx context.Context, c AWSClients, opts *ObjectOpts) ObjectClient {
 	return &AWSObjectClient{
 		ctx: ctx, svc: c.S3, iam: c.IAM, kms: c.KMS, sts: c.STS, eks: c.EKS,
-		region: opts.Region, kmsKey: opts.KMSKey,
+		region: opts.Region, kmsKey: opts.KMSKey, prefix: opts.NamePrefix,
 	}
 }
 
@@ -63,6 +64,7 @@ func (a *AWSObjectClient) Auth(opts *ObjectOpts) error {
 	// to, and the bucket's key lives there too.
 	a.region = cfg.Region
 	a.kmsKey = opts.KMSKey
+	a.prefix = opts.NamePrefix
 	a.svc = s3.NewFromConfig(cfg, func(o *s3.Options) {
 		// An endpoint set with AWS_ENDPOINT_URL is S3-compatible storage
 		// or an emulator, not AWS. Address buckets by path there: a
@@ -87,9 +89,10 @@ func (a *AWSObjectClient) Provider() string {
 var aliasUnsafe = regexp.MustCompile(`[^a-zA-Z0-9/_-]`)
 
 // awsKeyAlias names the KMS key the operator creates for a bucket. The alias
-// is how the key is found again, by Credentials and on deletion.
-func awsKeyAlias(bucket string) string {
-	return "alias/gitea-operator/" + aliasUnsafe.ReplaceAllString(bucket, "-")
+// is how the key is found again, by Credentials and on deletion, so it
+// stays under the name prefix the bucket was created with.
+func awsKeyAlias(prefix, bucket string) string {
+	return "alias/" + namePrefix(prefix) + "/" + aliasUnsafe.ReplaceAllString(bucket, "-")
 }
 
 // bucketKey returns the ARN of the key that encrypts bucket: the configured
@@ -98,7 +101,7 @@ func awsKeyAlias(bucket string) string {
 func (a *AWSObjectClient) bucketKey(bucket string, create bool) (string, error) {
 	id := a.kmsKey
 	if id == "" {
-		id = awsKeyAlias(bucket)
+		id = awsKeyAlias(a.prefix, bucket)
 	}
 	out, err := a.kms.DescribeKey(a.ctx, &kms.DescribeKeyInput{KeyId: &id})
 	if err == nil {
@@ -112,10 +115,10 @@ func (a *AWSObjectClient) bucketKey(bucket string, create bool) (string, error) 
 		return "", nil
 	}
 	key, err := a.kms.CreateKey(a.ctx, &kms.CreateKeyInput{
-		Description: aws.String("gitea-operator: encrypts S3 bucket " + bucket),
+		Description: aws.String(namePrefix(a.prefix) + ": encrypts S3 bucket " + bucket),
 		KeyUsage:    kmstypes.KeyUsageTypeEncryptDecrypt,
 		KeySpec:     kmstypes.KeySpecSymmetricDefault,
-		Tags:        []kmstypes.Tag{{TagKey: aws.String("gitea-operator/bucket"), TagValue: aws.String(bucket)}},
+		Tags:        []kmstypes.Tag{{TagKey: aws.String(tagKey(a.prefix, "bucket")), TagValue: aws.String(bucket)}},
 	})
 	if err != nil {
 		return "", err
@@ -225,7 +228,7 @@ func (a *AWSObjectClient) secureBucket(bucket, keyARN string) error {
 	if _, err := a.svc.PutBucketTagging(a.ctx, &s3.PutBucketTaggingInput{
 		Bucket: &bucket,
 		Tagging: &types.Tagging{TagSet: []types.Tag{
-			{Key: aws.String(configVersionTag), Value: aws.String(BucketConfigVersion)},
+			{Key: aws.String(tagKey(a.prefix, configVersionTag)), Value: aws.String(BucketConfigVersion)},
 		}},
 	}); err != nil {
 		return fmt.Errorf("tagging: %w", err)
@@ -616,7 +619,7 @@ func (a *AWSObjectClient) DeleteBucket(bucketName string) error {
 		// A configured key is the user's, and outlives the bucket.
 		return nil
 	}
-	alias := awsKeyAlias(bucketName)
+	alias := awsKeyAlias(a.prefix, bucketName)
 	out, err := a.kms.DescribeKey(a.ctx, &kms.DescribeKeyInput{KeyId: &alias})
 	if _, ok := errors.AsType[*kmstypes.NotFoundException](err); ok {
 		return nil

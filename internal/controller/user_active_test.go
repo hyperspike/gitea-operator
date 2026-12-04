@@ -26,8 +26,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	hyperspikeiov1 "hyperspike.io/gitea-operator/api/v1"
-	hclient "hyperspike.io/gitea-operator/internal/client"
+	hyperspikeiov1 "hyperspike.io/forge-operator/api/v1"
+	hclient "hyperspike.io/forge-operator/internal/client"
 )
 
 var _ = Describe("User activation", func() {

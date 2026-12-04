@@ -1,6 +1,6 @@
-# gitea-operator documentation
+# forge-operator documentation
 
-gitea-operator runs [Gitea](https://about.gitea.com) and
+forge-operator runs [Gitea](https://about.gitea.com) and
 [Forgejo](https://forgejo.org) on Kubernetes, and manages the users,
 organizations, repositories, runners and login sources inside them as
 Kubernetes resources.

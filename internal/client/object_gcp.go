@@ -21,8 +21,6 @@ import (
 )
 
 const (
-	// gcpKeyRing holds the keys the operator creates for buckets.
-	gcpKeyRing = "gitea-operator"
 	// gcpKeyRotation is how often Cloud KMS rotates the keys the operator
 	// creates: 90 days, the longest the CIS benchmark allows.
 	gcpKeyRotation = 90 * 24 * time.Hour
@@ -48,6 +46,10 @@ type GCPObjectClient struct {
 	projectNum string
 	location   string
 	kmsKey     string
+	// prefix names the key ring that holds the keys the client creates for
+	// buckets. Key rings can't be deleted, and a Gitea's key stays in the
+	// one it was created in.
+	prefix string
 }
 
 // NewGCPObjectClient wraps already-configured Cloud Storage, IAM and Cloud
@@ -59,7 +61,7 @@ func NewGCPObjectClient(ctx context.Context, client *storage.Client, iamSvc *gia
 	return &GCPObjectClient{
 		ctx: ctx, client: client, iam: iamSvc, kms: kmsSvc,
 		projectID: projectID, projectNum: projectNum,
-		location: gcsLocation(opts.Region), kmsKey: opts.KMSKey,
+		location: gcsLocation(opts.Region), kmsKey: opts.KMSKey, prefix: namePrefix(opts.NamePrefix),
 	}
 }
 
@@ -96,6 +98,7 @@ func (gcp *GCPObjectClient) Auth(opts *ObjectOpts) error {
 	}
 	gcp.location = gcsLocation(opts.Region)
 	gcp.kmsKey = opts.KMSKey
+	gcp.prefix = namePrefix(opts.NamePrefix)
 	return nil
 }
 
@@ -123,7 +126,7 @@ func (gcp *GCPObjectClient) keyLocation() string {
 }
 
 func (gcp *GCPObjectClient) createdKey(bucket string) string {
-	return gcp.keyLocation() + "/keyRings/" + gcpKeyRing + "/cryptoKeys/" + gcpKeyID(bucket)
+	return gcp.keyLocation() + "/keyRings/" + gcp.prefix + "/cryptoKeys/" + gcpKeyID(bucket)
 }
 
 // bucketKey returns the key that encrypts bucket: the configured key, or one
@@ -134,15 +137,15 @@ func (gcp *GCPObjectClient) bucketKey(bucket string) (string, error) {
 	}
 	rings := gcp.kms.Projects.Locations.KeyRings
 	if _, err := rings.Create(gcp.keyLocation(), &cloudkms.KeyRing{}).
-		KeyRingId(gcpKeyRing).Context(gcp.ctx).Do(); err != nil && !isConflict(err) {
+		KeyRingId(gcp.prefix).Context(gcp.ctx).Do(); err != nil && !isConflict(err) {
 		return "", fmt.Errorf("key ring: %w", err)
 	}
 	key := gcp.createdKey(bucket)
-	if _, err := rings.CryptoKeys.Create(gcp.keyLocation()+"/keyRings/"+gcpKeyRing, &cloudkms.CryptoKey{
+	if _, err := rings.CryptoKeys.Create(gcp.keyLocation()+"/keyRings/"+gcp.prefix, &cloudkms.CryptoKey{
 		Purpose:          "ENCRYPT_DECRYPT",
 		RotationPeriod:   fmt.Sprintf("%ds", int64(gcpKeyRotation.Seconds())),
 		NextRotationTime: time.Now().Add(gcpKeyRotation).UTC().Format(time.RFC3339),
-		Labels:           map[string]string{"gitea-operator": "true"},
+		Labels:           map[string]string{gcp.prefix: "true"},
 	}).CryptoKeyId(gcpKeyID(bucket)).Context(gcp.ctx).Do(); err != nil && !isConflict(err) {
 		return "", fmt.Errorf("crypto key: %w", err)
 	}
@@ -303,7 +306,7 @@ func (gcp *GCPObjectClient) CreateBucket(bucketName string) error {
 		Encryption:               &storage.BucketEncryption{DefaultKMSKeyName: key},
 		Lifecycle:                gcsLifecycle(),
 		// Label keys allow neither "/" nor upper case.
-		Labels: map[string]string{strings.ReplaceAll(configVersionTag, "/", "_"): BucketConfigVersion},
+		Labels: map[string]string{strings.ReplaceAll(tagKey(gcp.prefix, configVersionTag), "/", "_"): BucketConfigVersion},
 	})
 }
 

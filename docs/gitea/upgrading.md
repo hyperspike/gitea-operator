@@ -48,3 +48,68 @@ your specs needs to change unless the release notes say so.
 `status.ready` (`Gitea`) and `status.provisioned`
 (other kinds) are deprecated in favour of the `Ready` condition; move any
 scripts or health checks that read them.
+
+## Upgrading from gitea-operator
+
+The project was called gitea-operator up to v0.2.0. The API (group
+`hyperspike.io/v1`, the kinds and their fields) is unchanged, so your
+resources need no edits, but the operator's install is renamed:
+
+| | gitea-operator | forge-operator |
+|-|----------------|----------------|
+| Image | `ghcr.io/hyperspike/gitea-operator` | `ghcr.io/hyperspike/forge-operator` |
+| Chart | `oci://ghcr.io/hyperspike/charts/gitea-operator` | `oci://ghcr.io/hyperspike/charts/forge-operator` |
+| Namespace (`install.yaml`) | `gitea-operator-system` | `forge-operator-system` |
+| ServiceAccount | `gitea-operator-controller-manager` | `forge-operator-controller-manager` |
+| Metrics Service | `gitea-operator-controller-manager-metrics-service` | `forge-operator-controller-manager-metrics-service` |
+
+A `helm upgrade` from the old chart to the new one fails, because the
+Deployment's selector labels carry the chart name and can't change, and
+applying the new `install.yaml` over the old one leaves the old operator
+running in its own namespace. Replace the install instead:
+
+1. **Move the operator's cloud identity**, if it manages object storage.
+   Its ServiceAccount is now `forge-operator-controller-manager`, in
+   `forge-operator-system` or the namespace you install into:
+   - AWS: change the IRSA role's trust condition to
+     `system:serviceaccount:forge-operator-system:forge-operator-controller-manager`,
+     or create a Pod Identity association for the new ServiceAccount. Add
+     the `forge-operator-*` resources to the operator's policy, keeping the
+     `gitea-operator-*` ones (see [AWS](../object-storage/aws.md#the-operators-policy)).
+   - GCP: bind the operator's role to the new ServiceAccount's
+     Workload Identity principal (see [GCP](../object-storage/gcp.md)).
+   - Azure: add a federated credential for the new ServiceAccount to the
+     operator's managed identity (see [Azure](../object-storage/azure.md)).
+2. **Remove the old operator.** Its CRDs aren't part of the chart or the
+   bundle, so they stay, and so do your `Gitea`s and everything else; the
+   forges keep running while no operator is installed.
+
+   ```sh
+   helm uninstall gitea-operator -n gitea-operator-system
+   # or
+   kubectl delete -f https://github.com/hyperspike/gitea-operator/releases/download/v0.2.0/install.yaml
+   ```
+
+   Don't run both operators at once: they take their leader-election
+   lease in their own namespaces, so both would reconcile the same
+   resources.
+3. **Install forge-operator** as described in
+   [Installation](../installation.md), with the values or flags you used
+   before.
+4. **Point monitoring at the new names**: scrape configs, alerts or
+   NetworkPolicies that select the old namespace or the
+   `gitea-operator-controller-manager-metrics-service` Service.
+
+Each forge pod rolls once, onto the new release's anvil sidecar.
+
+### Object storage created before the rename
+
+The buckets, IAM users and roles, GCP service accounts, KMS keys (alias
+`alias/gitea-operator/<bucket>` on AWS, key ring `gitea-operator` on GCP),
+Azure storage accounts and backup buckets that gitea-operator created keep
+their `gitea-operator-*` names and tags. Renaming them would mean copying
+every bucket. The operator records which prefix a `Gitea`'s storage uses in
+its `hyperspike.io/object-name-prefix` annotation: it sets `gitea-operator`
+on a `Gitea` that was provisioned before the rename, and `forge-operator`
+on a new one. Don't change or remove that annotation, or the operator
+looks for the storage under the other name.

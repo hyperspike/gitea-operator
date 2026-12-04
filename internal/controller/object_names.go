@@ -22,10 +22,42 @@ import (
 	"regexp"
 	"strings"
 
-	hyperv1 "hyperspike.io/gitea-operator/api/v1"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+
+	hyperv1 "hyperspike.io/forge-operator/api/v1"
+	hclient "hyperspike.io/forge-operator/internal/client"
 )
 
-const objectNamePrefix = "gitea-operator-"
+// objectPrefixAnnotation records on a Gitea the name prefix of its cloud
+// resources: hclient.NamePrefix, or hclient.LegacyNamePrefix for a Gitea
+// whose bucket was created before the rename to forge-operator. The bucket,
+// user, role, KMS key and backup bucket of one Gitea all share it, and keep
+// it for the Gitea's life.
+const objectPrefixAnnotation = "hyperspike.io/object-name-prefix"
+
+// objectPrefix returns the name prefix of the Gitea's cloud resources. A
+// Gitea without the annotation that already holds the object finalizer had
+// its resources created by a release from before the rename, which neither
+// recorded a prefix nor used any but the legacy one.
+func objectPrefix(gitea *hyperv1.Gitea) string {
+	switch p := gitea.Annotations[objectPrefixAnnotation]; p {
+	case hclient.NamePrefix, hclient.LegacyNamePrefix:
+		return p
+	}
+	if controllerutil.ContainsFinalizer(gitea, objectFinalizer) {
+		return hclient.LegacyNamePrefix
+	}
+	return hclient.NamePrefix
+}
+
+// setObjectPrefix records prefix on the Gitea, in memory; upsertObject
+// stores it with the finalizer.
+func setObjectPrefix(gitea *hyperv1.Gitea, prefix string) {
+	if gitea.Annotations == nil {
+		gitea.Annotations = map[string]string{}
+	}
+	gitea.Annotations[objectPrefixAnnotation] = prefix
+}
 
 var (
 	// S3 bucket names: 3 to 63 lowercase letters, digits, dots and hyphens,
@@ -40,13 +72,13 @@ var (
 	iamUserNameRE = regexp.MustCompile(`^[\w+=,.@-]{1,64}$`)
 )
 
-// objectBucketName returns the name of the Gitea's bucket. Earlier releases
-// always used gitea-operator-<name>-<namespace>-<ingress host>, so that name
-// is kept whenever the provider accepts it and existing buckets are still
-// found. Otherwise (too long, no ingress host, or dots on GCS) the name is
+// objectBucketName returns the name of the Gitea's bucket,
+// <prefix>-<name>-<namespace>-<ingress host> (see objectPrefix). Earlier
+// releases always used that name, so it is kept whenever the provider
+// accepts it and existing buckets are still found. Otherwise (too long, no ingress host, or dots on GCS) the name is
 // shortened, with a hash of the full name to keep it unique.
 func objectBucketName(gitea *hyperv1.Gitea) string {
-	full := objectNamePrefix + gitea.Name + "-" + gitea.Namespace + "-" + gitea.Spec.Ingress.Host
+	full := objectPrefix(gitea) + "-" + gitea.Name + "-" + gitea.Namespace + "-" + gitea.Spec.Ingress.Host
 	gcs := objectStorageType(gitea) == GCS
 	if bucketNameRE.MatchString(full) && !strings.Contains(full, "..") && (!gcs || !strings.Contains(full, ".")) {
 		return full
@@ -56,10 +88,10 @@ func objectBucketName(gitea *hyperv1.Gitea) string {
 
 // objectUserName returns the name of the cloud user (an IAM user, or a GCP
 // service account) that the Gitea accesses its bucket as. As with the
-// bucket, the earlier name gitea-operator-<name>-<namespace> is kept when the
+// bucket, the earlier name <prefix>-<name>-<namespace> is kept when the
 // provider accepts it; GCP service account IDs are limited to 30 characters.
 func objectUserName(gitea *hyperv1.Gitea) string {
-	full := objectNamePrefix + gitea.Name + "-" + gitea.Namespace
+	full := objectPrefix(gitea) + "-" + gitea.Name + "-" + gitea.Namespace
 	switch objectStorageType(gitea) {
 	case GCS:
 		if gcpAccountIDRE.MatchString(full) {

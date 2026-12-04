@@ -9,7 +9,7 @@ import (
 // TestBackupAccessCannotDelete pins the property the backup bucket rests on:
 // Gitea can write backups but not delete or expire them.
 func TestBackupAccessCannotDelete(t *testing.T) {
-	doc, err := backupAccess("gitea-operator-backup-git", "arn:aws:kms:us-east-2:123456789012:key/k")
+	doc, err := backupAccess("forge-operator-backup-git", "arn:aws:kms:us-east-2:123456789012:key/k")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,7 +24,7 @@ func TestBackupAccessCannotDelete(t *testing.T) {
 		}
 		actions = append(actions, s.Action...)
 		for _, r := range s.Resource {
-			if !strings.Contains(r, "gitea-operator-backup-git") && !strings.HasPrefix(r, "arn:aws:kms:") {
+			if !strings.Contains(r, "forge-operator-backup-git") && !strings.HasPrefix(r, "arn:aws:kms:") {
 				t.Errorf("statement %s grants %s", s.Sid, r)
 			}
 		}
@@ -48,7 +48,7 @@ func TestBackupAccessCannotDelete(t *testing.T) {
 
 // TestRestoreAccessReadOnly pins that restoring only reads the backup.
 func TestRestoreAccessReadOnly(t *testing.T) {
-	doc, err := restoreAccess("gitea-operator-backup-old", "arn:aws:kms:us-east-2:123456789012:key/k")
+	doc, err := restoreAccess("forge-operator-backup-old", "arn:aws:kms:us-east-2:123456789012:key/k")
 	if err != nil {
 		t.Fatal(err)
 	}

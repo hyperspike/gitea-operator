@@ -38,14 +38,14 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	hyperv1 "hyperspike.io/gitea-operator/api/v1"
+	hyperv1 "hyperspike.io/forge-operator/api/v1"
 )
 
 func TestBackupBucketName(t *testing.T) {
 	g := &hyperv1.Gitea{ObjectMeta: metav1.ObjectMeta{
 		Name: "git", Namespace: "forge", UID: "0b9c4c6e-8f6e-4f0e-9a51-6a3f0c1d2e3f",
 	}}
-	if got, want := backupBucketName(g), "gitea-operator-backup-git-forge-0b9c4c6e8f6e"; got != want {
+	if got, want := backupBucketName(g), "forge-operator-backup-git-forge-0b9c4c6e8f6e"; got != want {
 		t.Errorf("backupBucketName = %q, want %q", got, want)
 	}
 	g.Name = strings.Repeat("long", 12) + ".dotted"

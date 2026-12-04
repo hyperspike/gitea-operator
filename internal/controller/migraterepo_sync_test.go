@@ -26,7 +26,7 @@ import (
 	. "github.com/onsi/gomega"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	hyperspikeiov1 "hyperspike.io/gitea-operator/api/v1"
+	hyperspikeiov1 "hyperspike.io/forge-operator/api/v1"
 )
 
 func token(t string) func() (string, error) { return func() (string, error) { return t, nil } }

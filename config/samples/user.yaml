@@ -2,7 +2,7 @@ apiVersion: hyperspike.io/v1
 kind: User
 metadata:
   labels:
-    app.kubernetes.io/name: gitea-operator
+    app.kubernetes.io/name: forge-operator
     app.kubernetes.io/managed-by: kustomize
   name: demo
 spec:
@@ -29,7 +29,7 @@ apiVersion: hyperspike.io/v1
 kind: User
 metadata:
   labels:
-    app.kubernetes.io/name: gitea-operator
+    app.kubernetes.io/name: forge-operator
     app.kubernetes.io/managed-by: kustomize
   name: demo2
 spec:

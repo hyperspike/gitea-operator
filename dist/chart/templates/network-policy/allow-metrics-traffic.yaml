@@ -4,10 +4,10 @@ kind: NetworkPolicy
 metadata:
   labels:
     app.kubernetes.io/managed-by: {{ .Release.Service }}
-    app.kubernetes.io/name: {{ include "gitea-operator.name" . }}
+    app.kubernetes.io/name: {{ include "forge-operator.name" . }}
     helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}
     app.kubernetes.io/instance: {{ .Release.Name }}
-  name: {{ include "gitea-operator.resourceName" (dict "suffix" "allow-metrics-traffic" "context" $) }}
+  name: {{ include "forge-operator.resourceName" (dict "suffix" "allow-metrics-traffic" "context" $) }}
   namespace: {{ .Release.Namespace }}
 spec:
   ingress:
@@ -20,7 +20,7 @@ spec:
       protocol: TCP
   podSelector:
     matchLabels:
-      {{- include "gitea-operator.selectorLabels" . | nindent 6 }}
+      {{- include "forge-operator.selectorLabels" . | nindent 6 }}
   policyTypes:
   - Ingress
 {{- end }}

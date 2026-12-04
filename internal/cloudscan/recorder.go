@@ -24,7 +24,7 @@ import (
 	giam "google.golang.org/api/iam/v1"
 	"google.golang.org/api/option"
 
-	hclient "hyperspike.io/gitea-operator/internal/client"
+	hclient "hyperspike.io/forge-operator/internal/client"
 )
 
 const (

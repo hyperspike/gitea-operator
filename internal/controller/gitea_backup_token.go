@@ -26,8 +26,8 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	hyperv1 "hyperspike.io/gitea-operator/api/v1"
-	hclient "hyperspike.io/gitea-operator/internal/client"
+	hyperv1 "hyperspike.io/forge-operator/api/v1"
+	hclient "hyperspike.io/forge-operator/internal/client"
 )
 
 // Keys of the <name>-backup-token Secret. anvil reads backupTokenKey when it

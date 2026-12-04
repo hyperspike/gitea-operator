@@ -510,8 +510,9 @@ and Actions logs and artifacts kept in object storage, which the dump
 commands leave out. Logs, indexers, queues, sessions and repository
 archives aren't backed up; Gitea rebuilds them.
 
-Backups go to the bucket gitea-operator-backup-<name>-<namespace>-<uid>,
-encrypted like the instance's bucket. Gitea can write and read it but not
+Backups go to the bucket forge-operator-backup-<name>-<namespace>-<uid>
+(gitea-operator-backup-... for a Gitea whose storage predates the rename
+to forge-operator), encrypted like the instance's bucket. Gitea can write and read it but not
 delete from it; the operator deletes the files of Backups past keep. The
 bucket and its backups are kept when the Gitea is deleted.
 

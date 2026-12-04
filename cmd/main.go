@@ -46,10 +46,10 @@ import (
 	gwv1a2 "sigs.k8s.io/gateway-api/apis/v1alpha2"
 	gwv1b1 "sigs.k8s.io/gateway-api/apis/v1beta1"
 
-	hyperspikeiov1 "hyperspike.io/gitea-operator/api/v1"
-	hclient "hyperspike.io/gitea-operator/internal/client"
-	"hyperspike.io/gitea-operator/internal/controller"
-	"hyperspike.io/gitea-operator/internal/crds"
+	hyperspikeiov1 "hyperspike.io/forge-operator/api/v1"
+	hclient "hyperspike.io/forge-operator/internal/client"
+	"hyperspike.io/forge-operator/internal/controller"
+	"hyperspike.io/forge-operator/internal/crds"
 	// +kubebuilder:scaffold:imports
 )
 
@@ -128,7 +128,7 @@ func main() {
 	flag.StringVar(&metricsCertKey, "metrics-cert-key", "tls.key", "The key file in --metrics-cert-path.")
 	flag.StringVar(&runnerWebhookURL, "runner-webhook-url", os.Getenv("RUNNER_WEBHOOK_URL"),
 		"The URL forges reach the operator's runner webhook at, such as "+
-			"http://gitea-operator-runner-webhook.gitea-operator-system.svc:9444. "+
+			"http://forge-operator-runner-webhook.forge-operator-system.svc:9444. "+
 			"Set, Ephemeral org Runners get an org webhook that starts their pods as soon as a job is queued; managed Giteas "+
 			"allow webhooks to its host. Empty, they only poll the queue.")
 	flag.StringVar(&runnerWebhookAddr, "runner-webhook-bind-address", ":9444",

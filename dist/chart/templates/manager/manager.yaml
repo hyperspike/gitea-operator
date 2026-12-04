@@ -4,7 +4,7 @@ kind: Deployment
 metadata:
   labels:
     app.kubernetes.io/managed-by: {{ .Release.Service }}
-    app.kubernetes.io/name: {{ include "gitea-operator.name" . }}
+    app.kubernetes.io/name: {{ include "forge-operator.name" . }}
     helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}
     app.kubernetes.io/instance: {{ .Release.Name }}
     control-plane: controller-manager
@@ -13,7 +13,7 @@ metadata:
     {{- toYaml . | nindent 4 }}
     {{- end }}
     {{- end }}
-  name: {{ include "gitea-operator.resourceName" (dict "suffix" "controller-manager" "context" $) }}
+  name: {{ include "forge-operator.resourceName" (dict "suffix" "controller-manager" "context" $) }}
   namespace: {{ .Release.Namespace }}
   {{- if .Values.manager.annotations }}
   annotations:
@@ -26,7 +26,7 @@ spec:
   replicas: {{ .Values.manager.replicas }}
   selector:
     matchLabels:
-      {{- include "gitea-operator.selectorLabels" . | nindent 6 }}
+      {{- include "forge-operator.selectorLabels" . | nindent 6 }}
   template:
     metadata:
       annotations:
@@ -39,7 +39,7 @@ spec:
         {{- end }}
         {{- end }}
       labels:
-        {{- include "gitea-operator.selectorLabels" . | nindent 8 }}
+        {{- include "forge-operator.selectorLabels" . | nindent 8 }}
         {{- with .Values.manager.pod }}
         {{- with .labels }}
         {{- with omit . "control-plane" "app.kubernetes.io/name" "app.kubernetes.io/instance" }}
@@ -79,7 +79,7 @@ spec:
         - --metrics-bind-address=0
         {{- end }}
         - --health-probe-bind-address=:{{ .Values.manager.healthProbe.port }}
-        {{- if include "gitea-operator.leaderElect" . }}
+        {{- if include "forge-operator.leaderElect" . }}
         - --leader-elect
         {{- end }}
         {{- range .Values.manager.args }}
@@ -138,7 +138,7 @@ spec:
         {{- else }}
         {}
         {{- end }}
-      serviceAccountName: {{ include "gitea-operator.serviceAccountName" . }}
+      serviceAccountName: {{ include "forge-operator.serviceAccountName" . }}
       {{- if and (hasKey .Values.manager "terminationGracePeriodSeconds") (ne .Values.manager.terminationGracePeriodSeconds nil) }}
       terminationGracePeriodSeconds: {{ .Values.manager.terminationGracePeriodSeconds }}
       {{- end }}
@@ -157,6 +157,6 @@ spec:
             - key: tls.key
               path: tls.key
             optional: false
-            secretName: {{ include "gitea-operator.metricsCertSecretName" . }}
+            secretName: {{ include "forge-operator.metricsCertSecretName" . }}
         {{- end }}
 {{- end }}

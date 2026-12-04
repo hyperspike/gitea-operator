@@ -52,6 +52,35 @@ type ObjectOpts struct {
 	// bucket's storage account rather than to a user, so the key calls act
 	// on it.
 	Bucket string
+	// NamePrefix begins the tag keys, labels, KMS key aliases and key ring
+	// of what the client creates: NamePrefix, or LegacyNamePrefix for a
+	// Gitea whose cloud resources were created under it. Empty means
+	// NamePrefix.
+	NamePrefix string
+}
+
+const (
+	// NamePrefix begins the names and tags of the cloud resources the
+	// operator creates.
+	NamePrefix = "forge-operator"
+	// LegacyNamePrefix is what releases before the rename to forge-operator
+	// used. A Gitea whose resources were created then keeps it, so that its
+	// bucket, key and user are still found.
+	LegacyNamePrefix = "gitea-operator"
+)
+
+// namePrefix is prefix, or NamePrefix when it is unset.
+func namePrefix(prefix string) string {
+	if prefix == "" {
+		return NamePrefix
+	}
+	return prefix
+}
+
+// tagKey is the key of the tag (or, with "/" replaced, the label) name
+// under prefix.
+func tagKey(prefix, name string) string {
+	return namePrefix(prefix) + "/" + name
 }
 
 func NewObjectClient(ctx context.Context, opts *ObjectOpts) (ObjectClient, error) {
@@ -153,7 +182,9 @@ const (
 	// it when that configuration changes, so buckets made by older versions
 	// can be found and brought up to date.
 	BucketConfigVersion = "1"
-	configVersionTag    = "gitea-operator/config-version"
+	// configVersionTag is the tag, under the client's name prefix, that
+	// BucketConfigVersion is recorded in.
+	configVersionTag = "config-version"
 
 	// keyDeletionDays is how long the key of a deleted bucket stays
 	// recoverable.

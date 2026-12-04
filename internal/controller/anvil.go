@@ -20,12 +20,12 @@ import (
 	"regexp"
 	"strings"
 
-	hyperv1 "hyperspike.io/gitea-operator/api/v1"
+	hyperv1 "hyperspike.io/forge-operator/api/v1"
 )
 
 // Version is the operator release this binary was built from, set with
 //
-//	-ldflags "-X hyperspike.io/gitea-operator/internal/controller.Version=v0.0.19"
+//	-ldflags "-X hyperspike.io/forge-operator/internal/controller.Version=v0.0.19"
 //
 // anvil is released with the operator, so the sidecar image uses the same tag.
 var Version = ""

@@ -29,7 +29,7 @@ import (
 	"forgejo.org/modules/setting"
 	"forgejo.org/modules/util"
 
-	anvil "hyperspike.io/gitea-operator/anvil/internal/backend"
+	anvil "hyperspike.io/forge-operator/anvil/internal/backend"
 )
 
 // The admin account is read and written a few columns at a time, rather

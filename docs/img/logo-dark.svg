@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="512" height="512" role="img" aria-label="gitea-operator">
-  <title>gitea-operator</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="512" height="512" role="img" aria-label="forge-operator">
+  <title>forge-operator</title>
   <polygon points="50,6 85.96,23.32 94.85,62.24 69.96,93.44 30.04,93.44 5.15,62.24 14.04,23.32" fill="#432d57" stroke="#432d57" stroke-width="7" stroke-linejoin="round"/>
   <path d="M16 47 L80 47 L80 58 L66 60 Q60 62 60 68 L60 72 L70 80 L30 80 L40 72 L40 68 Q40 63 34 61 Q22 58 16 47 Z" fill="#ffffff"/>
   <path d="M70 10 L60 30 L70 30 L62 46 L80 24 L70 24 L76 10 Z" fill="#c9b8d8" transform="translate(-6 3) scale(.92)"/>

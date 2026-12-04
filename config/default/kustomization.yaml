@@ -2,11 +2,11 @@
 # own when it starts (internal/crds), as Cilium's does.
 
 # Adds namespace to all resources.
-namespace: gitea-operator-system
+namespace: forge-operator-system
 
 # Prepended to the names of all resources. It should match the namespace's
 # prefix (the text before '-') above.
-namePrefix: gitea-operator-
+namePrefix: forge-operator-
 
 resources:
 - ../rbac

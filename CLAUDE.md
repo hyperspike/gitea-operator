@@ -5,7 +5,7 @@ Guidance for coding agents working in this repository. `AGENTS.md` and
 
 ## What this is
 
-A Kubebuilder (controller-runtime) operator, module `hyperspike.io/gitea-operator`,
+A Kubebuilder (controller-runtime) operator, module `hyperspike.io/forge-operator`,
 that deploys Gitea or Forgejo on Kubernetes and manages users, orgs, teams,
 repos, runners and login sources inside them. API group `hyperspike.io/v1`.
 See `README.md` for the user-facing overview.

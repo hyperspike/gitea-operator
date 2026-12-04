@@ -6,7 +6,7 @@ domain: hyperspike.io
 layout:
 - go.kubebuilder.io/v4
 projectName: anvil
-repo: hyperspike.io/gitea-operator/anvil
+repo: hyperspike.io/forge-operator/anvil
 resources:
 - controller: true
   domain: hyperspike.io

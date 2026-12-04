@@ -69,8 +69,8 @@ SUB=$(az account show --query id -o tsv)
 RG=gitea-storage          # where the operator creates storage accounts
 LOCATION=westeurope
 AKS_RG=my-aks-rg AKS=my-aks
-NS=gitea-operator-system  # the operator's namespace
-SA=gitea-operator-controller-manager
+NS=forge-operator-system  # the operator's namespace
+SA=forge-operator-controller-manager
 ```
 
 ### A resource group, Key Vault and encryption identity
@@ -119,11 +119,11 @@ workload identity when the pod has it. Create an identity for the operator
 and federate it with the operator's ServiceAccount:
 
 ```sh
-az identity create -n gitea-operator -g $RG
-OP_CLIENT=$(az identity show -n gitea-operator -g $RG --query clientId -o tsv)
-OP_PRINCIPAL=$(az identity show -n gitea-operator -g $RG --query principalId -o tsv)
+az identity create -n forge-operator -g $RG
+OP_CLIENT=$(az identity show -n forge-operator -g $RG --query clientId -o tsv)
+OP_PRINCIPAL=$(az identity show -n forge-operator -g $RG --query principalId -o tsv)
 ISSUER=$(az aks show -g $AKS_RG -n $AKS --query oidcIssuerProfile.issuerUrl -o tsv)
-az identity federated-credential create -n gitea-operator -g $RG --identity-name gitea-operator \
+az identity federated-credential create -n forge-operator -g $RG --identity-name forge-operator \
   --issuer $ISSUER --subject system:serviceaccount:$NS:$SA --audiences api://AzureADTokenExchange
 ```
 
@@ -132,9 +132,9 @@ az identity federated-credential create -n gitea-operator -g $RG --identity-name
 A custom role on the resource group covers the storage accounts:
 
 ```sh
-cat > gitea-operator-role.json <<EOF
+cat > forge-operator-role.json <<EOF
 {
-  "Name": "Gitea Operator",
+  "Name": "Forge Operator",
   "Description": "Creates, rotates the keys of and deletes Gitea's storage accounts.",
   "Actions": [
     "Microsoft.Storage/storageAccounts/read",
@@ -154,7 +154,7 @@ cat > gitea-operator-role.json <<EOF
   "AssignableScopes": ["/subscriptions/$SUB"]
 }
 EOF
-az role definition create --role-definition @gitea-operator-role.json
+az role definition create --role-definition @forge-operator-role.json
 ```
 
 Assign it where each action applies: the resource group for the storage
@@ -165,7 +165,7 @@ vault:
 ```sh
 for scope in /subscriptions/$SUB/resourceGroups/$RG $ENC_ID $SUBNET; do
   az role assignment create --assignee-object-id $OP_PRINCIPAL --assignee-principal-type ServicePrincipal \
-    --role "Gitea Operator" --scope $scope
+    --role "Forge Operator" --scope $scope
 done
 az role assignment create --assignee-object-id $OP_PRINCIPAL --assignee-principal-type ServicePrincipal \
   --role "Key Vault Crypto Officer" --scope $VAULT_ID

@@ -4,7 +4,7 @@ kind: ServiceAccount
 metadata:
   labels:
     app.kubernetes.io/managed-by: {{ .Release.Service }}
-    app.kubernetes.io/name: {{ include "gitea-operator.name" . }}
+    app.kubernetes.io/name: {{ include "forge-operator.name" . }}
     helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}
     app.kubernetes.io/instance: {{ .Release.Name }}
     {{- with .Values.serviceAccount.labels }}
@@ -16,6 +16,6 @@ metadata:
   annotations:
     {{- toYaml . | nindent 4 }}
   {{- end }}
-  name: {{ include "gitea-operator.serviceAccountName" . }}
+  name: {{ include "forge-operator.serviceAccountName" . }}
   namespace: {{ .Release.Namespace }}
 {{- end }}

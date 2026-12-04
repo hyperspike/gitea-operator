@@ -5,7 +5,7 @@ kind: ServiceMonitor
 metadata:
   labels:
     app.kubernetes.io/managed-by: {{ .Release.Service }}
-    app.kubernetes.io/name: {{ include "gitea-operator.name" . }}
+    app.kubernetes.io/name: {{ include "forge-operator.name" . }}
     helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}
     app.kubernetes.io/instance: {{ .Release.Name }}
     control-plane: controller-manager
@@ -18,7 +18,7 @@ metadata:
   annotations:
     {{- toYaml . | nindent 4 }}
   {{- end }}
-  name: {{ include "gitea-operator.resourceName" (dict "suffix" "controller-manager-metrics-monitor" "context" $) }}
+  name: {{ include "forge-operator.resourceName" (dict "suffix" "controller-manager-metrics-monitor" "context" $) }}
   namespace: {{ .Release.Namespace }}
 spec:
   endpoints:
@@ -30,18 +30,18 @@ spec:
     scheme: {{ if .Values.metrics.secure }}https{{ else }}http{{ end }}
     {{- if .Values.metrics.secure }}
     tlsConfig:
-      serverName: {{ include "gitea-operator.resourceName" (dict "suffix" "controller-manager-metrics-service" "context" $) }}.{{ .Release.Namespace }}.svc
+      serverName: {{ include "forge-operator.resourceName" (dict "suffix" "controller-manager-metrics-service" "context" $) }}.{{ .Release.Namespace }}.svc
       {{- if .Values.certManager.enabled }}
       ca:
         secret:
-          name: {{ include "gitea-operator.metricsCertSecretName" . }}
+          name: {{ include "forge-operator.metricsCertSecretName" . }}
           key: ca.crt
       cert:
         secret:
-          name: {{ include "gitea-operator.metricsCertSecretName" . }}
+          name: {{ include "forge-operator.metricsCertSecretName" . }}
           key: tls.crt
       keySecret:
-        name: {{ include "gitea-operator.metricsCertSecretName" . }}
+        name: {{ include "forge-operator.metricsCertSecretName" . }}
         key: tls.key
       {{- else }}
       insecureSkipVerify: true
@@ -49,5 +49,5 @@ spec:
     {{- end }}
   selector:
     matchLabels:
-      {{- include "gitea-operator.selectorLabels" . | nindent 6 }}
+      {{- include "forge-operator.selectorLabels" . | nindent 6 }}
 {{- end }}

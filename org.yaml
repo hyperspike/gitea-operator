@@ -3,7 +3,7 @@ apiVersion: hyperspike.io/v1
 kind: Org
 metadata:
   labels:
-    app.kubernetes.io/name: gitea-operator
+    app.kubernetes.io/name: forge-operator
     app.kubernetes.io/managed-by: kustomize
   name: test
 spec:
@@ -22,12 +22,12 @@ apiVersion: hyperspike.io/v1
 kind: Repo
 metadata:
   labels:
-    app.kubernetes.io/name: gitea-operator
+    app.kubernetes.io/name: forge-operator
     app.kubernetes.io/managed-by: kustomize
-  name: gitea-operator
+  name: forge-operator
 spec:
   private: true
   mirror:
-    remote_url: https://github.com/hyperspike/gitea-operator.git
+    remote_url: https://github.com/hyperspike/forge-operator.git
   org:
     name: test

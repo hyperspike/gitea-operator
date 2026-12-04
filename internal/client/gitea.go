@@ -19,7 +19,7 @@ import (
 
 	certv1 "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
 	cmetav1 "github.com/cert-manager/cert-manager/pkg/apis/meta/v1"
-	hyperv1 "hyperspike.io/gitea-operator/api/v1"
+	hyperv1 "hyperspike.io/forge-operator/api/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -258,7 +258,7 @@ func (c *Client) Get(url string) (resp *http.Response, err error) {
 		return nil, err
 	}
 
-	req.Header.Set("User-Agent", "gitea-operator/0.1.0")
+	req.Header.Set("User-Agent", "forge-operator/0.1.0")
 	req.Header.Set("Authorization", "token "+c.token)
 
 	return c.httpClient.Do(req)
@@ -270,7 +270,7 @@ func (c *Client) GetJSON(url string) (resp *http.Response, err error) {
 		return nil, err
 	}
 
-	req.Header.Set("User-Agent", "gitea-operator/0.1.0")
+	req.Header.Set("User-Agent", "forge-operator/0.1.0")
 	req.Header.Set("Authorization", "token "+c.token)
 	req.Header.Set("Accept", "application/json")
 
@@ -286,7 +286,7 @@ func (c *Client) Post(url, contentType string, body io.Reader) (resp *http.Respo
 	}
 
 	req.Header.Set("Content-Type", contentType)
-	req.Header.Set("User-Agent", "gitea-operator/0.1.0")
+	req.Header.Set("User-Agent", "forge-operator/0.1.0")
 	req.Header.Set("Authorization", "token "+c.token)
 
 	return c.httpClient.Do(req)
@@ -294,7 +294,7 @@ func (c *Client) Post(url, contentType string, body io.Reader) (resp *http.Respo
 }
 
 func (c *Client) Do(req *http.Request) (*http.Response, error) {
-	req.Header.Set("User-Agent", "gitea-operator/0.1.0")
+	req.Header.Set("User-Agent", "forge-operator/0.1.0")
 	req.Header.Set("Authorization", "token "+c.token)
 	return c.httpClient.Do(req) // #nosec G704
 

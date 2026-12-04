@@ -35,8 +35,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	"hyperspike.io/gitea-operator/anvil/internal/backend"
-	hyperv1 "hyperspike.io/gitea-operator/api/v1"
+	"hyperspike.io/forge-operator/anvil/internal/backend"
+	hyperv1 "hyperspike.io/forge-operator/api/v1"
 )
 
 const (

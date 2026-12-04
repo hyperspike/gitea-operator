@@ -36,8 +36,8 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
 
-	hyperv1 "hyperspike.io/gitea-operator/api/v1"
-	"hyperspike.io/gitea-operator/internal/controller"
+	hyperv1 "hyperspike.io/forge-operator/api/v1"
+	"hyperspike.io/forge-operator/internal/controller"
 )
 
 // newDeployKey returns a fresh ed25519 public key in authorized_keys

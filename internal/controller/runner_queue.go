@@ -28,8 +28,8 @@ import (
 	"sync"
 	"time"
 
-	hyperv1 "hyperspike.io/gitea-operator/api/v1"
-	hyperspikeClient "hyperspike.io/gitea-operator/internal/client"
+	hyperv1 "hyperspike.io/forge-operator/api/v1"
+	hyperspikeClient "hyperspike.io/forge-operator/internal/client"
 )
 
 // forgeInfo is which forge a managed Runner's runners register with, and

@@ -24,7 +24,7 @@ import (
 	service "gitea.dev/services/auth"
 	"gitea.dev/services/auth/source/oauth2"
 
-	anvil "hyperspike.io/gitea-operator/anvil/internal/backend"
+	anvil "hyperspike.io/forge-operator/anvil/internal/backend"
 )
 
 // backend implements anvil.Backend against the Gitea database.

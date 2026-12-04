@@ -1,4 +1,4 @@
-<mxfile host="gitea-operator hack/diagrams/generate.py">
+<mxfile host="forge-operator hack/diagrams/generate.py">
   <diagram id="backup-restore" name="Backup and restore">
     <mxGraphModel grid="0" page="0" background="#ffffff" math="0" shadow="0">
       <root>
@@ -12,7 +12,7 @@
         <mxCell id="c8" value="" style="html=1;shape=mxgraph.kubernetes.icon2;aspect=fixed;fillColor=#2875E2;strokeColor=#ffffff;prIcon=crd;" vertex="1" parent="1"><mxGeometry x="570" y="56.0" width="28" height="28" as="geometry"/></mxCell>
         <mxCell id="c9" value="&lt;b&gt;anvil&lt;/b&gt; in the&lt;br&gt;forge pod" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;fontSize=13;fillColor=#fff2cc;strokeColor=#d6b656;spacingLeft=42;" vertex="1" parent="1"><mxGeometry x="560" y="180" width="200" height="60" as="geometry"/></mxCell>
         <mxCell id="c10" value="" style="html=1;shape=mxgraph.kubernetes.icon2;aspect=fixed;fillColor=#2875E2;strokeColor=#ffffff;prIcon=pod;" vertex="1" parent="1"><mxGeometry x="570" y="196.0" width="28" height="28" as="geometry"/></mxCell>
-        <mxCell id="c11" value="&lt;b&gt;backup bucket&lt;/b&gt;&lt;br&gt;gitea-operator-backup-…&lt;br&gt;Gitea: list, read, write,&lt;br&gt;no delete; versioned 30 days" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;fontSize=13;fillColor=#e1d5e7;strokeColor=#9673a6;spacingTop=40;" vertex="1" parent="1"><mxGeometry x="860" y="130" width="230" height="150" as="geometry"/></mxCell>
+        <mxCell id="c11" value="&lt;b&gt;backup bucket&lt;/b&gt;&lt;br&gt;forge-operator-backup-…&lt;br&gt;Gitea: list, read, write,&lt;br&gt;no delete; versioned 30 days" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;fontSize=13;fillColor=#e1d5e7;strokeColor=#9673a6;spacingTop=40;" vertex="1" parent="1"><mxGeometry x="860" y="130" width="230" height="150" as="geometry"/></mxCell>
         <mxCell id="c12" value="" style="html=1;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.s3;aspect=fixed;gradientColor=#60A917;gradientDirection=north;fillColor=#277116;strokeColor=#ffffff;" vertex="1" parent="1"><mxGeometry x="921.0" y="140" width="32" height="32" as="geometry"/></mxCell>
         <mxCell id="c13" value="" style="html=1;shape=mxgraph.gcp3.cloud_storage;aspect=fixed;fillColor=#4285f4;strokeColor=none;" vertex="1" parent="1"><mxGeometry x="959.0" y="140" width="32" height="32" as="geometry"/></mxCell>
         <mxCell id="c14" value="" style="html=1;shape=image;aspect=fixed;image=img/lib/azure2/storage/Storage_Accounts.svg;" vertex="1" parent="1"><mxGeometry x="997.0" y="140" width="32" height="32" as="geometry"/></mxCell>

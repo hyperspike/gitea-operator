@@ -1,4 +1,4 @@
-data "aws_iam_policy_document" "gitea_operator_assume_role_policy" {
+data "aws_iam_policy_document" "forge_operator_assume_role_policy" {
 	statement {
 		actions = ["sts:AssumeRoleWithWebIdentity"]
 
@@ -9,7 +9,7 @@ data "aws_iam_policy_document" "gitea_operator_assume_role_policy" {
 		condition {
 			test = "StringEquals"
 			variable = "${replace(aws_eks_cluster.eks.identity[0].oidc[0].issuer, "https://", "")}:sub"
-			values = ["system:serviceaccount:gitea-operator-system:gitea-operator-controller-manager"]
+			values = ["system:serviceaccount:forge-operator-system:forge-operator-controller-manager"]
 		}
 		condition {
 			test = "StringEquals"
@@ -19,12 +19,12 @@ data "aws_iam_policy_document" "gitea_operator_assume_role_policy" {
 	}
 }
 
-resource "aws_iam_role" "gitea_operator_role" {
-	name = "gitea-operator-role"
-	assume_role_policy = data.aws_iam_policy_document.gitea_operator_assume_role_policy.json
+resource "aws_iam_role" "forge_operator_role" {
+	name = "forge-operator-role"
+	assume_role_policy = data.aws_iam_policy_document.forge_operator_assume_role_policy.json
 }
 
-data "aws_iam_policy_document" "gitea_operator_policy_document" {
+data "aws_iam_policy_document" "forge_operator_policy_document" {
 	statement {
 		actions = [
 			"iam:CreateUser",
@@ -90,27 +90,27 @@ data "aws_iam_policy_document" "gitea_operator_policy_document" {
 	}
 }
 
-resource "aws_iam_policy" "gitea_operator_policy" {
-	name = "gitea-operator-policy"
-	description = "Policy for Gitea Operator"
-	policy = data.aws_iam_policy_document.gitea_operator_policy_document.json
+resource "aws_iam_policy" "forge_operator_policy" {
+	name = "forge-operator-policy"
+	description = "Policy for Forge Operator"
+	policy = data.aws_iam_policy_document.forge_operator_policy_document.json
 }
 
-resource "aws_iam_role_policy_attachment" "gitea_operator" {
-	role = aws_iam_role.gitea_operator_role.name
-	policy_arn = aws_iam_policy.gitea_operator_policy.arn
+resource "aws_iam_role_policy_attachment" "forge_operator" {
+	role = aws_iam_role.forge_operator_role.name
+	policy_arn = aws_iam_policy.forge_operator_policy.arn
 }
 
-#data "template_file" "gitea_operator" {
-#	template = file("${path.module}/gitea-operator.yaml.tpl")
+#data "template_file" "forge_operator" {
+#	template = file("${path.module}/forge-operator.yaml.tpl")
 
 #	vars = {
-#		role_arn = aws_iam_role.gitea_operator_role.arn
+#		role_arn = aws_iam_role.forge_operator_role.arn
 #		operator_image = var.operator_image
 #	}
 #}
 
-#resource "local_file" "gitea_operator" {
-#	content = data.template_file.gitea_operator.rendered
-#	filename = "${path.module}/gitea-operator.yaml"
+#resource "local_file" "forge_operator" {
+#	content = data.template_file.forge_operator.rendered
+#	filename = "${path.module}/forge-operator.yaml"
 #}

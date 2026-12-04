@@ -2,7 +2,7 @@
 
 ## Components
 
-![The operator in gitea-operator-system drives the forge pod, its database and cache in your namespace, and the cloud buckets](img/architecture.png)
+![The operator in forge-operator-system drives the forge pod, its database and cache in your namespace, and the cloud buckets](img/architecture.png)
 
 The **manager** is a [controller-runtime](https://github.com/kubernetes-sigs/controller-runtime)
 operator. It has one controller per kind:
@@ -71,7 +71,7 @@ For a `Gitea` named `<name>`, in its namespace:
 | LoadBalancer Service for SSH | `<name>-ssh` | `externalSSH: true` |
 | Secret: object storage credentials | `<name>-object` | `objectStorage` with `credentials: accessKey` |
 | Bucket, encryption key, cloud identity | see [object storage](object-storage/README.md) | `objectStorage` |
-| Backup bucket and `Backup`s | `gitea-operator-backup-<name>-<namespace>-<uid>` | `backup` |
+| Backup bucket and `Backup`s | `forge-operator-backup-<name>-<namespace>-<uid>` | `backup` |
 | ServiceMonitors and metrics Services, and the Secret with the `/metrics` token | `<name>`, `<name>-db`, `<name>-metrics`, `<name>-db-metrics`, `<name>-metrics-token` | `prometheus: true` |
 | NetworkPolicies | `<name>`, … | `networkPolicy.enabled` |
 

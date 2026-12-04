@@ -31,7 +31,7 @@ import (
 // dataHashAnnotation holds, on cached Secrets only, a hash of the data the
 // cache dropped, so watches can still tell a data change from a metadata
 // one. It is never written to the API server.
-const dataHashAnnotation = "gitea-operator.hyperspike.io/cached-data-hash"
+const dataHashAnnotation = "forge-operator.hyperspike.io/cached-data-hash"
 
 // CacheOptions are the manager cache's settings for the kinds the operator
 // watches but whose contents it doesn't keep: Secrets and ConfigMaps are

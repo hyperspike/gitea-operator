@@ -1,4 +1,4 @@
-module hyperspike.io/gitea-operator
+module hyperspike.io/forge-operator
 
 go 1.27.0
 

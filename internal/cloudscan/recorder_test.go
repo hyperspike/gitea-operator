@@ -40,9 +40,9 @@ func TestUnmappedCallFails(t *testing.T) {
 
 func TestPlanLinksResources(t *testing.T) {
 	var p plan
-	user := p.add("aws_iam_user", awsProvider, "gitea-operator-git", map[string]any{"name": "gitea-operator-git"})
-	p.add("aws_iam_access_key", awsProvider, "gitea-operator-git", map[string]any{
-		"user": ref{value: "gitea-operator-git", address: user.address(), attr: "name"},
+	user := p.add("aws_iam_user", awsProvider, "forge-operator-git", map[string]any{"name": "forge-operator-git"})
+	p.add("aws_iam_access_key", awsProvider, "forge-operator-git", map[string]any{
+		"user": ref{value: "forge-operator-git", address: user.address(), attr: "name"},
 	})
 	path := filepath.Join(t.TempDir(), "plan.json")
 	if err := p.writeFile(path); err != nil {
@@ -73,11 +73,11 @@ func TestPlanLinksResources(t *testing.T) {
 		t.Fatal(err)
 	}
 	key := out.PlannedValues.RootModule.Resources[1]
-	if key.Address != "aws_iam_access_key.gitea_operator_git" || key.Values["user"] != "gitea-operator-git" {
+	if key.Address != "aws_iam_access_key.forge_operator_git" || key.Values["user"] != "forge-operator-git" {
 		t.Errorf("planned access key = %+v", key)
 	}
 	refs := out.Configuration.RootModule.Resources[1].Expressions["user"]["references"]
-	if refs == nil || refs.([]any)[1] != "aws_iam_user.gitea_operator_git" {
+	if refs == nil || refs.([]any)[1] != "aws_iam_user.forge_operator_git" {
 		t.Errorf("access key user expression = %v, want a reference to the user", refs)
 	}
 }

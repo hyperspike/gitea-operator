@@ -28,7 +28,7 @@ import (
 	"strings"
 	"time"
 
-	"hyperspike.io/gitea-operator/anvil/internal/backend"
+	"hyperspike.io/forge-operator/anvil/internal/backend"
 )
 
 type Local struct {

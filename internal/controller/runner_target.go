@@ -31,8 +31,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
-	hyperv1 "hyperspike.io/gitea-operator/api/v1"
-	hyperspikeClient "hyperspike.io/gitea-operator/internal/client"
+	hyperv1 "hyperspike.io/forge-operator/api/v1"
+	hyperspikeClient "hyperspike.io/forge-operator/internal/client"
 )
 
 const (

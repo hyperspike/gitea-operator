@@ -3,7 +3,7 @@ kind: Namespace
 metadata:
   labels:
     control-plane: controller-manager
-    app.kubernetes.io/name: gitea-operator
+    app.kubernetes.io/name: forge-operator
     app.kubernetes.io/managed-by: kustomize
   name: system
 ---
@@ -14,7 +14,7 @@ metadata:
   namespace: system
   labels:
     control-plane: controller-manager
-    app.kubernetes.io/name: gitea-operator
+    app.kubernetes.io/name: forge-operator
     app.kubernetes.io/managed-by: kustomize
 spec:
   selector:
@@ -47,7 +47,7 @@ spec:
           # Ephemeral org Runners start their pods as soon as a job is queued
           # when the forge can reach the runner-webhook Service; without it
           # they poll the queue. Managed Giteas allow webhooks to its host.
-          # - --runner-webhook-url=http://gitea-operator-runner-webhook.gitea-operator-system.svc:9444
+          # - --runner-webhook-url=http://forge-operator-runner-webhook.forge-operator-system.svc:9444
         image: controller:latest
         name: manager
         ports:

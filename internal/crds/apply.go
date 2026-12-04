@@ -15,7 +15,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
-	"hyperspike.io/gitea-operator/config/crd/bases"
+	"hyperspike.io/forge-operator/config/crd/bases"
 )
 
 // The manager may create any CRD, since RBAC can't limit create by name, but
@@ -29,7 +29,7 @@ import (
 const VersionAnnotation = "hyperspike.io/operator-version"
 
 // FieldOwner is the server-side apply field manager for the CRDs.
-const FieldOwner = "gitea-operator"
+const FieldOwner = "forge-operator"
 
 // Embedded returns the CRDs built into the operator.
 func Embedded() ([]*apiextensionsv1.CustomResourceDefinition, error) {

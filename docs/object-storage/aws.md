@@ -10,37 +10,40 @@ spec:
 
 For each Gitea the operator creates:
 
-- an S3 bucket, `gitea-operator-<name>-<namespace>-<host>` (shortened with a
+- an S3 bucket, `forge-operator-<name>-<namespace>-<host>` (shortened with a
   hash when that's too long), that blocks public access, keeps versions,
   denies plain HTTP, and is encrypted with SSE-KMS;
-- a KMS key with yearly rotation and the alias `alias/gitea-operator/<bucket>`,
+- a KMS key with yearly rotation and the alias `alias/forge-operator/<bucket>`,
   unless `kmsKey` is set;
-- with `credentials: accessKey`, an IAM user `gitea-operator-<name>-<namespace>`
+- with `credentials: accessKey`, an IAM user `forge-operator-<name>-<namespace>`
   with a managed policy of the same name for that bucket and key only, and an
   access key that rotates weekly;
 - with `irsa` or `podIdentity`, an IAM role of that name instead, trusting
   Gitea's ServiceAccount, unless `roleArn` names your own role. `podIdentity`
   also creates the EKS Pod Identity association, and needs the operator's
   `--eks-cluster-name`;
-- with `spec.backup`, a backup bucket `gitea-operator-backup-...` and a
+- with `spec.backup`, a backup bucket `forge-operator-backup-...` and a
   `-backup` policy that lets Gitea write to it but not delete from it.
 
 ## The operator's identity
 
-Give the operator's ServiceAccount (`gitea-operator-controller-manager` in
+Give the operator's ServiceAccount (`forge-operator-controller-manager` in
 the namespace you installed it in) a role through IRSA or EKS Pod Identity,
 and set the annotation for IRSA through the chart:
 
 ```yaml
 serviceAccount:
   annotations:
-    eks.amazonaws.com/role-arn: arn:aws:iam::111122223333:role/gitea-operator
+    eks.amazonaws.com/role-arn: arn:aws:iam::111122223333:role/forge-operator
 ```
 
 ## The operator's policy
 
-Everything the operator creates is named `gitea-operator-*`, so most
-statements can be limited to those names. Replace `111122223333` with your
+Everything the operator creates is named `forge-operator-*`, so most
+statements can be limited to those names. Giteas whose storage was created
+before the project was renamed from gitea-operator keep their
+`gitea-operator-*` names, so the policy allows both; drop the
+`gitea-operator` entries if you never ran a release from before the rename. Replace `111122223333` with your
 account ID, and `CLUSTER` and `REGION` with the EKS cluster's, or drop the
 `EKS` statement if you don't use `podIdentity`.
 
@@ -65,7 +68,10 @@ account ID, and `CLUSTER` and `REGION` with the EKS cluster's, or drop the
         "s3:PutLifecycleConfiguration",
         "s3:PutBucketTagging"
       ],
-      "Resource": ["arn:aws:s3:::gitea-operator-*", "arn:aws:s3:::gitea-operator-*/*"]
+      "Resource": [
+        "arn:aws:s3:::forge-operator-*", "arn:aws:s3:::forge-operator-*/*",
+        "arn:aws:s3:::gitea-operator-*", "arn:aws:s3:::gitea-operator-*/*"
+      ]
     },
     {
       "Sid": "ListBuckets",
@@ -85,7 +91,10 @@ account ID, and `CLUSTER` and `REGION` with the EKS cluster's, or drop the
         "iam:AttachUserPolicy",
         "iam:DetachUserPolicy"
       ],
-      "Resource": "arn:aws:iam::111122223333:user/gitea-operator-*"
+      "Resource": [
+        "arn:aws:iam::111122223333:user/forge-operator-*",
+        "arn:aws:iam::111122223333:user/gitea-operator-*"
+      ]
     },
     {
       "Sid": "Policies",
@@ -98,7 +107,10 @@ account ID, and `CLUSTER` and `REGION` with the EKS cluster's, or drop the
         "iam:GetPolicyVersion",
         "iam:ListPolicyVersions"
       ],
-      "Resource": "arn:aws:iam::111122223333:policy/gitea-operator-*"
+      "Resource": [
+        "arn:aws:iam::111122223333:policy/forge-operator-*",
+        "arn:aws:iam::111122223333:policy/gitea-operator-*"
+      ]
     },
     {
       "Sid": "Roles",
@@ -113,7 +125,10 @@ account ID, and `CLUSTER` and `REGION` with the EKS cluster's, or drop the
         "iam:DeleteRole",
         "iam:PassRole"
       ],
-      "Resource": "arn:aws:iam::111122223333:role/gitea-operator-*"
+      "Resource": [
+        "arn:aws:iam::111122223333:role/forge-operator-*",
+        "arn:aws:iam::111122223333:role/gitea-operator-*"
+      ]
     },
     {
       "Sid": "IRSAIssuer",
@@ -155,6 +170,7 @@ account ID, and `CLUSTER` and `REGION` with the EKS cluster's, or drop the
       ],
       "Resource": [
         "arn:aws:kms:*:111122223333:key/*",
+        "arn:aws:kms:*:111122223333:alias/forge-operator/*",
         "arn:aws:kms:*:111122223333:alias/gitea-operator/*"
       ]
     }
