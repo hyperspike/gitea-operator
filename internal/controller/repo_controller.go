@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	g "code.gitea.io/sdk/gitea"
 	"k8s.io/apimachinery/pkg/api/equality"
@@ -114,10 +115,12 @@ func (r *RepoReconciler) reconcileRepo(ctx context.Context, repo *hyperv1.Repo) 
 	}
 	err = errors.Join(err, settingsErr)
 	if err == nil && len(settings.missingTeams) > 0 {
-		// The owning Org is watched: creating the team requeues the Repo.
+		// The owning Org is watched, so a team it creates requeues the Repo
+		// at once; a team created in the web UI has no watch, hence the
+		// retry.
 		markCondition(repo, &repo.Status.Conditions, conditionReady, metav1.ConditionFalse, "TeamNotFound",
 			fmt.Sprintf("waiting for team(s) %s in org %s", strings.Join(settings.missingTeams, ", "), owner.name))
-		return ctrl.Result{}, nil
+		return ctrl.Result{RequeueAfter: time.Minute}, nil
 	}
 	markReadyCondition(repo, &repo.Status.Conditions, err, metav1.ConditionTrue, reasonSynced,
 		"the repository exists in the forge and matches the spec")

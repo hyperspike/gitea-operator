@@ -241,7 +241,7 @@ var _ = Describe("Forge settings", func() {
 				It("makes collaborators authoritative while the list is set", func() {
 					_, err := api.AddCollaborator(owner, repoName, carol, g.AddCollaboratorOption{})
 					Expect(err).NotTo(HaveOccurred())
-					updateRepo(func(r *hyperv1.Repo) { r.Spec.Collaborators[0].Permission = "write" })
+					updateRepo(func(r *hyperv1.Repo) { r.Spec.Collaborators[0].Permission = permWrite })
 
 					collabs, _, err := api.ListCollaborators(owner, repoName, g.ListCollaboratorsOptions{})
 					Expect(err).NotTo(HaveOccurred())
@@ -392,7 +392,7 @@ var _ = Describe("Forge settings", func() {
 					GinkgoHelper()
 					teams, _, err := api.GetRepoTeams(owner, platform)
 					Expect(err).NotTo(HaveOccurred())
-					var names []string
+					names := make([]string, 0, len(teams))
 					for _, t := range teams {
 						names = append(names, t.Name)
 					}
@@ -447,11 +447,11 @@ var _ = Describe("Forge settings", func() {
 					})
 					if isGitea {
 						mustReconcile(ctx, repos, pKey())
-						Expect(raw("/repos/"+owner+"/"+platform)).To(HaveKeyWithValue("projects_mode", "repo"))
+						Expect(raw("/repos/" + owner + "/" + platform)).To(HaveKeyWithValue("projects_mode", "repo"))
 					} else {
 						Expect(reconcilePlatform()).To(MatchError(ContainSubstring("projectsMode")))
 						Expect(ready().Status).To(Equal(metav1.ConditionFalse))
-						Expect(raw("/repos/"+owner+"/"+platform)).To(HaveKeyWithValue("has_projects", true))
+						Expect(raw("/repos/" + owner + "/" + platform)).To(HaveKeyWithValue("has_projects", true))
 					}
 					updatePlatform(func(r *hyperv1.Repo) { r.Spec.Settings.ProjectsMode = "" })
 					mustReconcile(ctx, repos, pKey())
@@ -487,7 +487,7 @@ var _ = Describe("Forge settings", func() {
 				It("applies the merge, approvals and deploy-key allowlists", func() {
 					updatePlatform(func(r *hyperv1.Repo) {
 						// Merging needs write access.
-						r.Spec.Collaborators = []hyperv1.RepoCollaborator{{User: bob, Permission: "write"}}
+						r.Spec.Collaborators = []hyperv1.RepoCollaborator{{User: bob, Permission: permWrite}}
 						r.Spec.BranchProtections = []hyperv1.BranchProtection{{
 							Rule: "main", EnablePush: true, PushAllowlistDeployKeys: true,
 							MergeAllowlistUsers: []string{bob}, MergeAllowlistTeams: []string{deployers},

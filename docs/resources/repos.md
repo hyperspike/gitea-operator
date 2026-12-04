@@ -192,7 +192,8 @@ access only from teams it added. Teams that already had access, through
 
 A team that doesn't exist yet leaves `Ready` False with reason
 `TeamNotFound`. The `Repo` is reconciled again when its `Org` changes, so
-the team is added once the `Org` creates it.
+the team is added as soon as the `Org` creates it; a team created in the
+web UI is picked up within a minute.
 
 ### Webhooks
 
