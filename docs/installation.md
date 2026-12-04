@@ -3,7 +3,8 @@
 ## Prerequisites
 
 - A recent Kubernetes: the operator is developed and tested against 1.37.
-  Runners with `userNamespaces` need 1.33 or later.
+  Runners need 1.29 or later (native sidecars), and 1.33 with
+  `userNamespaces`.
 - A Postgres operator: the
   [Zalando Postgres Operator](https://github.com/zalando/postgres-operator)
   (the default `spec.postgres.provider`) or

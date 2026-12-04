@@ -31,6 +31,7 @@ spec:
   config:
     capacity: 2              # jobs per runner at once; default 1
     timeoutMinutes: 60       # default 180
+    shutdownTimeoutMinutes: 60  # how long a stopping runner lets jobs finish; default 60
     # network: host          # Docker network for job containers; default one per job
     cache:
       enabled: true
@@ -59,7 +60,8 @@ for instances it deploys.
   Runners declare their labels each time they start, so a change rolls the
   pods without registering again.
 - **Config** sets the parts of act_runner's `config.yaml` above, kept in the
-  ConfigMap `<runner>-config`; a change rolls the pods.
+  ConfigMap `<runner>-config`; a change rolls the pods. See
+  [Stopping runners](#stopping-runners) for `shutdownTimeoutMinutes`.
 - **TLS.** When the instance's certificate is signed by a private CA (its
   own with `spec.tls`, or a connection's `caSecretRef`), the operator copies
   the CA into the ConfigMap `<runner>-ca` in the `Runner`'s namespace, and the runners
@@ -110,6 +112,35 @@ for the forge's admins to remove.
 The runner pods are labelled `hyperspike.io/role: runner`, which the
 instance's [NetworkPolicies](../gitea/security.md#networkpolicies) let
 through.
+
+## Stopping runners
+
+A runner pod stops when `replicas` is scaled down, when a change rolls the
+pods, and when its node is drained. A stopping runner takes no new jobs and
+lets the ones it is running finish for up to `config.shutdownTimeoutMinutes`
+(default 60), then cancels what is left. The pods' termination grace
+period is that plus a minute, so:
+
+- a node drain, or a cluster upgrade that drains nodes, waits up to that
+  long for each busy runner. Lower it if that is too long to wait; `0`
+  cancels running jobs at once, as act_runner does by default.
+- jobs that run longer than the shutdown timeout are still cancelled.
+- a StatefulSet always removes its highest-numbered pods when scaled down,
+  idle or not, so a scale-down can wait on a busy pod while others sit
+  idle.
+
+The Docker daemon has to outlive the runner for this, since the jobs'
+containers run in it. Without `rootless`, the daemon is a
+[native sidecar](https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/)
+(Kubernetes 1.29+), which the kubelet stops only after the runner has
+exited. With `rootless`, the runner container stops act_runner first and
+the daemon after it.
+
+Runner pods started by an operator release from before this behaviour
+still have Kubernetes' default 30-second grace period and act_runner's
+`shutdown_timeout` of 0. Upgrading the operator rolls them once onto the
+new template, and that roll cancels the jobs they are running. Upgrade
+when the runners are idle, or expect those jobs to need a re-run.
 
 ## Isolation
 

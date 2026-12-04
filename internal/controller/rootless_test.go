@@ -142,11 +142,19 @@ var _ = Describe("rootless", func() {
 
 		It("runs a pinned runner with a privileged root daemon by default", func() {
 			pod := runnerStatefulSet(runner(false, false), testTarget(url)).Spec.Template.Spec
-			Expect(pod.Containers).To(HaveLen(2))
+			Expect(pod.Containers).To(HaveLen(1))
 			Expect(pod.Containers[0].Image).To(Equal(actRunnerImage))
-			Expect(pod.Containers[1].Image).To(Equal(dindImage))
-			Expect(pod.Containers[1].SecurityContext.Privileged).To(HaveValue(BeTrue()))
-			Expect(pod.Containers[1].Env).To(ContainElement(corev1.EnvVar{Name: "DOCKER_TLS_CERTDIR", Value: "/certs"}))
+			// The image's entrypoint execs act_runner, which must get SIGTERM.
+			Expect(pod.Containers[0].Command).To(BeEmpty())
+			// A native sidecar outlives the runner on shutdown, so the
+			// jobs it waits for keep their Docker daemon.
+			Expect(pod.InitContainers).To(HaveLen(1))
+			d := pod.InitContainers[0]
+			Expect(d.Image).To(Equal(dindImage))
+			Expect(d.RestartPolicy).To(HaveValue(Equal(corev1.ContainerRestartPolicyAlways)))
+			Expect(d.StartupProbe).NotTo(BeNil())
+			Expect(d.SecurityContext.Privileged).To(HaveValue(BeTrue()))
+			Expect(d.Env).To(ContainElement(corev1.EnvVar{Name: "DOCKER_TLS_CERTDIR", Value: "/certs"}))
 		})
 
 		It("runs a rootless daemon in the runner container", func() {
@@ -160,6 +168,10 @@ var _ = Describe("rootless", func() {
 			Expect(pod.SecurityContext.FSGroup).To(HaveValue(BeEquivalentTo(1000)))
 			Expect(mounts(c)).To(HaveKeyWithValue("/home/rootless/.local/share", "docker-data"))
 			Expect(mounts(c)).NotTo(HaveKey("/etc/subuid"))
+			// s6-svscan stops only act_runner on SIGTERM, keeping dockerd
+			// up for the jobs it waits for.
+			Expect(c.Command[2]).To(ContainSubstring("/etc/s6/.s6-svscan/SIGTERM"))
+			Expect(c.Command[2]).To(ContainSubstring("s6-svc -d /etc/s6/act_runner"))
 		})
 
 		It("drops privileged mode with user namespaces", func() {
@@ -247,12 +259,14 @@ var _ = Describe("rootless", func() {
 
 		It("updates an existing runner when rootless is toggled, without churn", func() {
 			Expect(r.upsertRunnerSts(ctx, rn, testTarget("http://gitea"))).To(Succeed())
-			Expect(live().Spec.Template.Spec.Containers).To(HaveLen(2))
+			Expect(live().Spec.Template.Spec.Containers).To(HaveLen(1))
+			Expect(live().Spec.Template.Spec.InitContainers).To(HaveLen(1))
 
 			set(true, false)
 			Expect(r.upsertRunnerSts(ctx, rn, testTarget("http://gitea"))).To(Succeed())
 			sts := live()
 			Expect(sts.Spec.Template.Spec.Containers).To(HaveLen(1))
+			Expect(sts.Spec.Template.Spec.InitContainers).To(BeEmpty())
 			Expect(sts.Spec.Template.Spec.Containers[0].Image).To(Equal(actRunnerRootlessImage))
 
 			Expect(r.upsertRunnerSts(ctx, rn, testTarget("http://gitea"))).To(Succeed())

@@ -105,6 +105,18 @@ spec:
                       network for each job; "host" shares the Docker daemon's.
                     maxLength: 255
                     type: string
+                  shutdownTimeoutMinutes:
+                    description: |-
+                      shutdownTimeoutMinutes is how long a runner pod that is stopping,
+                      because it is scaled down, rolled or evicted from a draining node,
+                      lets its running jobs finish before it cancels them. The runner takes
+                      no new jobs meanwhile, and the pod's termination grace period is a
+                      minute longer, so a node drain waits up to this long for each busy
+                      runner. 0 cancels running jobs at once. Defaults to 60.
+                    format: int32
+                    maximum: 10080
+                    minimum: 0
+                    type: integer
                   timeoutMinutes:
                     description: timeoutMinutes is how long a job may run. act_runner
                       defaults to 180.

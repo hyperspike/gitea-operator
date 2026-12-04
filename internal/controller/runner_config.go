@@ -55,6 +55,10 @@ type actRunnerConfig struct {
 type actRunnerSection struct {
 	Capacity *int32 `json:"capacity,omitempty"`
 	Timeout  string `json:"timeout,omitempty"`
+	// ShutdownTimeout is how long act_runner, on SIGTERM, waits for its
+	// running jobs before cancelling them. It stops fetching new jobs
+	// either way.
+	ShutdownTimeout string `json:"shutdown_timeout"`
 	// Labels in config.yaml take precedence over the ones registered in
 	// .runner, and act_runner declares them to the forge each time it
 	// starts, so a change needs no new registration.
@@ -72,15 +76,37 @@ type actRunnerContainers struct {
 	Network string `json:"network,omitempty"`
 }
 
-// runnerConfigYAML renders act_runner's config.yaml from spec.labels and
-// spec.config. ok is false when neither is set: the runner then runs
-// without a config file, on act_runner's defaults, as before they existed.
-func runnerConfigYAML(runner *hyperv1.Runner) (string, bool, error) {
-	cfg := runner.Spec.Config
-	if len(runner.Spec.Labels) == 0 && cfg == nil {
-		return "", false, nil
+// defaultRunnerShutdownMinutes is how long a stopping runner lets its jobs
+// finish when spec.config doesn't say. act_runner's own default, 0s,
+// cancels them, so every scale-down, roll and node drain failed CI.
+const defaultRunnerShutdownMinutes = 60
+
+// runnerShutdownTimeout is how long a stopping runner pod waits for its
+// running jobs.
+func runnerShutdownTimeout(runner *hyperv1.Runner) time.Duration {
+	minutes := int32(defaultRunnerShutdownMinutes)
+	if cfg := runner.Spec.Config; cfg != nil && cfg.ShutdownTimeoutMinutes != nil {
+		minutes = *cfg.ShutdownTimeoutMinutes
 	}
-	out := actRunnerConfig{Runner: actRunnerSection{Labels: runner.Spec.Labels}}
+	return time.Duration(minutes) * time.Minute
+}
+
+// runnerGracePeriod is the runner pods' termination grace period: the
+// shutdown timeout plus a minute for act_runner to cancel what is left and
+// report it to the forge before the kubelet kills it.
+func runnerGracePeriod(runner *hyperv1.Runner) int64 {
+	return int64((runnerShutdownTimeout(runner) + time.Minute).Seconds())
+}
+
+// runnerConfigYAML renders act_runner's config.yaml from spec.labels and
+// spec.config. It is always written, since act_runner's default
+// shutdown_timeout cancels running jobs.
+func runnerConfigYAML(runner *hyperv1.Runner) (string, error) {
+	cfg := runner.Spec.Config
+	out := actRunnerConfig{Runner: actRunnerSection{
+		Labels:          runner.Spec.Labels,
+		ShutdownTimeout: runnerShutdownTimeout(runner).String(),
+	}}
 	if cfg != nil {
 		out.Runner.Capacity = cfg.Capacity
 		if cfg.TimeoutMinutes != nil {
@@ -95,17 +121,17 @@ func runnerConfigYAML(runner *hyperv1.Runner) (string, bool, error) {
 	}
 	b, err := yaml.Marshal(out)
 	if err != nil {
-		return "", false, err
+		return "", err
 	}
-	return string(b), true, nil
+	return string(b), nil
 }
 
 // applyRunnerConfig mounts config.yaml into the runner container, points
 // act_runner at it, and stamps its hash on the pod template so a change
 // rolls the pods.
 func applyRunnerConfig(runner *hyperv1.Runner, tmpl *corev1.PodTemplateSpec) error {
-	cfg, ok, err := runnerConfigYAML(runner)
-	if err != nil || !ok {
+	cfg, err := runnerConfigYAML(runner)
+	if err != nil {
 		return err
 	}
 	sum := sha256.Sum256([]byte(cfg))
@@ -129,14 +155,13 @@ func applyRunnerConfig(runner *hyperv1.Runner, tmpl *corev1.PodTemplateSpec) err
 	return nil
 }
 
-// upsertRunnerConfig writes the ConfigMap holding config.yaml when the spec
-// sets labels or config. It runs before the StatefulSet is updated, so the
-// pods never mount a ConfigMap that doesn't exist yet; pruneRunnerConfig
-// removes it afterwards.
+// upsertRunnerConfig writes the ConfigMap holding config.yaml. It runs
+// before the StatefulSet is updated, so the pods never mount a ConfigMap
+// that doesn't exist yet.
 func (r *RunnerReconciler) upsertRunnerConfig(ctx context.Context, runner *hyperv1.Runner) error {
 	cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: runnerConfigName(runner), Namespace: runner.Namespace}}
-	cfg, ok, err := runnerConfigYAML(runner)
-	if err != nil || !ok {
+	cfg, err := runnerConfigYAML(runner)
+	if err != nil {
 		return err
 	}
 	_, err = controllerutil.CreateOrUpdate(ctx, r.Client, cm, func() error {
@@ -145,18 +170,6 @@ func (r *RunnerReconciler) upsertRunnerConfig(ctx context.Context, runner *hyper
 		return controllerutil.SetControllerReference(runner, cm, r.Scheme)
 	})
 	return err
-}
-
-// pruneRunnerConfig removes the config.yaml ConfigMap once the spec sets no
-// labels or config and every runner pod has rolled to a template without
-// it. The StatefulSet is owned, so its rollout finishing requeues the
-// Runner.
-func (r *RunnerReconciler) pruneRunnerConfig(ctx context.Context, runner *hyperv1.Runner) error {
-	if _, ok, err := runnerConfigYAML(runner); err != nil || ok {
-		return err
-	}
-	return r.pruneRunnerObject(ctx, runner, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
-		Name: runnerConfigName(runner), Namespace: runner.Namespace}})
 }
 
 // runnerRolledOut reports whether every pod of the Runner's StatefulSet runs
@@ -185,13 +198,18 @@ func statefulSetRolledOut(sts *appsv1.StatefulSet) bool {
 // applyRunnerResources sets spec.resources on the runner container and
 // spec.daemonResources on the Docker daemon sidecar, when there is one.
 func applyRunnerResources(runner *hyperv1.Runner, pod *corev1.PodSpec) {
-	for i := range pod.Containers {
-		c := &pod.Containers[i]
-		switch {
-		case c.Name == "runner" && runner.Spec.Resources != nil:
-			c.Resources = *runner.Spec.Resources.DeepCopy()
-		case c.Name == "daemon" && runner.Spec.DaemonResources != nil:
-			c.Resources = *runner.Spec.DaemonResources.DeepCopy()
+	if runner.Spec.Resources != nil {
+		for i := range pod.Containers {
+			if pod.Containers[i].Name == "runner" {
+				pod.Containers[i].Resources = *runner.Spec.Resources.DeepCopy()
+			}
+		}
+	}
+	if runner.Spec.DaemonResources != nil {
+		for i := range pod.InitContainers {
+			if pod.InitContainers[i].Name == "daemon" {
+				pod.InitContainers[i].Resources = *runner.Spec.DaemonResources.DeepCopy()
+			}
 		}
 	}
 }

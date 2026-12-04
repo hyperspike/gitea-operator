@@ -41,21 +41,33 @@ var _ = Describe("Runner config", func() {
 	}
 	parse := func(r *hyperspikeiov1.Runner) map[string]any {
 		GinkgoHelper()
-		cfg, ok, err := runnerConfigYAML(r)
+		cfg, err := runnerConfigYAML(r)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(ok).To(BeTrue())
 		out := map[string]any{}
 		Expect(yaml.Unmarshal([]byte(cfg), &out)).To(Succeed())
 		return out
 	}
 
-	It("writes no config, and mounts none, when neither labels nor config is set", func() {
-		_, ok, err := runnerConfigYAML(runner(hyperspikeiov1.RunnerSpec{}))
-		Expect(err).NotTo(HaveOccurred())
-		Expect(ok).To(BeFalse())
-		tmpl := render(runner(hyperspikeiov1.RunnerSpec{}))
-		Expect(tmpl.Annotations).NotTo(HaveKey(runnerConfigHash))
-		Expect(tmpl.Spec.Containers[0].Env).NotTo(ContainElement(HaveField("Name", "CONFIG_FILE")))
+	It("always writes a config, so stopping runners let their jobs finish", func() {
+		r := runner(hyperspikeiov1.RunnerSpec{})
+		Expect(parse(r)).To(HaveKeyWithValue("runner", SatisfyAll(
+			HaveKeyWithValue("shutdown_timeout", "1h0m0s"),
+			Not(HaveKey("labels")),
+		)))
+		tmpl := render(r)
+		Expect(tmpl.Annotations).To(HaveKey(runnerConfigHash))
+		Expect(tmpl.Spec.Containers[0].Env).To(ContainElement(HaveField("Name", "CONFIG_FILE")))
+		Expect(tmpl.Spec.TerminationGracePeriodSeconds).To(HaveValue(BeEquivalentTo(61 * 60)))
+	})
+
+	It("takes the shutdown timeout from config, 0 cancelling jobs at once", func() {
+		r := runner(hyperspikeiov1.RunnerSpec{Config: &hyperspikeiov1.RunnerConfig{ShutdownTimeoutMinutes: new(int32(0))}})
+		Expect(parse(r)).To(HaveKeyWithValue("runner", HaveKeyWithValue("shutdown_timeout", "0s")))
+		Expect(render(r).Spec.TerminationGracePeriodSeconds).To(HaveValue(BeEquivalentTo(60)))
+
+		r.Spec.Config.ShutdownTimeoutMinutes = new(int32(180))
+		Expect(parse(r)).To(HaveKeyWithValue("runner", HaveKeyWithValue("shutdown_timeout", "3h0m0s")))
+		Expect(render(r).Spec.TerminationGracePeriodSeconds).To(HaveValue(BeEquivalentTo(181 * 60)))
 	})
 
 	It("renders labels and settings into act_runner's config.yaml", func() {
@@ -102,10 +114,10 @@ var _ = Describe("Runner config", func() {
 		cpu := corev1.ResourceRequirements{Limits: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2")}}
 		mem := corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("1Gi")}}
 		tmpl := render(runner(hyperspikeiov1.RunnerSpec{Resources: &cpu, DaemonResources: &mem}))
-		Expect(tmpl.Spec.Containers).To(ContainElements(
-			SatisfyAll(HaveField("Name", "runner"), HaveField("Resources", cpu)),
-			SatisfyAll(HaveField("Name", "daemon"), HaveField("Resources", mem)),
-		))
+		Expect(tmpl.Spec.Containers).To(ContainElement(
+			SatisfyAll(HaveField("Name", "runner"), HaveField("Resources", cpu))))
+		Expect(tmpl.Spec.InitContainers).To(ContainElement(
+			SatisfyAll(HaveField("Name", "daemon"), HaveField("Resources", mem))))
 
 		rootless := render(runner(hyperspikeiov1.RunnerSpec{Rootless: true, Resources: &cpu, DaemonResources: &mem}))
 		Expect(rootless.Spec.Containers).To(HaveLen(1))

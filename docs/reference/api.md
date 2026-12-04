@@ -1167,6 +1167,7 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `capacity` _integer_ | capacity is the number of jobs each runner runs at once. act_runner<br />defaults to 1. |  | Maximum: 100 <br />Minimum: 1 <br />Optional: \{\} <br /> |
 | `timeoutMinutes` _integer_ | timeoutMinutes is how long a job may run. act_runner defaults to 180. |  | Maximum: 10080 <br />Minimum: 1 <br />Optional: \{\} <br /> |
+| `shutdownTimeoutMinutes` _integer_ | shutdownTimeoutMinutes is how long a runner pod that is stopping,<br />because it is scaled down, rolled or evicted from a draining node,<br />lets its running jobs finish before it cancels them. The runner takes<br />no new jobs meanwhile, and the pod's termination grace period is a<br />minute longer, so a node drain waits up to this long for each busy<br />runner. 0 cancels running jobs at once. Defaults to 60. |  | Maximum: 10080 <br />Minimum: 0 <br />Optional: \{\} <br /> |
 | `network` _string_ | network is the Docker network job containers join. Empty creates a<br />network for each job; "host" shares the Docker daemon's. |  | MaxLength: 255 <br />Optional: \{\} <br /> |
 | `cache` _[RunnerCacheConfig](#runnercacheconfig)_ | cache configures act_runner's cache server for actions/cache. |  | Optional: \{\} <br /> |
 
