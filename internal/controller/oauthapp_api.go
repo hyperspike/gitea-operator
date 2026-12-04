@@ -73,6 +73,23 @@ func oauthAppPath(id int64) string {
 // in and decoding the response into out when they aren't nil. It returns the
 // response's status, and an error for a status of 300 or more.
 func forgeJSON(ctx context.Context, h *hclient.Client, method, path string, in, out any) (int, error) {
+	return doJSON(ctx, h.Do, h.URL(), method, path, in, out)
+}
+
+// forgeCaller calls the forge's API as forgeJSON does.
+type forgeCaller func(ctx context.Context, method, path string, in, out any) (int, error)
+
+// callerFor returns a forgeCaller for h.
+func callerFor(h *hclient.Client) forgeCaller {
+	return func(ctx context.Context, method, path string, in, out any) (int, error) {
+		return forgeJSON(ctx, h, method, path, in, out)
+	}
+}
+
+// doJSON is forgeJSON for any way of sending a request to the forge at
+// base.
+func doJSON(ctx context.Context, do func(*http.Request) (*http.Response, error), base, method, path string,
+	in, out any) (int, error) {
 	var body io.Reader
 	if in != nil {
 		b, err := json.Marshal(in)
@@ -81,7 +98,7 @@ func forgeJSON(ctx context.Context, h *hclient.Client, method, path string, in, 
 		}
 		body = bytes.NewReader(b)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, h.URL()+path, body)
+	req, err := http.NewRequestWithContext(ctx, method, base+path, body)
 	if err != nil {
 		return 0, err
 	}
@@ -89,7 +106,7 @@ func forgeJSON(ctx context.Context, h *hclient.Client, method, path string, in, 
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := h.Do(req)
+	resp, err := do(req)
 	if err != nil {
 		return 0, err
 	}

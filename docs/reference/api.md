@@ -348,14 +348,28 @@ _Appears in:_
 | `enablePush` _boolean_ | enablePush allows pushing to matching branches. Without it changes<br />land only through pull requests. |  | Optional: \{\} <br /> |
 | `pushAllowlistUsers` _string array_ | pushAllowlistUsers limits pushing, when enablePush is set, to these<br />users. |  | MaxItems: 256 <br />items:MaxLength: 40 <br />Optional: \{\} <br /> |
 | `pushAllowlistTeams` _string array_ | pushAllowlistTeams limits pushing, when enablePush is set, to members<br />of these teams of the owning org. |  | MaxItems: 256 <br />items:MaxLength: 255 <br />Optional: \{\} <br /> |
+| `pushAllowlistDeployKeys` _boolean_ | pushAllowlistDeployKeys also lets deploy keys with write access<br />push, when enablePush is set. With no allowlisted users or teams,<br />only deploy keys can push. |  | Optional: \{\} <br /> |
+| `enableForcePush` _boolean_ | enableForcePush allows force-pushing to matching branches, for those<br />who may push. It needs enablePush. Gitea only, like the force-push<br />allowlist: setting them on Forgejo leaves Ready False. |  | Optional: \{\} <br /> |
+| `forcePushAllowlistUsers` _string array_ | forcePushAllowlistUsers limits force-pushing, when enableForcePush is<br />set, to these users. |  | MaxItems: 256 <br />items:MaxLength: 40 <br />Optional: \{\} <br /> |
+| `forcePushAllowlistTeams` _string array_ | forcePushAllowlistTeams limits force-pushing, when enableForcePush is<br />set, to members of these teams of the owning org. |  | MaxItems: 256 <br />items:MaxLength: 255 <br />Optional: \{\} <br /> |
+| `forcePushAllowlistDeployKeys` _boolean_ | forcePushAllowlistDeployKeys also lets deploy keys with write access<br />force-push, when enableForcePush is set. |  | Optional: \{\} <br /> |
+| `mergeAllowlistUsers` _string array_ | mergeAllowlistUsers limits merging pull requests to these users.<br />The merge allowlist is on while it or mergeAllowlistTeams lists<br />anyone. |  | MaxItems: 256 <br />items:MaxLength: 40 <br />Optional: \{\} <br /> |
+| `mergeAllowlistTeams` _string array_ | mergeAllowlistTeams limits merging pull requests to members of these<br />teams of the owning org. |  | MaxItems: 256 <br />items:MaxLength: 255 <br />Optional: \{\} <br /> |
+| `bypassAllowlistUsers` _string array_ | bypassAllowlistUsers can merge and push past the rule's status<br />checks, required approvals and protected files. Gitea only, like<br />bypassAllowlistTeams: setting them on Forgejo leaves Ready False. |  | MaxItems: 256 <br />items:MaxLength: 40 <br />Optional: \{\} <br /> |
+| `bypassAllowlistTeams` _string array_ | bypassAllowlistTeams are teams of the owning org whose members can<br />bypass the rule, as bypassAllowlistUsers can. |  | MaxItems: 256 <br />items:MaxLength: 255 <br />Optional: \{\} <br /> |
 | `requiredApprovals` _integer_ | requiredApprovals is the number of approving reviews a pull request<br />needs to merge. |  | Maximum: 100 <br />Minimum: 0 <br />Optional: \{\} <br /> |
+| `approvalsAllowlistUsers` _string array_ | approvalsAllowlistUsers limits the approvals that count towards<br />requiredApprovals to these users'. Approvals count from anyone with<br />write access while neither it nor approvalsAllowlistTeams lists<br />anyone. |  | MaxItems: 256 <br />items:MaxLength: 40 <br />Optional: \{\} <br /> |
+| `approvalsAllowlistTeams` _string array_ | approvalsAllowlistTeams limits the approvals that count towards<br />requiredApprovals to members of these teams of the owning org. |  | MaxItems: 256 <br />items:MaxLength: 255 <br />Optional: \{\} <br /> |
 | `enableStatusCheck` _boolean_ | enableStatusCheck requires statusCheckContexts to pass before merging. |  | Optional: \{\} <br /> |
 | `statusCheckContexts` _string array_ | statusCheckContexts are the commit status contexts, or globs, that<br />must pass. |  | MaxItems: 64 <br />items:MaxLength: 255 <br />Optional: \{\} <br /> |
 | `dismissStaleApprovals` _boolean_ | dismissStaleApprovals dismisses approvals when new commits are pushed. |  | Optional: \{\} <br /> |
 | `blockOnRejectedReviews` _boolean_ | blockOnRejectedReviews blocks merging while a review requests changes. |  | Optional: \{\} <br /> |
+| `blockOnOfficialReviewRequests` _boolean_ | blockOnOfficialReviewRequests blocks merging while a review is<br />requested from an official reviewer. |  | Optional: \{\} <br /> |
 | `blockOnOutdatedBranch` _boolean_ | blockOnOutdatedBranch blocks merging a pull request behind its base. |  | Optional: \{\} <br /> |
 | `requireSignedCommits` _boolean_ | requireSignedCommits rejects unsigned or unverified commits. |  | Optional: \{\} <br /> |
 | `protectedFilePatterns` _string_ | protectedFilePatterns are semicolon-separated globs of files that<br />can't be changed by a push, even when pushing is allowed. |  | MaxLength: 1024 <br />Optional: \{\} <br /> |
+| `unprotectedFilePatterns` _string_ | unprotectedFilePatterns are semicolon-separated globs of files that<br />may be changed by a push even when pushing is otherwise refused. |  | MaxLength: 1024 <br />Optional: \{\} <br /> |
+| `priority` _integer_ | priority orders the rules that match a branch: the one with the<br />lowest priority applies. Unset leaves the forge's order. Gitea only:<br />setting it on Forgejo leaves Ready False. |  | Minimum: 0 <br />Optional: \{\} <br /> |
 
 
 #### CertificateIssuerSpec
@@ -1150,6 +1164,47 @@ _Appears in:_
 | `deployKeys` _string array_ | deployKeys are the titles of the keys the operator created. |  | MaxItems: 64 <br />items:MaxLength: 50 <br />Optional: \{\} <br /> |
 | `webhooks` _[WebhookStatus](#webhookstatus) array_ | webhooks the operator created. |  | MaxItems: 64 <br />Optional: \{\} <br /> |
 | `labels` _string array_ | labels the operator created. |  | MaxItems: 256 <br />items:MaxLength: 50 <br />Optional: \{\} <br /> |
+| `teams` _string array_ | teams the operator gave access to the repository. |  | MaxItems: 64 <br />items:MaxLength: 255 <br />Optional: \{\} <br /> |
+| `unreportedSettings` _string_ | unreportedSettings is a hash of the settings the forge accepts but<br />doesn't report back, such as Forgejo's allowManualMerge, as last<br />sent; they are sent again when it changes. |  | MaxLength: 64 <br />Optional: \{\} <br /> |
+
+
+#### RepoSettings
+
+
+
+RepoSettings are a repository's units and pull request merge settings.
+The operator compares each one it sets with what the forge reports and
+edits only those that differ. The pull request settings apply while
+pull requests are enabled, and projectsMode while projects are.
+
+
+
+_Appears in:_
+- [RepoSpec](#repospec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `hasIssues` _boolean_ | hasIssues enables the issue tracker. |  | Optional: \{\} <br /> |
+| `hasWiki` _boolean_ | hasWiki enables the wiki. |  | Optional: \{\} <br /> |
+| `hasPullRequests` _boolean_ | hasPullRequests enables pull requests. |  | Optional: \{\} <br /> |
+| `hasProjects` _boolean_ | hasProjects enables projects. |  | Optional: \{\} <br /> |
+| `hasReleases` _boolean_ | hasReleases enables releases. |  | Optional: \{\} <br /> |
+| `hasPackages` _boolean_ | hasPackages enables packages. |  | Optional: \{\} <br /> |
+| `hasActions` _boolean_ | hasActions enables Actions. |  | Optional: \{\} <br /> |
+| `projectsMode` _string_ | projectsMode is which projects the repository shows: all, repo<br />(the repository's own) or owner (its owner's). Gitea only: Forgejo<br />has no such setting, and setting it there leaves Ready False. |  | Enum: [all repo owner] <br />Optional: \{\} <br /> |
+| `allowMergeCommits` _boolean_ | allowMergeCommits allows merging pull requests with a merge commit. |  | Optional: \{\} <br /> |
+| `allowRebase` _boolean_ | allowRebase allows rebasing pull requests onto the base branch. |  | Optional: \{\} <br /> |
+| `allowRebaseExplicit` _boolean_ | allowRebaseExplicit allows rebasing then creating a merge commit. |  | Optional: \{\} <br /> |
+| `allowSquashMerge` _boolean_ | allowSquashMerge allows squashing pull requests into one commit. |  | Optional: \{\} <br /> |
+| `allowFastForwardOnlyMerge` _boolean_ | allowFastForwardOnlyMerge allows merging only by fast-forwarding. |  | Optional: \{\} <br /> |
+| `allowManualMerge` _boolean_ | allowManualMerge allows marking a pull request as merged by hand.<br />Forgejo doesn't report it, so there it is sent only when the spec<br />changes it. |  | Optional: \{\} <br /> |
+| `autodetectManualMerge` _boolean_ | autodetectManualMerge marks a pull request merged once its commits<br />reach the base branch. Forgejo doesn't report it, so there it is sent<br />only when the spec changes it. |  | Optional: \{\} <br /> |
+| `allowRebaseUpdate` _boolean_ | allowRebaseUpdate allows updating a pull request's branch by<br />rebasing it. |  | Optional: \{\} <br /> |
+| `defaultMergeStyle` _string_ | defaultMergeStyle is the merge style offered first. It must be one<br />the settings allow. |  | Enum: [merge rebase rebase-merge squash fast-forward-only manually-merged] <br />Optional: \{\} <br /> |
+| `defaultUpdateStyle` _string_ | defaultUpdateStyle is how a pull request's branch is updated by<br />default: merge or rebase. |  | Enum: [merge rebase] <br />Optional: \{\} <br /> |
+| `defaultDeleteBranchAfterMerge` _boolean_ | defaultDeleteBranchAfterMerge deletes a pull request's branch once it<br />is merged, by default. |  | Optional: \{\} <br /> |
+| `defaultAllowMaintainerEdit` _boolean_ | defaultAllowMaintainerEdit lets maintainers edit new pull requests'<br />branches, by default. |  | Optional: \{\} <br /> |
+| `ignoreWhitespaceConflicts` _boolean_ | ignoreWhitespaceConflicts ignores whitespace when checking pull<br />requests for conflicts. |  | Optional: \{\} <br /> |
 
 
 #### RepoSpec
@@ -1180,11 +1235,13 @@ _Appears in:_
 | `push_mirror` _[MirrorSpec](#mirrorspec)_ | push_mirror pushes the repository to another remote. |  | Optional: \{\} <br /> |
 | `topics` _string array_ | topics of the repository. While the list is non-empty the<br />repository's topics are exactly these; emptying it removes the topics<br />the operator set. |  | MaxItems: 25 <br />items:MaxLength: 35 <br />items:Pattern: `^[a-z0-9][a-z0-9-]*$` <br />Optional: \{\} <br /> |
 | `collaborators` _[RepoCollaborator](#repocollaborator) array_ | collaborators are users given access to the repository. While the<br />list is non-empty the repository's collaborators are exactly these,<br />and others are removed; emptying it removes the ones the operator<br />added. |  | MaxItems: 256 <br />Optional: \{\} <br /> |
-| `branchProtections` _[BranchProtection](#branchprotection) array_ | branchProtections are branch protection rules. The operator removes<br />the rules it created once the spec drops them; a rule that was<br />already there is edited to match the spec and left in place. The<br />push allowlist only applies with enablePush, and teams only on a<br />repository an org owns. |  | MaxItems: 64 <br />Optional: \{\} <br /> |
+| `branchProtections` _[BranchProtection](#branchprotection) array_ | branchProtections are branch protection rules. The operator removes<br />the rules it created once the spec drops them; a rule that was<br />already there is edited to match the spec and left in place. The<br />push allowlist only applies with enablePush, the force-push<br />allowlist with enableForcePush, and teams only on a repository an<br />org owns. |  | MaxItems: 64 <br />Optional: \{\} <br /> |
 | `deployKeys` _[DeployKey](#deploykey) array_ | deployKeys are SSH keys with access to this repository alone. A key<br />can't be edited in the forge, so changing one replaces it. The<br />operator removes the keys it created once the spec drops them; a<br />matching key that was already there is left in place. |  | MaxItems: 64 <br />Optional: \{\} <br /> |
 | `webhooks` _[Webhook](#webhook) array_ | webhooks deliver the repository's events. A hook with the same url<br />and type is adopted; other hooks are left alone. |  | MaxItems: 64 <br />Optional: \{\} <br /> |
 | `labels` _[Label](#label) array_ | labels are issue and pull request labels. Labels are matched by name;<br />the operator removes the ones it created once the spec drops them. A<br />label that was already there, such as one from issue_labels, is<br />edited to match the spec and left in place. |  | MaxItems: 256 <br />Optional: \{\} <br /> |
 | `actions` _[ActionsSpec](#actionsspec)_ | actions sets the repository's Actions secrets and variables. |  | Optional: \{\} <br /> |
+| `settings` _[RepoSettings](#reposettings)_ | settings are the repository's units and pull request merge settings.<br />A setting left unset is left as the forge has it. |  | Optional: \{\} <br /> |
+| `teams` _string array_ | teams of the owning org given access to the repository, each with<br />the permission and units the Org gives it. The operator adds the teams the<br />repository doesn't have and removes the ones it added once the spec<br />drops them; teams the forge gave access otherwise, such as ones with<br />includeAllRepos, are left alone. A team that doesn't exist yet<br />leaves Ready False with reason TeamNotFound until the Org creates<br />it. Needs org. |  | MaxItems: 64 <br />items:MaxLength: 255 <br />items:MinLength: 1 <br />Optional: \{\} <br /> |
 | `user` _[UserRef](#userref)_ | user owns the repository. Set user or org. |  | Optional: \{\} <br /> |
 | `org` _[OrgRef](#orgref)_ | org owns the repository. Set user or org. |  | Optional: \{\} <br /> |
 
@@ -1203,7 +1260,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `provisioned` _boolean_ | provisioned is true once the repository exists in the forge.<br />It is deprecated in favour of the Ready condition: it is still set,<br />and will be removed in a later release. |  | Optional: \{\} <br /> |
-| `managed` _[RepoManagedStatus](#repomanagedstatus)_ | managed records the topics, collaborators, branch protections,<br />deploy keys, webhooks and labels the operator created. |  | Optional: \{\} <br /> |
+| `managed` _[RepoManagedStatus](#repomanagedstatus)_ | managed records the topics, collaborators, branch protections,<br />deploy keys, webhooks, labels and teams the operator created. |  | Optional: \{\} <br /> |
 | `actions` _[ActionsStatus](#actionsstatus)_ | actions records the Actions secrets and variables the operator<br />created. |  | Optional: \{\} <br /> |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#condition-v1-meta) array_ | conditions report the repository's state. "Ready" is True once it exists in the forge and matches the spec,<br />and False, with a reason, while it waits for its Gitea instance or<br />the last attempt failed. |  | Optional: \{\} <br /> |
 

@@ -159,11 +159,39 @@ spec:
                   branchProtections are branch protection rules. The operator removes
                   the rules it created once the spec drops them; a rule that was
                   already there is edited to match the spec and left in place. The
-                  push allowlist only applies with enablePush, and teams only on a
-                  repository an org owns.
+                  push allowlist only applies with enablePush, the force-push
+                  allowlist with enableForcePush, and teams only on a repository an
+                  org owns.
                 items:
                   description: BranchProtection is a branch protection rule.
                   properties:
+                    approvalsAllowlistTeams:
+                      description: |-
+                        approvalsAllowlistTeams limits the approvals that count towards
+                        requiredApprovals to members of these teams of the owning org.
+                      items:
+                        maxLength: 255
+                        type: string
+                      maxItems: 256
+                      type: array
+                      x-kubernetes-list-type: set
+                    approvalsAllowlistUsers:
+                      description: |-
+                        approvalsAllowlistUsers limits the approvals that count towards
+                        requiredApprovals to these users'. Approvals count from anyone with
+                        write access while neither it nor approvalsAllowlistTeams lists
+                        anyone.
+                      items:
+                        maxLength: 40
+                        type: string
+                      maxItems: 256
+                      type: array
+                      x-kubernetes-list-type: set
+                    blockOnOfficialReviewRequests:
+                      description: |-
+                        blockOnOfficialReviewRequests blocks merging while a review is
+                        requested from an official reviewer.
+                      type: boolean
                     blockOnOutdatedBranch:
                       description: blockOnOutdatedBranch blocks merging a pull request
                         behind its base.
@@ -172,9 +200,36 @@ spec:
                       description: blockOnRejectedReviews blocks merging while a review
                         requests changes.
                       type: boolean
+                    bypassAllowlistTeams:
+                      description: |-
+                        bypassAllowlistTeams are teams of the owning org whose members can
+                        bypass the rule, as bypassAllowlistUsers can.
+                      items:
+                        maxLength: 255
+                        type: string
+                      maxItems: 256
+                      type: array
+                      x-kubernetes-list-type: set
+                    bypassAllowlistUsers:
+                      description: |-
+                        bypassAllowlistUsers can merge and push past the rule's status
+                        checks, required approvals and protected files. Gitea only, like
+                        bypassAllowlistTeams: setting them on Forgejo leaves Ready False.
+                      items:
+                        maxLength: 40
+                        type: string
+                      maxItems: 256
+                      type: array
+                      x-kubernetes-list-type: set
                     dismissStaleApprovals:
                       description: dismissStaleApprovals dismisses approvals when
                         new commits are pushed.
+                      type: boolean
+                    enableForcePush:
+                      description: |-
+                        enableForcePush allows force-pushing to matching branches, for those
+                        who may push. It needs enablePush. Gitea only, like the force-push
+                        allowlist: setting them on Forgejo leaves Ready False.
                       type: boolean
                     enablePush:
                       description: |-
@@ -185,12 +240,72 @@ spec:
                       description: enableStatusCheck requires statusCheckContexts
                         to pass before merging.
                       type: boolean
+                    forcePushAllowlistDeployKeys:
+                      description: |-
+                        forcePushAllowlistDeployKeys also lets deploy keys with write access
+                        force-push, when enableForcePush is set.
+                      type: boolean
+                    forcePushAllowlistTeams:
+                      description: |-
+                        forcePushAllowlistTeams limits force-pushing, when enableForcePush is
+                        set, to members of these teams of the owning org.
+                      items:
+                        maxLength: 255
+                        type: string
+                      maxItems: 256
+                      type: array
+                      x-kubernetes-list-type: set
+                    forcePushAllowlistUsers:
+                      description: |-
+                        forcePushAllowlistUsers limits force-pushing, when enableForcePush is
+                        set, to these users.
+                      items:
+                        maxLength: 40
+                        type: string
+                      maxItems: 256
+                      type: array
+                      x-kubernetes-list-type: set
+                    mergeAllowlistTeams:
+                      description: |-
+                        mergeAllowlistTeams limits merging pull requests to members of these
+                        teams of the owning org.
+                      items:
+                        maxLength: 255
+                        type: string
+                      maxItems: 256
+                      type: array
+                      x-kubernetes-list-type: set
+                    mergeAllowlistUsers:
+                      description: |-
+                        mergeAllowlistUsers limits merging pull requests to these users.
+                        The merge allowlist is on while it or mergeAllowlistTeams lists
+                        anyone.
+                      items:
+                        maxLength: 40
+                        type: string
+                      maxItems: 256
+                      type: array
+                      x-kubernetes-list-type: set
+                    priority:
+                      description: |-
+                        priority orders the rules that match a branch: the one with the
+                        lowest priority applies. Unset leaves the forge's order. Gitea only:
+                        setting it on Forgejo leaves Ready False.
+                      format: int64
+                      minimum: 0
+                      type: integer
                     protectedFilePatterns:
                       description: |-
                         protectedFilePatterns are semicolon-separated globs of files that
                         can't be changed by a push, even when pushing is allowed.
                       maxLength: 1024
                       type: string
+                    pushAllowlistDeployKeys:
+                      description: |-
+                        pushAllowlistDeployKeys also lets deploy keys with write access
+                        push, when enablePush is set. With no allowlisted users or teams,
+                        only deploy keys can push.
+                      type: boolean
                     pushAllowlistTeams:
                       description: |-
                         pushAllowlistTeams limits pushing, when enablePush is set, to members
@@ -240,9 +355,19 @@ spec:
                       maxItems: 64
                       type: array
                       x-kubernetes-list-type: set
+                    unprotectedFilePatterns:
+                      description: |-
+                        unprotectedFilePatterns are semicolon-separated globs of files that
+                        may be changed by a push even when pushing is otherwise refused.
+                      maxLength: 1024
+                      type: string
                   required:
                   - rule
                   type: object
+                  x-kubernetes-validations:
+                  - message: enableForcePush needs enablePush
+                    rule: '!has(self.enableForcePush) || !self.enableForcePush ||
+                      (has(self.enablePush) && self.enablePush)'
                 maxItems: 64
                 type: array
                 x-kubernetes-list-map-keys:
@@ -461,6 +586,156 @@ spec:
                   readme is the README template to create the repository with, such as
                   Default. Only read when the repository is created with auto_init.
                 type: string
+              settings:
+                description: |-
+                  settings are the repository's units and pull request merge settings.
+                  A setting left unset is left as the forge has it.
+                properties:
+                  allowFastForwardOnlyMerge:
+                    description: allowFastForwardOnlyMerge allows merging only by
+                      fast-forwarding.
+                    type: boolean
+                  allowManualMerge:
+                    description: |-
+                      allowManualMerge allows marking a pull request as merged by hand.
+                      Forgejo doesn't report it, so there it is sent only when the spec
+                      changes it.
+                    type: boolean
+                  allowMergeCommits:
+                    description: allowMergeCommits allows merging pull requests with
+                      a merge commit.
+                    type: boolean
+                  allowRebase:
+                    description: allowRebase allows rebasing pull requests onto the
+                      base branch.
+                    type: boolean
+                  allowRebaseExplicit:
+                    description: allowRebaseExplicit allows rebasing then creating
+                      a merge commit.
+                    type: boolean
+                  allowRebaseUpdate:
+                    description: |-
+                      allowRebaseUpdate allows updating a pull request's branch by
+                      rebasing it.
+                    type: boolean
+                  allowSquashMerge:
+                    description: allowSquashMerge allows squashing pull requests into
+                      one commit.
+                    type: boolean
+                  autodetectManualMerge:
+                    description: |-
+                      autodetectManualMerge marks a pull request merged once its commits
+                      reach the base branch. Forgejo doesn't report it, so there it is sent
+                      only when the spec changes it.
+                    type: boolean
+                  defaultAllowMaintainerEdit:
+                    description: |-
+                      defaultAllowMaintainerEdit lets maintainers edit new pull requests'
+                      branches, by default.
+                    type: boolean
+                  defaultDeleteBranchAfterMerge:
+                    description: |-
+                      defaultDeleteBranchAfterMerge deletes a pull request's branch once it
+                      is merged, by default.
+                    type: boolean
+                  defaultMergeStyle:
+                    description: |-
+                      defaultMergeStyle is the merge style offered first. It must be one
+                      the settings allow.
+                    enum:
+                    - merge
+                    - rebase
+                    - rebase-merge
+                    - squash
+                    - fast-forward-only
+                    - manually-merged
+                    type: string
+                  defaultUpdateStyle:
+                    description: |-
+                      defaultUpdateStyle is how a pull request's branch is updated by
+                      default: merge or rebase.
+                    enum:
+                    - merge
+                    - rebase
+                    type: string
+                  hasActions:
+                    description: hasActions enables Actions.
+                    type: boolean
+                  hasIssues:
+                    description: hasIssues enables the issue tracker.
+                    type: boolean
+                  hasPackages:
+                    description: hasPackages enables packages.
+                    type: boolean
+                  hasProjects:
+                    description: hasProjects enables projects.
+                    type: boolean
+                  hasPullRequests:
+                    description: hasPullRequests enables pull requests.
+                    type: boolean
+                  hasReleases:
+                    description: hasReleases enables releases.
+                    type: boolean
+                  hasWiki:
+                    description: hasWiki enables the wiki.
+                    type: boolean
+                  ignoreWhitespaceConflicts:
+                    description: |-
+                      ignoreWhitespaceConflicts ignores whitespace when checking pull
+                      requests for conflicts.
+                    type: boolean
+                  projectsMode:
+                    description: |-
+                      projectsMode is which projects the repository shows: all, repo
+                      (the repository's own) or owner (its owner's). Gitea only: Forgejo
+                      has no such setting, and setting it there leaves Ready False.
+                    enum:
+                    - all
+                    - repo
+                    - owner
+                    type: string
+                type: object
+                x-kubernetes-validations:
+                - message: pull request settings need hasPullRequests
+                  rule: '!has(self.hasPullRequests) || self.hasPullRequests || !(has(self.allowMergeCommits)
+                    || has(self.allowRebase) || has(self.allowRebaseExplicit) || has(self.allowSquashMerge)
+                    || has(self.allowFastForwardOnlyMerge) || has(self.allowManualMerge)
+                    || has(self.autodetectManualMerge) || has(self.allowRebaseUpdate)
+                    || has(self.defaultMergeStyle) || has(self.defaultUpdateStyle)
+                    || has(self.defaultDeleteBranchAfterMerge) || has(self.defaultAllowMaintainerEdit)
+                    || has(self.ignoreWhitespaceConflicts))'
+                - message: projectsMode needs hasProjects
+                  rule: '!has(self.hasProjects) || self.hasProjects || !has(self.projectsMode)'
+                - message: defaultMergeStyle must be a merge style the settings allow
+                  rule: '!has(self.defaultMergeStyle) || !((self.defaultMergeStyle
+                    == ''merge'' && has(self.allowMergeCommits) && !self.allowMergeCommits)
+                    || (self.defaultMergeStyle == ''rebase'' && has(self.allowRebase)
+                    && !self.allowRebase) || (self.defaultMergeStyle == ''rebase-merge''
+                    && has(self.allowRebaseExplicit) && !self.allowRebaseExplicit)
+                    || (self.defaultMergeStyle == ''squash'' && has(self.allowSquashMerge)
+                    && !self.allowSquashMerge) || (self.defaultMergeStyle == ''fast-forward-only''
+                    && has(self.allowFastForwardOnlyMerge) && !self.allowFastForwardOnlyMerge)
+                    || (self.defaultMergeStyle == ''manually-merged'' && has(self.allowManualMerge)
+                    && !self.allowManualMerge))'
+                - message: defaultUpdateStyle rebase needs allowRebaseUpdate
+                  rule: '!has(self.defaultUpdateStyle) || self.defaultUpdateStyle
+                    != ''rebase'' || !has(self.allowRebaseUpdate) || self.allowRebaseUpdate'
+              teams:
+                description: |-
+                  teams of the owning org given access to the repository, each with
+                  the permission and units the Org gives it. The operator adds the teams the
+                  repository doesn't have and removes the ones it added once the spec
+                  drops them; teams the forge gave access otherwise, such as ones with
+                  includeAllRepos, are left alone. A team that doesn't exist yet
+                  leaves Ready False with reason TeamNotFound until the Org creates
+                  it. Needs org.
+                items:
+                  maxLength: 255
+                  minLength: 1
+                  type: string
+                maxItems: 64
+                type: array
+                x-kubernetes-list-type: set
               template:
                 description: template makes the repository a template.
                 type: boolean
@@ -599,6 +874,13 @@ spec:
                 - url
                 x-kubernetes-list-type: map
             type: object
+            x-kubernetes-validations:
+            - message: teams need an org to own the repository
+              rule: '!has(self.teams) || size(self.teams) == 0 || has(self.org)'
+            - message: branch protection teams need an org to own the repository
+              rule: '!has(self.user) || !has(self.branchProtections) || self.branchProtections.all(b,
+                !has(b.pushAllowlistTeams) && !has(b.mergeAllowlistTeams) && !has(b.approvalsAllowlistTeams)
+                && !has(b.forcePushAllowlistTeams) && !has(b.bypassAllowlistTeams))'
           status:
             description: status is the observed state of the Repo.
             properties:
@@ -709,7 +991,7 @@ spec:
               managed:
                 description: |-
                   managed records the topics, collaborators, branch protections,
-                  deploy keys, webhooks and labels the operator created.
+                  deploy keys, webhooks, labels and teams the operator created.
                 properties:
                   branchProtections:
                     description: branchProtections are the rules the operator created.
@@ -744,6 +1026,14 @@ spec:
                     maxItems: 256
                     type: array
                     x-kubernetes-list-type: set
+                  teams:
+                    description: teams the operator gave access to the repository.
+                    items:
+                      maxLength: 255
+                      type: string
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-type: set
                   topics:
                     description: topics the operator set.
                     items:
@@ -752,6 +1042,13 @@ spec:
                     maxItems: 25
                     type: array
                     x-kubernetes-list-type: set
+                  unreportedSettings:
+                    description: |-
+                      unreportedSettings is a hash of the settings the forge accepts but
+                      doesn't report back, such as Forgejo's allowManualMerge, as last
+                      sent; they are sent again when it changes.
+                    maxLength: 64
+                    type: string
                   webhooks:
                     description: webhooks the operator created.
                     items:

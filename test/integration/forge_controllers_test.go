@@ -46,6 +46,7 @@ const (
 	userName     = "alice"
 	orgName      = "acme"
 	teamName     = "developers"
+	permWrite    = "write"
 	sshKey       = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPOkJWuXVmXz4oYyZ7sTqRDYAD8f7S6v9uEYCV0MGkdm it@example.com"
 )
 
@@ -205,7 +206,7 @@ var _ = Describe("Forge controllers", func() {
 							Description: "integration test org",
 							Teams: []hyperv1.Team{{
 								Name:       teamName,
-								Permission: "write",
+								Permission: permWrite,
 								Units:      []string{"repo.code", "repo.issues"},
 								Members:    []string{userName},
 							}},

@@ -8,10 +8,19 @@ metadata:
 spec:
   private: true
   topics: [infra, terraform]
+  settings:
+    hasWiki: false
+    allowMergeCommits: false
+    allowSquashMerge: true
+    defaultMergeStyle: squash
+    defaultDeleteBranchAfterMerge: true
   branchProtections:
   - rule: main
     requiredApprovals: 1
     dismissStaleApprovals: true
+    blockOnOfficialReviewRequests: true
+  # teams of the org, given access to this repository:
+  # teams: [deployers]
   labels:
   - name: bug
     color: "#ee0701"
