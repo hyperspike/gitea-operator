@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/img/logo-dark.svg">
+    <img src="docs/img/logo.svg" alt="gitea-operator logo: an anvil and a lightning bolt in a purple heptagon" width="160">
+  </picture>
+</p>
+
 # gitea-operator
 
 A Kubernetes operator that deploys and manages [Gitea](https://github.com/go-gitea/gitea)
@@ -138,3 +145,6 @@ distributed under the License is distributed on an "AS IS" BASIS,
 WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
+
+The project logo (`docs/img/logo*`) is part of this repository and is
+covered by the same license.
