@@ -30,6 +30,18 @@ spec:
       name: Rootless
       priority: 1
       type: boolean
+    - jsonPath: .spec.mode
+      name: Mode
+      priority: 1
+      type: string
+    - jsonPath: .status.queuedJobs
+      name: Queued
+      priority: 1
+      type: integer
+    - jsonPath: .status.activeRunners
+      name: Active
+      priority: 1
+      type: integer
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
@@ -61,6 +73,45 @@ spec:
           spec:
             description: spec is the desired state of the Runner.
             properties:
+              autoscaling:
+                description: autoscaling tunes Ephemeral runners.
+                properties:
+                  idleTimeoutMinutes:
+                    description: |-
+                      idleTimeoutMinutes is how long a runner pod may wait without a job
+                      before the operator removes it, when the queue no longer needs it.
+                      Defaults to 5.
+                    format: int32
+                    maximum: 1440
+                    minimum: 1
+                    type: integer
+                  maxRunners:
+                    description: |-
+                      maxRunners caps the runner pods the Runner has at once, busy or not.
+                      Defaults to 10.
+                    format: int32
+                    maximum: 1000
+                    minimum: 1
+                    type: integer
+                  minIdle:
+                    description: |-
+                      minIdle keeps this many runners registered and waiting for a job,
+                      so a job starts without waiting for a pod. Gitea only: a Forgejo
+                      runner is started for one job, which must be queued first. Defaults
+                      to 0.
+                    format: int32
+                    maximum: 100
+                    minimum: 0
+                    type: integer
+                  pollIntervalSeconds:
+                    description: |-
+                      pollIntervalSeconds is how often the operator reads the forge's job
+                      queue. Defaults to 20.
+                    format: int32
+                    maximum: 600
+                    minimum: 5
+                    type: integer
+                type: object
               config:
                 description: config sets gitea-runner's config.yaml. A change rolls
                   the runner pods.
@@ -303,6 +354,18 @@ spec:
                 maxItems: 64
                 type: array
                 x-kubernetes-list-type: set
+              mode:
+                description: |-
+                  mode is how runners are run. Persistent, the default, keeps replicas
+                  long-lived runners in a StatefulSet, each with its own volume.
+                  Ephemeral starts a pod for each queued job that one of the Runner's
+                  labels matches, which runs that one job and exits: the operator polls
+                  the forge's job queue, and replicas and storage aren't used. It needs
+                  Gitea 1.25+ or Forgejo 15+, and on Forgejo isn't rootless.
+                enum:
+                - Persistent
+                - Ephemeral
+                type: string
               org:
                 description: |-
                   org to register the runners in, on the org's Gitea. Exactly one of
@@ -402,7 +465,9 @@ spec:
                 type: object
               replicas:
                 default: 1
-                description: replicas is the number of runners. Defaults to 1.
+                description: |-
+                  replicas is the number of runners. Defaults to 1. Not read with mode
+                  Ephemeral.
                 format: int32
                 minimum: 0
                 type: integer
@@ -506,14 +571,32 @@ spec:
               rule: '(has(self.org) ? 1 : 0) + (has(self.instance) && ((has(self.instance.name)
                 && size(self.instance.name) > 0) || has(self.instance.connection))
                 ? 1 : 0) + (has(self.remote) ? 1 : 0) == 1'
+            - message: 'Ephemeral runners need the forge''s API: use org or instance,
+                not remote'
+              rule: '!has(self.mode) || self.mode != ''Ephemeral'' || !has(self.remote)'
+            - message: Ephemeral runners need labels, to match queued jobs to them
+              rule: '!has(self.mode) || self.mode != ''Ephemeral'' || (has(self.labels)
+                && size(self.labels) > 0)'
+            - message: autoscaling needs mode Ephemeral
+              rule: '!has(self.autoscaling) || (has(self.mode) && self.mode == ''Ephemeral'')'
           status:
             description: status is the observed state of the Runner.
             properties:
+              activeRunners:
+                description: |-
+                  activeRunners is, for an Ephemeral Runner, the number of its runner
+                  pods running a job.
+                format: int32
+                type: integer
               conditions:
                 description: |-
-                  conditions report the runner's state. "Ready" is True once its registration token, ServiceAccount and StatefulSet are in place,
+                  conditions report the runner's state. "Ready" is True once its
+                  registration token, ServiceAccount and StatefulSet, or for an
+                  Ephemeral Runner its runner pods, are in place,
                   and False, with a reason, while it waits for its Gitea instance or
-                  the last attempt failed.
+                  the last attempt failed. For an Ephemeral Runner, "JobsUnmatched" is
+                  True while queued jobs in its org or instance match no Ephemeral
+                  Runner's labels there.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -572,12 +655,25 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              idleRunners:
+                description: |-
+                  idleRunners is, for an Ephemeral Runner, the number of its runner
+                  pods starting or waiting for a job.
+                format: int32
+                type: integer
               provisioned:
                 description: |-
                   provisioned is true once the runner StatefulSet has been created.
                   It is deprecated in favour of the Ready condition: it is still set,
                   and will be removed in a later release.
                 type: boolean
+              queuedJobs:
+                description: |-
+                  queuedJobs is, for an Ephemeral Runner, the number of the forge's
+                  queued jobs assigned to it: each queued job goes to the Runner with
+                  the fewest labels that match it.
+                format: int32
+                type: integer
               tls:
                 description: tls is true when the runners connect to their forge over
                   TLS.

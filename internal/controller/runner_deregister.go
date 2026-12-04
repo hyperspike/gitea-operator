@@ -125,6 +125,20 @@ func (r *RunnerReconciler) removeRegistrations(ctx context.Context, runner *hype
 		log.FromContext(ctx).Info("can't reach the runner's forge; leaving its registrations", "error", err)
 		return
 	}
+	if ephemeral(runner) {
+		// The pods go with the Runner and finish their jobs, after which
+		// the forge removes their runners; the offline ones go now.
+		f, err := detectForge(m.h)
+		if err == nil {
+			err = removeEphemeralRegistrations(m, f, runner, func(string) bool { return false })
+		}
+		if err != nil {
+			r.Recorder.Eventf(runner, nil, corev1.EventTypeWarning, "RunnersNotRemoved", "Delete",
+				"remove the offline runners named %s<id>.%s in the settings of %s: %v",
+				ephemeralPodPrefix(runner), runner.Namespace, m.scope, err)
+		}
+		return
+	}
 	n, err := pruneRunners(m.h, m.scope, runner, 0, false)
 	switch {
 	case err != nil:

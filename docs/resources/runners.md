@@ -115,6 +115,75 @@ The runner pods are labelled `hyperspike.io/role: runner`, which the
 instance's [NetworkPolicies](../gitea/security.md#networkpolicies) let
 through.
 
+## Ephemeral runners
+
+With `mode: Ephemeral`, the operator follows the forge's job queue instead
+of keeping `replicas` runners: it starts a pod for each queued job the
+`Runner`'s labels match, the pod's runner takes one job and exits, and the
+forge removes its registration. No job ever shares a runner, or its Docker
+daemon, with another, and nothing runs while the queue is empty.
+
+```yaml
+apiVersion: hyperspike.io/v1
+kind: Runner
+metadata:
+  name: platform-burst
+  namespace: ci
+spec:
+  org:
+    name: platform
+  mode: Ephemeral
+  labels:                      # required: queued jobs are matched on them
+  - ubuntu-latest:docker://node:20-bookworm
+  autoscaling:
+    maxRunners: 20             # pods at once, busy or not; default 10
+    minIdle: 1                 # Gitea only: pods waiting for a job; default 0
+    pollIntervalSeconds: 20    # how often the queue is read; default 20
+    idleTimeoutMinutes: 5      # an unneeded pod waits this long; default 5
+```
+
+It needs the forge's API, so `org` or `instance` (including an
+[external](external.md) connection), not `remote`, and Gitea 1.25+ or
+Forgejo 15+; an older forge sets `Ready` False with
+`EphemeralUnsupported`.
+
+- **Gitea.** Pods run gitea-runner registered with `--ephemeral`, with the
+  registration token the operator keeps, which every pod holds. Any pod
+  can take any job its labels match. `minIdle` keeps pods registered and
+  waiting, so a job doesn't wait for a pod to start.
+- **Forgejo.** For each queued job the operator creates an ephemeral
+  runner over Forgejo's API and starts a forgejo-runner pod with that
+  runner's own credentials, in a Secret the pod owns, that takes exactly
+  that job (`one-job --handle`). Pods hold no registration token, and
+  `minIdle` doesn't apply, since a pod is started for a job. forgejo-runner
+  has no rootless image, so `rootless` isn't supported
+  (`RootlessUnsupported`); `config` is written for forgejo-runner.
+
+Several Ephemeral `Runner`s on the same org or instance share its queue:
+each queued job goes to the one whose labels match it with the fewest
+labels, then the first by namespace and name, so they don't each start a
+pod for it. `status.queuedJobs` is the Runner's share, `activeRunners` and
+`idleRunners` count its pods, and the `JobsUnmatched` condition is True,
+with a Warning event, while queued jobs match no Ephemeral `Runner`'s
+labels. The operator exports the same as the metrics
+`gitea_operator_runner_queued_jobs` and `gitea_operator_runner_pods`.
+Instance-wide and org `Runner`s don't share a queue, so both may start a
+pod for an org's job; the one left without a job is removed after
+`idleTimeoutMinutes`.
+
+Pods that finish are deleted. A pod the queue no longer needs, waiting
+longer than `idleTimeoutMinutes`, is deleted with its registration; one
+that took a job meanwhile finishes it first ([Stopping
+runners](#stopping-runners)). Registrations left by pods that are gone,
+such as one killed mid-job, are removed once offline. The queue is read
+every `pollIntervalSeconds`, which is how long a job may wait for its pod
+to be created; the pod then has to start, and every job pulls its images
+into an empty Docker daemon. A registry mirror (dockerd
+`--registry-mirror`) and an external `actions/cache` server cut that.
+
+Switching a `Runner` to Ephemeral deletes its StatefulSet and volumes;
+switching back deletes its ephemeral pods, which finish their jobs.
+
 ## Stopping runners
 
 A runner pod stops when `replicas` is scaled down, when a change rolls the

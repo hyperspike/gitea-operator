@@ -96,6 +96,12 @@ func (r *RunnerReconciler) reconcileRunner(ctx context.Context, runner *hyperv1.
 	t := managedTarget(runner, m)
 	runner.Status.TLS = strings.HasPrefix(t.url, "https://")
 	runner.Status.URL = t.url
+	if ephemeral(runner) {
+		return r.reconcileEphemeral(ctx, runner, m, t)
+	}
+	if err := r.deleteEphemeralPods(ctx, runner); err != nil {
+		return ctrl.Result{}, err
+	}
 	err = r.upsertRunner(ctx, runner, m, t)
 	if err == nil {
 		runner.Status.Provisioned = true
@@ -136,7 +142,9 @@ func (r *RunnerReconciler) upsertRunner(ctx context.Context, runner *hyperv1.Run
 		return fmt.Errorf("service account: %w", err)
 	}
 	if m != nil {
-		if err := r.upsertRunnerSecret(ctx, runner, m); err != nil {
+		if err := r.upsertRunnerSecret(ctx, runner, m, func() (bool, error) {
+			return r.runnersRegistering(ctx, runner)
+		}); err != nil {
 			return fmt.Errorf("registration token: %w", err)
 		}
 		if len(m.h.CA) > 0 {
@@ -148,7 +156,7 @@ func (r *RunnerReconciler) upsertRunner(ctx context.Context, runner *hyperv1.Run
 	if err := r.upsertRunnerSubID(ctx, runner); err != nil {
 		return fmt.Errorf("subordinate ID ConfigMap: %w", err)
 	}
-	if err := r.upsertRunnerConfig(ctx, runner); err != nil {
+	if err := r.upsertRunnerConfig(ctx, runner, false); err != nil {
 		return fmt.Errorf("config ConfigMap: %w", err)
 	}
 	if err := r.upsertRunnerSts(ctx, runner, t); err != nil {
@@ -275,7 +283,10 @@ func (r *RunnerReconciler) upsertRunnerSA(ctx context.Context, runner *hyperv1.R
 // one stored here; so the token is fetched again whenever runners are about
 // to register (the StatefulSet is created or scaled up), or the Runner
 // moved to another org or instance.
-func (r *RunnerReconciler) upsertRunnerSecret(ctx context.Context, runner *hyperv1.Runner, m *managedRunner) error {
+// registering reports whether runners are about to register with the
+// token, so the forge's current one is fetched again.
+func (r *RunnerReconciler) upsertRunnerSecret(ctx context.Context, runner *hyperv1.Runner, m *managedRunner,
+	registering func() (bool, error)) error {
 	scope := m.scope.key(m.h.URL())
 	secret := &corev1.Secret{}
 	err := r.Get(ctx, types.NamespacedName{Name: runner.Name, Namespace: runner.Namespace}, secret)
@@ -284,7 +295,7 @@ func (r *RunnerReconciler) upsertRunnerSecret(ctx context.Context, runner *hyper
 	}
 	exists := err == nil
 	if exists && secret.Annotations[runnerScopeAnnotation] == scope && len(secret.Data[runnerTokenKey]) > 0 {
-		registering, err := r.runnersRegistering(ctx, runner)
+		registering, err := registering()
 		if err != nil || !registering {
 			return err
 		}
@@ -644,7 +655,7 @@ func (r *RunnerReconciler) upsertRunnerSts(ctx context.Context, runner *hyperv1.
 	logger := log.FromContext(ctx)
 
 	sts := runnerStatefulSet(runner, t)
-	if err := applyRunnerConfig(runner, &sts.Spec.Template); err != nil {
+	if err := applyRunnerConfig(runner, &sts.Spec.Template, false); err != nil {
 		return err
 	}
 	applyRunnerCA(t, &sts.Spec.Template)
