@@ -18,8 +18,10 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -158,6 +160,32 @@ func ephemeralPodPrefix(runner *hyperv1.Runner) string {
 	return runner.Name + "-e-"
 }
 
+// ephemeralPodName is a new name for one of the Runner's pods: the prefix
+// and five characters from rand's alphabet. The operator names the pods
+// rather than using generateName, which truncates long prefixes, so that
+// ephemeralRegistration recognises every one.
+func ephemeralPodName(runner *hyperv1.Runner) string {
+	return ephemeralPodPrefix(runner) + rand.String(ephemeralIDLength)
+}
+
+const ephemeralIDLength = 5
+
+// ephemeralID matches the part of a pod name ephemeralPodName chose.
+var ephemeralID = regexp.MustCompile(`^[bcdfghjklmnpqrstvwxz2456789]{5}$`)
+
+// ephemeralRegistration reports whether name is the registration of one
+// of the Runner's ephemeral pods. The prefix alone would also claim the
+// runners of another Runner whose name starts with it, such as the
+// StatefulSet of a Runner named <runner>-e.
+func ephemeralRegistration(runner *hyperv1.Runner, name string) bool {
+	rest, ok := strings.CutPrefix(name, ephemeralPodPrefix(runner))
+	if !ok {
+		return false
+	}
+	id, ok := strings.CutSuffix(rest, "."+runner.Namespace)
+	return ok && ephemeralID.MatchString(id)
+}
+
 // runnerPodState is what the queue says about a runner pod.
 type runnerPodState struct {
 	pod  *corev1.Pod
@@ -192,7 +220,7 @@ func (r *RunnerReconciler) reconcileEphemeral(ctx context.Context, runner *hyper
 	case !f.ephemeral && f.forgejo:
 		return notReady("EphemeralUnsupported", fmt.Sprintf("Ephemeral runners need Forgejo 15 or later; the forge is %s", f.version))
 	case !f.ephemeral:
-		return notReady("EphemeralUnsupported", fmt.Sprintf("Ephemeral runners need Gitea 1.25 or later; the forge is %s", f.version))
+		return notReady("EphemeralUnsupported", fmt.Sprintf("Ephemeral runners need Gitea 1.26.2 or later; the forge is %s", f.version))
 	case f.forgejo && runner.Spec.Rootless:
 		return notReady("RootlessUnsupported", "Ephemeral runners on Forgejo run forgejo-runner, which has no rootless image")
 	}
@@ -208,20 +236,17 @@ func (r *RunnerReconciler) reconcileEphemeral(ctx context.Context, runner *hyper
 	if err != nil {
 		return fail(err)
 	}
-	// Set before any pod is started: it also marks the Runner as one that
-	// may have ephemeral pods, for deleteEphemeralPods.
 	r.markJobsUnmatched(runner, m, unmatched)
 	states, err := r.ephemeralPods(ctx, runner, q, f)
 	if err != nil {
 		return fail(err)
 	}
 
-	created, err := r.scaleUpEphemeral(ctx, runner, m, t, f, settings, mine, states)
-	if err != nil {
-		return fail(err)
-	}
+	// A failed start still counts the pods started before it, and reaps:
+	// the error is returned once the status reflects them.
+	created, scaleErr := r.scaleUpEphemeral(ctx, runner, m, t, f, settings, mine, states)
 	if err := r.reapEphemeral(ctx, runner, m, f, settings, mine, states); err != nil {
-		return fail(err)
+		return fail(errors.Join(scaleErr, err))
 	}
 	if err := r.pruneEphemeralRegistrations(ctx, runner, m, f, q); err != nil {
 		log.FromContext(ctx).Error(err, "removing registrations of runner pods that are gone")
@@ -245,6 +270,9 @@ func (r *RunnerReconciler) reconcileEphemeral(ctx context.Context, runner *hyper
 	runnerPods.WithLabelValues(runner.Namespace, runner.Name, "active").Set(float64(active))
 	runnerPods.WithLabelValues(runner.Namespace, runner.Name, "idle").Set(float64(idle))
 	runner.Status.Provisioned = true
+	if scaleErr != nil {
+		return fail(scaleErr)
+	}
 	markCondition(runner, &runner.Status.Conditions, conditionReady, metav1.ConditionTrue, reasonSynced,
 		fmt.Sprintf("following the job queue of %s", m.scope))
 	return requeue, nil
@@ -375,9 +403,10 @@ func (r *RunnerReconciler) scaleUpEphemeral(ctx context.Context, runner *hyperv1
 		return created, nil
 	}
 
+	// A pod being deleted takes no new job.
 	unassigned := 0
 	for _, s := range states {
-		if !s.busy {
+		if !s.busy && s.pod.DeletionTimestamp.IsZero() {
 			unassigned++
 		}
 	}
@@ -390,7 +419,7 @@ func (r *RunnerReconciler) scaleUpEphemeral(ctx context.Context, runner *hyperv1
 		return 0, fmt.Errorf("registration token: %w", err)
 	}
 	for range want {
-		pod, err := ephemeralGiteaPod(runner, t)
+		pod, err := ephemeralGiteaPod(runner, t, ephemeralPodName(runner))
 		if err != nil {
 			return created, err
 		}
@@ -416,32 +445,42 @@ func (r *RunnerReconciler) createRunnerPod(ctx context.Context, runner *hyperv1.
 // pod that takes it, with the runner's token in a Secret the pod owns.
 func (r *RunnerReconciler) startForgejoRunner(ctx context.Context, runner *hyperv1.Runner, m *managedRunner,
 	t runnerTarget, job queuedJob) error {
-	name := ephemeralPodPrefix(runner) + rand.String(5)
+	name := ephemeralPodName(runner)
 	creds, err := createForgejoRunner(m.h, m.scope, ephemeralRegistrationName(name, runner.Namespace))
 	if err != nil {
 		return err
+	}
+	removeRunner := func(what string) {
+		if derr := deleteForgeRunner(m.h, m.scope, creds.ID); derr != nil {
+			log.FromContext(ctx).Error(derr, what, "runner", creds.ID)
+		}
 	}
 	pod, err := ephemeralForgejoPod(runner, t, name, job.handle, creds)
 	if err == nil {
 		err = r.createRunnerPod(ctx, runner, pod)
 	}
 	if err != nil {
-		if derr := deleteForgeRunner(m.h, m.scope, creds.ID); derr != nil {
-			log.FromContext(ctx).Error(derr, "removing the runner of a pod that wasn't created", "runner", creds.ID)
-		}
+		removeRunner("removing the runner of a pod that wasn't created")
 		return err
 	}
-	// The pod waits for its token Secret, which goes with the pod.
+	// The pod waits for its token Secret, which goes with the pod. Without
+	// it the pod would never start, and, bound to a job still queued,
+	// never be reaped: it goes, and the job gets a new pod next poll.
 	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: runnerTokenSecretName(name), Namespace: runner.Namespace,
 			Labels: labels(runner.Name)},
 		Type:       corev1.SecretTypeOpaque,
 		StringData: map[string]string{runnerTokenKey: creds.Token},
 	}
-	if err := controllerutil.SetOwnerReference(pod, secret, r.Scheme); err != nil {
-		return err
+	err = controllerutil.SetOwnerReference(pod, secret, r.Scheme)
+	if err == nil {
+		err = r.Create(ctx, secret)
 	}
-	if err := r.Create(ctx, secret); err != nil {
+	if err != nil {
+		if derr := client.IgnoreNotFound(r.Delete(ctx, pod)); derr != nil {
+			log.FromContext(ctx).Error(derr, "removing a runner pod without its token", "pod", name)
+		}
+		removeRunner("removing the runner of a pod without its token")
 		return fmt.Errorf("runner token Secret: %w", err)
 	}
 	return nil
@@ -501,7 +540,8 @@ func (r *RunnerReconciler) reapEphemeral(ctx context.Context, runner *hyperv1.Ru
 
 // pruneEphemeralRegistrations removes the Runner's registrations whose pod
 // is gone: a pod deleted before it took a job, or killed during one,
-// leaves its runner listed offline. Runners that are busy are left.
+// leaves its runner listed offline, as do the StatefulSet's pods of a
+// Runner that was Persistent. Runners that are busy are left.
 func (r *RunnerReconciler) pruneEphemeralRegistrations(ctx context.Context, runner *hyperv1.Runner,
 	m *managedRunner, f forgeInfo, q *forgeQueue) error {
 	pods := &corev1.PodList{}
@@ -518,17 +558,18 @@ func (r *RunnerReconciler) pruneEphemeralRegistrations(ctx context.Context, runn
 }
 
 // removeEphemeralRegistrations deletes the offline registrations of the
-// Runner's ephemeral pods for which keep is false.
+// Runner's pods, ephemeral or left by its StatefulSet, for which keep is
+// false.
 func removeEphemeralRegistrations(m *managedRunner, f forgeInfo, runner *hyperv1.Runner, keep func(string) bool) error {
 	registered, err := listForgeRunners(m.h, m.scope, f)
 	if err != nil {
 		return err
 	}
-	prefix, suffix := ephemeralPodPrefix(runner), "."+runner.Namespace
 	var errs []error
 	for _, fr := range registered {
-		if !strings.HasPrefix(fr.Name, prefix) || !strings.HasSuffix(fr.Name, suffix) ||
-			fr.Status != offlineStatus || keep(fr.Name) {
+		_, persistent := runnerOrdinal(runner, m.scope, fr.Name)
+		owned := persistent || ephemeralRegistration(runner, fr.Name)
+		if !owned || fr.Status != offlineStatus || keep(fr.Name) {
 			continue
 		}
 		if err := deleteForgeRunner(m.h, m.scope, fr.ID); err != nil {
@@ -558,13 +599,10 @@ func (r *RunnerReconciler) markJobsUnmatched(runner *hyperv1.Runner, m *managedR
 }
 
 // deleteEphemeralPods removes the pods of a Runner that is no longer
-// Ephemeral; they finish their jobs first.
+// Ephemeral; they finish their jobs first. They are always listed, not
+// only when the status says the Runner was Ephemeral: a status write that
+// failed would leave them taking jobs.
 func (r *RunnerReconciler) deleteEphemeralPods(ctx context.Context, runner *hyperv1.Runner) error {
-	// Ephemeral Runners always report JobsUnmatched; a Runner without it
-	// was never Ephemeral, and its pods needn't be listed.
-	if meta.FindStatusCondition(runner.Status.Conditions, conditionJobsUnmatched) == nil {
-		return nil
-	}
 	pods := &corev1.PodList{}
 	if err := r.List(ctx, pods, client.InNamespace(runner.Namespace), ephemeralPodSelector(runner)); err != nil {
 		return err
@@ -577,13 +615,19 @@ func (r *RunnerReconciler) deleteEphemeralPods(ctx context.Context, runner *hype
 			}
 		}
 	}
+	forgetRunnerMetrics(runner)
+	runner.Status.QueuedJobs, runner.Status.ActiveRunners, runner.Status.IdleRunners = 0, 0, 0
+	meta.RemoveStatusCondition(&runner.Status.Conditions, conditionJobsUnmatched)
+	return nil
+}
+
+// forgetRunnerMetrics drops a Runner's series, once it is no longer
+// Ephemeral or is deleted.
+func forgetRunnerMetrics(runner *hyperv1.Runner) {
 	for _, s := range []string{"active", "idle"} {
 		runnerPods.DeleteLabelValues(runner.Namespace, runner.Name, s)
 	}
 	runnerQueuedJobs.DeleteLabelValues(runner.Namespace, runner.Name)
-	runner.Status.QueuedJobs, runner.Status.ActiveRunners, runner.Status.IdleRunners = 0, 0, 0
-	meta.RemoveStatusCondition(&runner.Status.Conditions, conditionJobsUnmatched)
-	return nil
 }
 
 // ephemeralTemplate renders an ephemeral runner pod from the Persistent
@@ -606,7 +650,7 @@ func ephemeralTemplate(runner *hyperv1.Runner, t runnerTarget, forgejo bool) (*c
 // ephemeralGiteaPod is a gitea-runner pod that registers as ephemeral:
 // Gitea gives it one job and removes it when the job is done, and the
 // runner exits.
-func ephemeralGiteaPod(runner *hyperv1.Runner, t runnerTarget) (*corev1.Pod, error) {
+func ephemeralGiteaPod(runner *hyperv1.Runner, t runnerTarget, name string) (*corev1.Pod, error) {
 	tmpl, err := ephemeralTemplate(runner, t, false)
 	if err != nil {
 		return nil, err
@@ -615,10 +659,10 @@ func ephemeralGiteaPod(runner *hyperv1.Runner, t runnerTarget) (*corev1.Pod, err
 	c.Env = append(c.Env, corev1.EnvVar{Name: "GITEA_RUNNER_EPHEMERAL", Value: "1"})
 	return &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
-			GenerateName: ephemeralPodPrefix(runner),
-			Namespace:    runner.Namespace,
-			Labels:       tmpl.Labels,
-			Annotations:  tmpl.Annotations,
+			Name:        name,
+			Namespace:   runner.Namespace,
+			Labels:      tmpl.Labels,
+			Annotations: tmpl.Annotations,
 		},
 		Spec: tmpl.Spec,
 	}, nil

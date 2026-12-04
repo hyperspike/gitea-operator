@@ -34,7 +34,7 @@ type RunnerSpec struct {
 	// Ephemeral starts a pod for each queued job that one of the Runner's
 	// labels matches, which runs that one job and exits: the operator polls
 	// the forge's job queue, and replicas and storage aren't used. It needs
-	// Gitea 1.25+ or Forgejo 15+, and on Forgejo isn't rootless.
+	// Gitea 1.26.2+ or Forgejo 15+, and on Forgejo isn't rootless.
 	// +kubebuilder:validation:Enum=Persistent;Ephemeral
 	// +optional
 	Mode RunnerMode `json:"mode,omitempty"`

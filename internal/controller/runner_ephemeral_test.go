@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -82,10 +83,25 @@ var _ = Describe("Runner job queue", func() {
 	})
 
 	It("reads the forge and its version", func() {
-		for v, want := range map[string][2]int{"1.27.3": {1, 27}, "v1.24.0": {1, 24}, "28.4.0": {28, 4},
-			"17.0.2+gitea-1.22.0": {17, 0}, "1.26.0-rc1": {1, 26}} {
-			major, minor := versionParts(v)
-			Expect([2]int{major, minor}).To(Equal(want), v)
+		for v, want := range map[string][3]int{"1.27.3": {1, 27, 3}, "v1.24.0": {1, 24, 0}, "28.4.0": {28, 4, 0},
+			"17.0.2+gitea-1.22.0": {17, 0, 2}, "1.26.0-rc1": {1, 26, 0}, "29": {29, 0, 0}} {
+			major, minor, patch := versionParts(v)
+			Expect([3]int{major, minor, patch}).To(Equal(want), v)
+		}
+	})
+
+	It("claims only the registrations of its own pods", func() {
+		runner := &hyperspikeiov1.Runner{ObjectMeta: metav1.ObjectMeta{Name: "build", Namespace: "ci"}}
+		name := ephemeralPodName(runner)
+		Expect(ephemeralRegistration(runner, ephemeralRegistrationName(name, "ci"))).To(BeTrue(), name)
+		for _, other := range []string{
+			"build-e-bcdfg.other",  // another namespace
+			"build-e-0.ci",         // the StatefulSet of a Runner named build-e
+			"build-e-x-e-bcdfg.ci", // the pods of a Runner named build-e-x
+			"build-e-bcdfgh.ci",
+			"build-0.ci",
+		} {
+			Expect(ephemeralRegistration(runner, other)).To(BeFalse(), other)
 		}
 	})
 
@@ -113,6 +129,8 @@ type fakeForge struct {
 	created  []string
 	deleted  []string
 	requests []string
+	// pageSize caps a page of Gitea's lists, as MAX_RESPONSE_ITEMS does.
+	pageSize int
 }
 
 func newFakeForge(version string) *fakeForge {
@@ -127,6 +145,14 @@ func newFakeForge(version string) *fakeForge {
 			w.WriteHeader(status)
 			_ = json.NewEncoder(w).Encode(body)
 		}
+		page := func(all []map[string]any) []map[string]any {
+			if f.pageSize == 0 {
+				return all
+			}
+			n, _ := strconv.Atoi(r.URL.Query().Get("page"))
+			start := min(max(n-1, 0)*f.pageSize, len(all))
+			return all[start:min(start+f.pageSize, len(all))]
+		}
 		p := r.URL.Path
 		switch {
 		case p == "/api/v1/version":
@@ -138,7 +164,7 @@ func newFakeForge(version string) *fakeForge {
 			if r.URL.Query().Get("status") == "in_progress" {
 				jobs = f.running
 			}
-			write(http.StatusOK, map[string]any{"jobs": jobs, "total_count": len(jobs)})
+			write(http.StatusOK, map[string]any{"jobs": page(jobs), "total_count": len(jobs)})
 		case forgejo && strings.HasSuffix(p, "/actions/runners/jobs"):
 			write(http.StatusOK, append(append([]map[string]any{}, f.queued...), f.running...))
 		case r.Method == http.MethodGet && strings.HasSuffix(p, "/actions/runners"):
@@ -324,9 +350,13 @@ var _ = Describe("Ephemeral Runner", func() {
 			busy["runner_name"] = ephemeralRegistrationName(ps[0].Name, DEFAULT)
 			f.running = []map[string]any{busy}
 			f.runners = []forgeRunner{
-				{ID: 7, Name: ephemeralRegistrationName("eph-e-gone1", DEFAULT), Status: offlineStatus},
+				{ID: 7, Name: ephemeralRegistrationName("eph-e-gzn2x", DEFAULT), Status: offlineStatus},
 				{ID: 8, Name: ephemeralRegistrationName(ps[0].Name, DEFAULT), Status: "online"},
 				{ID: 9, Name: ephemeralRegistrationName("other-e-x", DEFAULT), Status: offlineStatus},
+				// Left by the StatefulSet when the Runner was Persistent.
+				{ID: 10, Name: ephemeralRegistrationName("eph-0", DEFAULT), Status: offlineStatus},
+				// A Persistent Runner named eph-e.
+				{ID: 11, Name: ephemeralRegistrationName("eph-e-0", DEFAULT), Status: offlineStatus},
 			}
 		})
 		done := &ps[1]
@@ -337,7 +367,7 @@ var _ = Describe("Ephemeral Runner", func() {
 		Expect(runner.Status.ActiveRunners).To(BeEquivalentTo(1))
 		Expect(runner.Status.IdleRunners).To(BeEquivalentTo(0))
 		Expect(meta.IsStatusConditionTrue(runner.Status.Conditions, conditionJobsUnmatched)).To(BeFalse())
-		forge.get(func(f *fakeForge) { Expect(f.deleted).To(ConsistOf("7")) })
+		forge.get(func(f *fakeForge) { Expect(f.deleted).To(ConsistOf("7", "10")) })
 
 		// Reaping, with a pod that has waited past idleTimeout.
 		forge.set(func(f *fakeForge) { f.running, f.runners, f.deleted = nil, nil, nil })
@@ -346,6 +376,19 @@ var _ = Describe("Ephemeral Runner", func() {
 		states[0].pod.CreationTimestamp = metav1.NewTime(time.Now().Add(-time.Hour))
 		Expect(reconciler().reapEphemeral(ctx, runner, m, forgeInfo{}, runnerAutoscaling(runner), nil, states)).To(Succeed())
 		Expect(pods()).To(BeEmpty())
+	})
+
+	It("reads every page of Gitea's queue when pages are smaller than asked for", func() {
+		forge = newFakeForge("1.27.3")
+		forge.set(func(f *fakeForge) {
+			f.pageSize = 2
+			f.queued = []map[string]any{forgeJob(1, "", testLabel), forgeJob(2, "", testLabel), forgeJob(3, "", testLabel)}
+		})
+		Expect(k8sClient.Create(ctx, newRunner(nil))).To(Succeed())
+		reconcileOnce()
+		_, runner := reconcileOnce()
+		Expect(runner.Status.QueuedJobs).To(BeEquivalentTo(3))
+		Expect(pods()).To(HaveLen(3))
 	})
 
 	It("keeps minIdle pods waiting on Gitea", func() {
@@ -359,10 +402,56 @@ var _ = Describe("Ephemeral Runner", func() {
 		Expect(runner.Status.IdleRunners).To(BeEquivalentTo(1))
 		reconcileOnce()
 		Expect(pods()).To(HaveLen(1), "the idle pod counts")
+
+		// A pod being deleted takes no job: another replaces it.
+		terminating := pods()[0]
+		terminating.Finalizers = append(terminating.Finalizers, "test.hyperspike.io/hold")
+		Expect(k8sClient.Update(ctx, &terminating)).To(Succeed())
+		Expect(k8sClient.Delete(ctx, &terminating)).To(Succeed())
+		DeferCleanup(func() {
+			p := &corev1.Pod{}
+			if k8sClient.Get(ctx, client.ObjectKeyFromObject(&terminating), p) == nil {
+				p.Finalizers = nil
+				Expect(client.IgnoreNotFound(k8sClient.Update(ctx, p))).To(Succeed())
+			}
+		})
+		reconcileOnce()
+		Expect(pods()).To(ConsistOf(HaveField("Name", Not(Equal(terminating.Name)))))
+
+		// Back to Persistent: the pods go even when the status, whose
+		// write may have failed, doesn't say the Runner was Ephemeral, and
+		// the registrations its pods left are removed.
+		_, runner = reconcileOnce()
+		meta.RemoveStatusCondition(&runner.Status.Conditions, conditionJobsUnmatched)
+		Expect(k8sClient.Status().Update(ctx, runner)).To(Succeed())
+		left := ephemeralRegistrationName(pods()[0].Name, DEFAULT)
+		forge.set(func(f *fakeForge) {
+			f.runners = []forgeRunner{{ID: 12, Name: left, Status: offlineStatus}}
+		})
+		runner.Spec.Mode, runner.Spec.Autoscaling = hyperspikeiov1.RunnerModePersistent, nil
+		Expect(k8sClient.Update(ctx, runner)).To(Succeed())
+		_, runner = reconcileOnce()
+		Expect(pods()).To(BeEmpty())
+		Expect(runner.Status.IdleRunners).To(BeZero())
+		forge.get(func(f *fakeForge) { Expect(f.deleted).To(ContainElement("12")) })
+		cleanup(ctx, &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: DEFAULT}})
+	})
+
+	It("forgets a deleted Runner's metrics", func() {
+		forge = newFakeForge("1.27.3")
+		Expect(k8sClient.Create(ctx, newRunner(nil))).To(Succeed())
+		reconcileOnce()
+		_, runner := reconcileOnce()
+		Expect(k8sClient.Delete(ctx, runner)).To(Succeed())
+		_, err := reconciler().Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(runnerQueuedJobs.DeleteLabelValues(key.Namespace, key.Name)).To(BeFalse())
+		Expect(runnerPods.DeleteLabelValues(key.Namespace, key.Name, "idle")).To(BeFalse())
 	})
 
 	It("reports a Gitea too old for ephemeral runners", func() {
-		forge = newFakeForge("1.24.2")
+		// gitea/runner 6 registers with 1.26.2 and later.
+		forge = newFakeForge("1.26.1")
 		Expect(k8sClient.Create(ctx, newRunner(nil))).To(Succeed())
 		reconcileOnce()
 		_, runner := reconcileOnce()
@@ -412,6 +501,22 @@ var _ = Describe("Ephemeral Runner", func() {
 		forge.get(func(f *fakeForge) { Expect(f.deleted).To(ContainElement("101")) })
 	})
 
+	It("removes a Forgejo pod and its runner when the token Secret can't be created", func() {
+		forge = newFakeForge("17.0.2+gitea-1.22.0")
+		forge.set(func(f *fakeForge) { f.queued = []map[string]any{forgeJob(1, "h-1", testLabel)} })
+		Expect(k8sClient.Create(ctx, newRunner(nil))).To(Succeed())
+		failing := reconciler()
+		failing.Client = failTokenSecrets{k8sClient}
+		_, err := failing.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		Expect(err).To(MatchError(ContainSubstring("runner token Secret")))
+		Expect(pods()).To(BeEmpty())
+		forge.get(func(f *fakeForge) { Expect(f.deleted).To(ConsistOf("101")) })
+
+		// The next poll starts the job's pod.
+		reconcileOnce()
+		Expect(pods()).To(HaveLen(1))
+	})
+
 	It("refuses rootless Ephemeral runners on Forgejo", func() {
 		forge = newFakeForge("17.0.2+gitea-1.22.0")
 		Expect(k8sClient.Create(ctx, newRunner(func(s *hyperspikeiov1.RunnerSpec) { s.Rootless = true }))).To(Succeed())
@@ -420,3 +525,13 @@ var _ = Describe("Ephemeral Runner", func() {
 		Expect(meta.FindStatusCondition(runner.Status.Conditions, conditionReady).Reason).To(Equal("RootlessUnsupported"))
 	})
 })
+
+// failTokenSecrets fails the creation of runner token Secrets.
+type failTokenSecrets struct{ client.Client }
+
+func (c failTokenSecrets) Create(ctx context.Context, obj client.Object, opts ...client.CreateOption) error {
+	if s, ok := obj.(*corev1.Secret); ok && strings.HasSuffix(s.Name, "-token") {
+		return apierrors.NewServiceUnavailable("injected")
+	}
+	return c.Client.Create(ctx, obj, opts...)
+}

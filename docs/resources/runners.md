@@ -143,7 +143,7 @@ spec:
 ```
 
 It needs the forge's API, so `org` or `instance` (including an
-[external](external.md) connection), not `remote`, and Gitea 1.25+ or
+[external](external.md) connection), not `remote`, and Gitea 1.26.2+ or
 Forgejo 15+; an older forge sets `Ready` False with
 `EphemeralUnsupported`.
 
@@ -182,7 +182,11 @@ into an empty Docker daemon. A registry mirror (dockerd
 `--registry-mirror`) and an external `actions/cache` server cut that.
 
 Switching a `Runner` to Ephemeral deletes its StatefulSet and volumes;
-switching back deletes its ephemeral pods, which finish their jobs.
+switching back deletes its ephemeral pods, which finish their jobs. Either
+way, the registrations the old pods leave are removed once they're
+offline, except on Forgejo after switching back: only an Ephemeral
+`Runner` reads Forgejo's runner list, so remove those in the forge's
+settings.
 
 ## Stopping runners
 

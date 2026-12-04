@@ -33,8 +33,9 @@ import (
 )
 
 // forgeInfo is which forge a managed Runner's runners register with, and
-// whether it can run ephemeral runners: Gitea from 1.25, which lists
-// queued jobs; Forgejo from 15, which creates ephemeral runners over REST.
+// whether it can run ephemeral runners: Gitea from 1.26.2, the oldest the
+// gitea/runner image registers with (1.25 lists queued jobs); Forgejo from
+// 15, which creates ephemeral runners over REST.
 type forgeInfo struct {
 	forgejo   bool
 	version   string
@@ -50,30 +51,30 @@ func detectForge(h *hyperspikeClient.Client) (forgeInfo, error) {
 		return forgeInfo{}, fmt.Errorf("reading the forge's version: %w", err)
 	}
 	f := forgeInfo{forgejo: strings.Contains(v, "+gitea-"), version: v}
-	major, minor := versionParts(v)
+	major, minor, patch := versionParts(v)
 	switch {
 	case f.forgejo:
 		f.ephemeral = major >= 15
 	default:
 		// Gitea numbered its releases 1.x until 1.27, then 28 and on.
-		f.ephemeral = major > 1 || (major == 1 && minor >= 25)
+		f.ephemeral = major > 1 || (major == 1 && (minor > 26 || (minor == 26 && patch >= 2)))
 	}
 	return f, nil
 }
 
-// versionParts parses the major and minor numbers of a version such as
-// "v1.27.3", "28.4.0" or "17.0.2+gitea-1.22.0"; unparsable parts are 0.
-func versionParts(v string) (major, minor int) {
+// versionParts parses the major, minor and patch numbers of a version such
+// as "v1.27.3", "28.4.0" or "17.0.2+gitea-1.22.0"; unparsable parts are 0.
+func versionParts(v string) (major, minor, patch int) {
 	v = strings.TrimPrefix(v, "v")
 	if i := strings.IndexAny(v, "+-"); i >= 0 {
 		v = v[:i]
 	}
 	parts := strings.Split(v, ".")
-	major, _ = strconv.Atoi(parts[0])
-	if len(parts) > 1 {
-		minor, _ = strconv.Atoi(parts[1])
+	nums := make([]int, 3)
+	for i := 0; i < len(parts) && i < len(nums); i++ {
+		nums[i], _ = strconv.Atoi(parts[i])
 	}
-	return major, minor
+	return nums[0], nums[1], nums[2]
 }
 
 // queuedJob is a job waiting for a runner.
@@ -182,18 +183,22 @@ type giteaJob struct {
 // giteaJobsPageSize is the page size for Gitea's jobs list.
 const giteaJobsPageSize = 50
 
+// readGiteaJobs reads every page of the scope's jobs with status. It stops
+// at total_count rather than at a short page, since Gitea caps a page at
+// its MAX_RESPONSE_ITEMS, which may be below the limit asked for.
 func readGiteaJobs(h *hyperspikeClient.Client, scope runnerScope, status string) ([]giteaJob, error) {
 	var jobs []giteaJob
 	for page := 1; ; page++ {
 		var out struct {
-			Jobs []giteaJob `json:"jobs"`
+			Jobs       []giteaJob `json:"jobs"`
+			TotalCount int64      `json:"total_count"`
 		}
 		path := fmt.Sprintf("%s/actions/jobs?status=%s&page=%d&limit=%d", scope.prefix(), status, page, giteaJobsPageSize)
 		if err := getForgeJSON(h, path, &out); err != nil {
 			return nil, err
 		}
 		jobs = append(jobs, out.Jobs...)
-		if len(out.Jobs) < giteaJobsPageSize {
+		if len(out.Jobs) == 0 || int64(len(jobs)) >= out.TotalCount {
 			return jobs, nil
 		}
 	}
@@ -324,13 +329,14 @@ func listForgeRunners(h *hyperspikeClient.Client, scope runnerScope, f forgeInfo
 	var all []forgeRunner
 	for page := 1; ; page++ {
 		var out struct {
-			Runners []forgeRunner `json:"runners"`
+			Runners    []forgeRunner `json:"runners"`
+			TotalCount int64         `json:"total_count"`
 		}
 		if err := getForgeJSON(h, fmt.Sprintf("%s?page=%d&limit=%d", path, page, giteaPageSize), &out); err != nil {
 			return nil, err
 		}
 		all = append(all, out.Runners...)
-		if len(out.Runners) < giteaPageSize {
+		if len(out.Runners) == 0 || int64(len(all)) >= out.TotalCount {
 			return all, nil
 		}
 	}
