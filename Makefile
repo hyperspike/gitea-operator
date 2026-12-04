@@ -123,14 +123,28 @@ cloudscan: cloudscan-dump ## Scan the AWS/GCP resources the operator creates wit
 
 ##@ Build
 
-manager: manifests generate fmt vet ## Build manager binary.
-	$QCGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build $(VV) \
+# The manager is pure Go (CGO_ENABLED=0), so each architecture is a cross
+# compile on the build host. The images only COPY these binaries, which lets
+# buildx assemble a multi-arch image without emulating the target (no QEMU).
+GOARCH ?= amd64
+# ARCHES are the architectures the image is published for.
+ARCHES ?= amd64 arm64
+GO_BUILD = CGO_ENABLED=0 GOOS=linux $(GO) build $(VV) \
 		-trimpath \
 		-ldflags "-X hyperspike.io/gitea-operator/internal/controller.Version=$(VERSION)" \
 		-gcflags all="-trimpath=/src -trimpath=$(PWD)" \
 		-asmflags all="-trimpath=/src -trimpath=$(PWD)" \
-		-installsuffix cgo \
-		-o $@ ./cmd
+		-installsuffix cgo
+
+manager: manifests generate fmt vet ## Build manager binary (linux/$GOARCH, default amd64).
+	$QGOARCH=$(GOARCH) $(GO_BUILD) -o $@ ./cmd
+
+.PHONY: $(addprefix manager-linux-,$(ARCHES))
+$(addprefix manager-linux-,$(ARCHES)): manager-linux-%: manifests generate fmt vet ## Build the image's manager binary for one architecture.
+	$QGOARCH=$* $(GO_BUILD) -o $@ ./cmd
+
+.PHONY: image-binaries
+image-binaries: $(addprefix manager-linux-,$(ARCHES)) ## Build the manager binary for every architecture in ARCHES.
 
 build: manager
 
@@ -138,33 +152,27 @@ build: manager
 run: manifests generate fmt vet ## Run a controller from your host.
 	go run ./cmd
 
-# If you wish to build the manager image targeting other platforms you can use the --platform flag.
-# (i.e. docker build --platform linux/arm64). However, you must enable docker buildKit for it.
-# More info: https://docs.docker.com/develop/develop-images/build_enhancements/
 .PHONY: docker-build
-docker-build: manager ## Build docker image with the manager.
-	$(CONTAINER_TOOL) build -t ${IMG} .
+docker-build: manager-linux-$(GOARCH) ## Build docker image with the manager for linux/$GOARCH.
+	$(CONTAINER_TOOL) build --platform linux/$(GOARCH) -t ${IMG} .
 
 .PHONY: docker-push
 docker-push: ## Push docker image with the manager.
 	$(CONTAINER_TOOL) push ${IMG}
 
-# PLATFORMS defines the target platforms for the manager image be built to provide support to multiple
-# architectures. (i.e. make docker-buildx IMG=myregistry/mypoperator:0.0.1). To use this option you need to:
-# - be able to use docker buildx. More info: https://docs.docker.com/build/buildx/
-# - have enabled BuildKit. More info: https://docs.docker.com/develop/develop-images/build_enhancements/
-# - be able to push the image to your registry (i.e. if you do not set a valid value via IMG=<myregistry/image:<tag>> then the export will fail)
-# To adequately provide solutions that are compatible with multiple platforms, you should consider using this option.
-PLATFORMS ?= linux/arm64,linux/amd64,linux/s390x,linux/ppc64le
+# docker-buildx builds and pushes one image for every architecture in ARCHES
+# (make docker-buildx IMG=myregistry/gitea-operator:0.0.1). The Dockerfile
+# only copies the binaries built above, so no emulation is involved.
+comma := ,
+empty :=
+space := $(empty) $(empty)
+PLATFORMS ?= $(subst $(space),$(comma),$(addprefix linux/,$(ARCHES)))
 .PHONY: docker-buildx
-docker-buildx: ## Build and push docker image for the manager for cross-platform support
-	# copy existing Dockerfile and insert --platform=${BUILDPLATFORM} into Dockerfile.cross, and preserve the original Dockerfile
-	sed -e '1 s/\(^FROM\)/FROM --platform=\$$\{BUILDPLATFORM\}/; t' -e ' 1,// s//FROM --platform=\$$\{BUILDPLATFORM\}/' Dockerfile > Dockerfile.cross
+docker-buildx: image-binaries ## Build and push a multi-arch docker image for the manager.
 	- $(CONTAINER_TOOL) buildx create --name gitea-operator-builder
 	$(CONTAINER_TOOL) buildx use gitea-operator-builder
-	- $(CONTAINER_TOOL) buildx build --push --platform=$(PLATFORMS) --tag ${IMG} -f Dockerfile.cross .
+	- $(CONTAINER_TOOL) buildx build --push --platform=$(PLATFORMS) --tag ${IMG} .
 	- $(CONTAINER_TOOL) buildx rm gitea-operator-builder
-	rm Dockerfile.cross
 
 .PHONY: build-installer
 build-installer: manifests generate kustomize ## Generate dist/install.yaml (no CRDs: the operator applies them).

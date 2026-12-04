@@ -91,6 +91,14 @@ make deploy IMG=<registry>/gitea-operator:<tag>
 # or: make helm-deploy IMG=<registry>/gitea-operator:<tag>
 ```
 
+`make docker-build` builds for `linux/amd64`; `GOARCH=arm64` builds for arm64
+nodes instead. `make docker-buildx IMG=...` pushes one image for every
+architecture in `ARCHES` (`amd64 arm64`), the way releases are built: Go
+cross-compiles a `manager-linux-<arch>` binary per architecture on the host
+and the Dockerfile only copies the one for `TARGETARCH`, so buildx needs no
+QEMU. anvil's Makefile has the same targets, producing
+`manager-<backend>-linux-<arch>`.
+
 `make undeploy` (or `make helm-uninstall`) removes it; the CRDs stay.
 
 ## Contributing

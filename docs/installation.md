@@ -12,6 +12,10 @@
   need the one your instances use.
 - A default StorageClass, preferably one that allows volume expansion so
   [volume sizes](gitea/database.md#volume-sizes) can grow.
+- `linux/amd64` or `linux/arm64` nodes. The operator and
+  [anvil](architecture.md#anvil) images are published for both, as is every
+  image the operator deploys by default (Gitea, Forgejo, the runners,
+  Woodpecker, Postgres and its exporter), so clusters may mix the two.
 
 Optional, for the features that use them:
 

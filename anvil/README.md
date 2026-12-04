@@ -28,7 +28,11 @@ Forgejo at `FORGEJO_VERSION` into `backends/forgejo/.forgejo-src`, which
 `FORGEJO_VERSION`, also re-copy the `replace` lines from Forgejo's `go.mod`.
 
 Build both with `make build`, or one with `make manager-gitea` /
-`make manager-forgejo`.
+`make manager-forgejo` (linux/amd64; set `GOARCH` for another). The images
+are published for `linux/amd64` and `linux/arm64`: `make image-binaries`
+cross-compiles `manager-<backend>-linux-<arch>` for each of `ARCHES`, the
+Dockerfile copies the one for `TARGETARCH`, and `make docker-buildx` pushes
+both backends' multi-arch images without QEMU.
 
 ## Getting Started
 
