@@ -94,9 +94,9 @@ Warning event names the application to delete by hand.
 
 ## Agents
 
-A `WoodpeckerAgent` runs a StatefulSet of agents with the Kubernetes
-backend. Each agent keeps the ID the server gave it in a small volume, so a
-restarted agent is the same agent. The operator grants the agents'
+A `WoodpeckerAgent` runs a StatefulSet of stateless agents with the
+Kubernetes backend: they keep no state, so they have no volume. The
+operator grants the agents'
 ServiceAccount a Role in the pipeline namespace to manage pods, their logs,
 Services, PersistentVolumeClaims and Secrets; the operator holds the same
 rights so it can grant them. A change to the agent secret or token rolls
@@ -127,8 +127,31 @@ labels:
   cluster: east
 ```
 
-Scaling down or deleting agents leaves them listed, offline, in the
-server's admin settings.
+An agent that registered with the shared agent secret removes itself from
+the server when it stops cleanly, as on a scale-down or roll, and a
+restarted one registers again. An agent killed outright, for example by
+the OOM killer or with its node, stays listed offline in the server's
+admin settings. Agents with their own [agent token](#agents-in-another-cluster)
+are one record each, which the server keeps.
+
+### Stopping agents
+
+On SIGTERM a Woodpecker agent cancels the workflows it is running
+([woodpecker#7652](https://github.com/woodpecker-ci/woodpecker/issues/7652)),
+so a scale-down, a roll of the agents or a node drain cancels whatever
+they were running; Woodpecker doesn't retry it. Run agents on nodes that
+aren't drained during working hours, or roll them when no workflows run.
+
+An agent removes a workflow's step pods, volume and Services when the
+workflow ends, but not when it is killed. Step pods are labelled with the
+agent pod that started them (`hyperspike.io/woodpecker-agent-pod`), and
+once that pod is gone the operator deletes its step pods, the workflow's
+volume, the Secrets Woodpecker made for them and their Services. Volumes
+of your own that steps mount, through the server's `WOODPECKER_VOLUME` or
+a trusted repository's `volumes`, are kept. The server gives a killed
+agent's workflow to another agent once its lease expires, and that run
+reuses the same names, so it can only start once these are gone. Deleting
+the `WoodpeckerAgent` deletes everything its agents started.
 
 ### Agents in another cluster
 
