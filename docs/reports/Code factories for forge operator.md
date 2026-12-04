@@ -83,6 +83,58 @@ Three caveats shape any integration. The **default NetworkPolicy permits public-
 
 The credential consensus is equally clear. The agent sends requests without credentials, and a proxy outside the sandbox attaches them, with default-deny egress making the proxy unavoidable. The IETF credential-broker draft prefers minting a short-lived scoped token ("Model B"). agentgateway argues proxy injection ("Model A") is stronger, and supports RFC 8693 token exchange ([agentgateway](https://agentgateway.dev/blog/2026-07-27-credential-injection-ai-agent-egress-cb4a/)). For forge-operator the answer is both. The forge is the one egress target it controls, so it can mint per-run, repo-scoped forge tokens natively (Model B). LLM keys should go through a gateway such as agentgateway or LiteLLM outside the sandbox namespace (Model A). Two design lessons apply to the CRDs themselves. ToolHive cut its `MCPServer` CRD from about **9,500 lines to 651** by not embedding a full PodTemplateSpec ([PR #2015](https://github.com/stacklok/toolhive/pull/2015)). kagent separates `Agent` from `ModelConfig` ([API ref](https://www.kagent.dev/docs/kagent/resources/api-ref)). The OpenTelemetry GenAI agent conventions are still in "Development" status and moved to a separate repo in June 2026, so any telemetry should pin a version ([dash0](https://www.dash0.com/knowledge/opentelemetry-genai-semantic-conventions-explained)).
 
+## agentgateway is the front door for model and tool traffic
+
+The egress pattern above needs a proxy outside the sandbox that holds the model keys. **agentgateway** is the strongest open-source candidate, and the facts below were checked at its `v1.8.1` tag (1 Dec 2026):
+
+- **Governance and licence.** A Linux Foundation project under Apache-2.0, with about 6.6k stars. It releases roughly monthly (v1.7.0 on 27 Oct 2026, v1.8.0/v1.8.1 on 1 Dec 2026).
+- **Architecture and images.** A Rust data plane plus a Kubernetes controller. Images are `cr.agentgateway.dev/agentgateway` and `cr.agentgateway.dev/controller`, and Helm charts are `agentgateway`, `agentgateway-crds` and `agentgateway-standalone`.
+- **arm64.** `release.yml` builds both `linux/amd64` and `linux/arm64`, which meets this repo's rule that default images publish arm64.
+- **CRDs.** `AgentgatewayBackend`, `AgentgatewayPolicy`, `AgentgatewayModel` and `AgentgatewayParameters` in group `agentgateway.dev`. The policy and model CRDs are still `v1alpha1`, so expect churn.
+- **What it does.** It is a Gateway API implementation (`gatewayClassName: agentgateway`) that proxies LLM, MCP, A2A, HTTP and gRPC traffic. It supports JWT, RBAC and mTLS, and per-call access logs (new in 1.8). RFC 8693 token exchange is in the open-source build; the per-user token store is enterprise.
+- **Not the same as kgateway.** kgateway (`kgateway-dev/kgateway`, v2.5.x) is a separate API and AI gateway. The `agentgateway.dev/docs/kubernetes/2.2.x` paths that searches return don't match agentgateway's own release numbers, so pin to release tags, not documentation paths.
+
+agentgateway does two jobs for forge-operator:
+
+1. **It holds the model credentials.** Agent pods send model requests with no key, and agentgateway, running outside the sandbox namespace, attaches the provider key ("Model A" above). Cilium is what forces the traffic there: the runner's egress policy allows only the forge and the gateway, and the gateway holds the keys. A proxy that agents can route around protects nothing.
+2. **It fronts MCP.** `Gitea.spec.mcp` can be registered behind it, so agents reach forge tools and third-party tools through one policy point with JWT and RBAC.
+
+It does **not** belong in the forge path. The forge is the one destination the operator controls, so forge access stays on the operator-minted, repo-scoped bot tokens ("Model B"), with no gateway hop.
+
+**Integration shape.** The operator should **reference** agentgateway, not deploy it, the same way it uses CNPG, Zalando, Valkey and Prometheus without bundling them:
+
+- **Phase 1:** `Runner.spec.agent.egress` takes the gateway as a Service reference.
+- **Later:** a `modelGatewayRef` can accept a `Gateway` or `HTTPRoute`. The operator would create agentgateway routes only when it detects agentgateway's CRDs. Making them a hard dependency would tie the operator to a `v1alpha1` API.
+
+Gateway access logs record model and tool calls per caller. Joined with the forge audit trail on the bot identity ([audit design](../design/anvil-forgejo-audit.md)), they show the whole chain of agent, model call and push.
+
+## KV-cache-aware routing makes self-hosted models pay for agents
+
+Coding agents are the best case for prefix caching. Every turn resends a large prefix that barely changes: system prompt, tool definitions, `AGENTS.md`, the file tree and the files read so far. Tasks on the same repo and commit share most of it. For self-hosted models, that only pays off if requests reach the model-server pod that already holds the prefix's KV blocks. The routing layer for this exists and has standardised:
+
+- **Gateway API Inference Extension** (`kubernetes-sigs/gateway-api-inference-extension`, Apache-2.0, v1.6.2 on 17 Sep 2026). It defines `InferencePool` (`inference.networking.k8s.io/v1`) and an endpoint picker (EPP) that scores pods. Istio (1.27+), GKE Inference Gateway, NVIDIA Dynamo, kgateway and agentgateway implement it ([k8s blog](https://kubernetes.io/blog/2025/06/05/introducing-gateway-api-inference-extension/); [Istio](https://istio.io/latest/blog/2025/inference-extension-support/); [Dynamo](https://docs.nvidia.com/dynamo/integrations/kubernetes-integrations/gateway-api-inference-extension-gaie)). agentgateway v1.8.1 builds against the v1.6.2 API (`go.mod`, `controller/pkg/agentgateway/utils/inferencepool.go`). Its "custom" LLM provider can target an `InferencePool`, keeping token counting and prompt policies on that path ([agentgateway#1932](https://github.com/agentgateway/agentgateway/pull/1932), merged 3 Jun 2026).
+- **llm-d** (`llm-d/llm-d` v1.0.0 on 20 Oct 2026; `llm-d-inference-scheduler` v1.0.0 on 16 Oct 2026, Apache-2.0) is the EPP with the routing logic. Checked at the scheduler's `v1.0.0` tag:
+  - `prefix-cache-scorer` estimates each pod's cache from past routing decisions by default.
+  - `precise-prefix-cache-producer` builds an index from vLLM's KV-block events over ZMQ; Red Hat says precise mode is expected to become the default ([Red Hat](https://developers.redhat.com/articles/2026/06/11/intelligent-inference-scheduling-llm-d-red-hat-ai)).
+  - `prefix-cache-affinity-filter` keeps requests on the pods that hold the cache, but backs off when their TTFT degrades, which avoids hot-spotting.
+  - `session-affinity-filter` with `strategy: session_id` binds a client-supplied ID (header `x-session-id` by default) to a pod, with a TTL (300s by default).
+  - The repo ships an agentgateway `Gateway` manifest (`config/manifests/gateway/agentgateway/`).
+  - Red Hat's reported TTFT and throughput gains are vendor benchmarks on shared-prefix workloads.
+
+**llm-d already recognises coding agents.** Its `agent-identity` plugin (off by default) reads the session headers coding agents send: `x-claude-code-session-id` (Claude Code), `x-session-affinity` (OpenCode) and `session-id`/`session_id` (Codex), plus any `additionalSessionHeaders`. It stores the result as the `agent-identity` request attribute, which drives flow-control fairness. `session-affinity-filter` can then take that attribute as a fallback source (`sources: [{header: x-session-id}, {attribute: agent-identity}]`), so every turn of one agent session stays on one pod without a custom scorer. The header names come from llm-d's plugin README; we haven't checked them against each agent's own source.
+
+The routing is not forge-operator's to build. The operator should never deploy vLLM, llm-d or `InferencePool`s, which belong to inference platforms with their own operators. What it controls is what makes routing work:
+
+1. **Byte-identical prefixes.** The operator seeds the workflows and picks the runner image, so it can fix the order of the context: system prompt, then tool definitions, then repo context pinned to a commit, then the task. Agent runs on the same repo and commit then share one cached prefix instead of near-misses. The same ordering helps hosted APIs (Anthropic, OpenAI), which cache prompts on the provider's side and can't be routed to.
+2. **Session and repo affinity keys.** Each runner job or `AgentRun` carries a session key (`x-session-id`), so a task's turns stay together, alongside whatever header the agent CLI sends itself. A second key for repo and commit (for example `x-forge-repo: platform/api@abc123`, read through `additionalSessionHeaders` or a fairness header) would group different tasks on one repo. Bot identities are the natural source: agentgateway can derive routing headers from the caller's JWT claims, so agents can't spoof them.
+3. **Cache metrics.** Prefix-cache hit rate per repo and per bot, exposed as Prometheus metrics, makes it visible that an agent is expensive or that a repo's context isn't cacheable.
+
+Still to verify in a spike:
+
+- **Hit rates.** Whether the precise producer's hit rate on real agent traffic justifies its ZMQ and indexing cost over the default estimator.
+- **Repo-level grouping.** Whether it helps or hurts once `prefix-cache-affinity-filter` is already grouping requests by content.
+- **Header names.** Whether each agent CLI really sends the headers llm-d expects.
+
 ## Nine proposals, ordered by value per unit of risk
 
 forge-operator's existing surface changes the starting line. `User.spec.tokens` already writes scoped PATs to Secrets. `Repo.spec.branchProtections` already has required approvals, status checks and allowlists, and `Repo.spec.webhooks` exists. `Runner` already offers `mode: Ephemeral` with `autoscaling.maxRunners` and `minIdle` (`minIdle` is Gitea only), a `Kubernetes` backend, a scale subresource and a job-queued org webhook (`api/v1/runner_types.go`). The Gitea NetworkPolicy restricts ingress only. The proposals below therefore extend existing CRDs wherever possible, and add new kinds only where a new lifecycle exists. Each must handle both forges (`isForgejo`), report a `Ready` condition through `finishStatus`, watch rather than poll, and, if new, be added to `internal/crds/apply.go`.
@@ -250,6 +302,9 @@ Several load-bearing claims rest on secondary sources or were flagged by the res
 | Forgejo access log identifies the user for API-token requests | Default template has `{{.Identity}}`; token requests not tested |
 | kagent 1.0 API version; Agent Substrate licence | Unconfirmed |
 | OpenHands Forgejo provider works with Gitea | Unconfirmed |
+| Agent CLIs send `x-claude-code-session-id`, `x-session-affinity`, `session-id` | From llm-d's `agent-identity` README, not the agents' own source |
+| llm-d prefix-caching TTFT and throughput gains | Vendor benchmarks on shared-prefix workloads |
+| agentgateway caller identity in access logs | New in 1.8; untested with bot JWTs |
 
 ## Phase plan
 
@@ -261,12 +316,14 @@ Each phase ships on its own and is worth having even if later phases never land.
 - **Forge feature detection.** Generalise the version detection in `runner_queue.go` into a capability set (bot accounts, repo-limited tokens, audit, OIDC) that controllers consult. Missing features are reported as conditions rather than errors.
 - **Spike: gitea-mcp against Forgejo.** Run a tool-by-tool pass against Forgejo v17 and check arm64 images for gitea-mcp and forgejo-mcp. This decides how Phase 2's MCP work handles Forgejo.
 - **Spike: Forgejo Authorized Integrations with the cluster's ServiceAccount issuer** on minikube and on one cloud cluster (EKS or GKE). This decides whether Phase 3's workload identity work goes ahead.
+- **Spike: agentgateway in front of agent runners.** Run agentgateway v1.8.x on minikube with injected provider keys. Agent jobs get no key, and Cilium egress allows only the forge and the gateway. Confirm that the 1.8 access logs identify the caller's bot JWT. If an inference pool is available, add llm-d's EPP with `agent-identity` and `session-affinity-filter`, and measure prefix-cache hit rate across repeated agent runs on one repo.
 
 ### Phase 1: identities and a safe runner (P0)
 
 - **Bot `User`s.** Add `bot`, `tokens[].repositories`, `rotateAfter` and `gracePeriod`. Gitea 28 uses a native bot account; Forgejo and older Gitea use a login-disabled user, enforced through anvil. Repo-limited tokens work on Forgejo v15+; on Gitea, the controller sets a `TokenScopeUnsupported` condition.
 - **`Runner.spec.agent`.** A RuntimeClass, an active deadline, Cilium FQDN and DNS egress with a plain NetworkPolicy fallback, and token injection from a bot `User`. Document the weaker boundary for Forgejo Ephemeral runners, which have no Kubernetes backend.
-- **Docs.** A new `docs/gitea/agents.md`: bot users, the agent runner profile, and an LLM gateway recipe (agentgateway or LiteLLM outside the sandbox namespace).
+- **Model gateway reference.** `Runner.spec.agent.egress.gateway` names the gateway Service. The egress policy allows it and the forge only, and job pods get its URL as the model base URL, with no provider key.
+- **Docs.** A new `docs/gitea/agents.md`: bot users, the agent runner profile, and an agentgateway recipe outside the sandbox namespace (LiteLLM as an alternative).
 
 Phase 1 is done when an issue-labelled workflow on an agent runner can push a branch and open a PR as a bot, and cannot reach anything but the forge and the gateway.
 
@@ -275,13 +332,15 @@ Phase 1 is done when an issue-labelled workflow on an agent runner can push a br
 - **Gitea audit.** `Gitea.spec.audit` turns on the native log, sets retention and selects the output.
 - **Forgejo audit in anvil.** Logical decoding over the table allowlist, access-log correlation, narrowed pgaudit, and JSONL in Gitea's export shape. This needs `wal_level=logical` and a slot cap on the managed Postgres, and redaction tests. Split it into two PRs: the change feed first, then correlation.
 - **`Gitea.spec.mcp`.** Deploy gitea-mcp, or forgejo-mcp depending on the Phase 0 spike, in stateless HTTP mode with per-request bot tokens, cert-manager TLS and ingress limited to agent namespaces. Keep the spec small: no PodTemplateSpec.
-- **`Repo.spec.agentWorkflows`.** Seed versioned issue-to-PR and PR-review templates. Verify Forgejo's event names against a live instance before writing them.
+- **`Repo.spec.agentWorkflows`.** Seed versioned issue-to-PR and PR-review templates. Verify Forgejo's event names against a live instance before writing them. The templates and runner image fix the prompt prefix order (system prompt, tools, repo context at a pinned commit, task) so prefix caching works, self-hosted or hosted.
+- **MCP behind the gateway.** Document registering `Gitea.spec.mcp` behind agentgateway, so agents reach forge and third-party tools through one JWT/RBAC policy point.
 
 ### Phase 3: scale and secretless identity (P2)
 
 - **Workload identity on Forgejo**, if the Phase 0 spike passed: register the ServiceAccount issuer and claim rules on a bot `User`.
 - **Merge queue.** Document deploying gitea-mq first, and build a `MergeQueue` controller only if it falls short. Conflicted PRs go back to the agent.
 - **`Gitea.spec.profile: agents`.** Valkey queues, a DB or external indexer, branch deletion after merge, run retention and scheduled `git gc`. Pair it with a load test (many small pushes and short-lived branches) on the minikube kvm2 environment, so the preset is backed by numbers.
+- **Inference affinity.** Agent jobs send `x-session-id` per job, plus a repo-and-commit key. `modelGatewayRef` accepts a `Gateway` or `HTTPRoute`, and agentgateway routes are created only when its CRDs are present. Add cache hit-rate metrics per repo and bot. llm-d and `InferencePool`s stay the user's to run; the docs give an llm-d recipe.
 
 ### Phase 4: `AgentRun` (P3)
 
