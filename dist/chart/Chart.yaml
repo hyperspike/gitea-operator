@@ -10,6 +10,8 @@ version: 0.0.0
 appVersion: "latest"
 
 home: https://github.com/hyperspike/gitea-operator
+# PNG rather than SVG: some chart browsers don't render SVG icons.
+icon: https://raw.githubusercontent.com/hyperspike/gitea-operator/main/docs/img/logo.png
 sources:
   - https://github.com/hyperspike/gitea-operator
 
