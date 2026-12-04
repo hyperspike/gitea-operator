@@ -217,6 +217,21 @@ func main() {
 		}
 	}
 
+	// The operator installs its own CRDs; the bundle and chart don't ship
+	// them. They go in before the controllers are set up, which index and
+	// watch the operator's kinds, so a cluster that never had them works.
+	// A client without the cache, which hasn't started yet.
+	crdClient, err := client.New(mgr.GetConfig(), client.Options{Scheme: scheme})
+	if err != nil {
+		setupLog.Error(err, "unable to create a client for CRDs")
+		os.Exit(1)
+	}
+	crdCtx := ctrl.LoggerInto(context.Background(), setupLog)
+	if err := crds.Apply(crdCtx, crdClient, controller.ReleaseVersion()); err != nil {
+		setupLog.Error(err, "unable to apply CRDs")
+		os.Exit(1)
+	}
+
 	if err = (&controller.GiteaReconciler{
 		Client:            mgr.GetClient(),
 		Scheme:            mgr.GetScheme(),
@@ -310,19 +325,6 @@ func main() {
 	}
 	if err := mgr.AddReadyzCheck("readyz", healthz.Ping); err != nil {
 		setupLog.Error(err, "unable to set up ready check")
-		os.Exit(1)
-	}
-
-	// The operator installs its own CRDs; the bundle and chart don't ship
-	// them. A client without the cache, which hasn't started yet.
-	crdClient, err := client.New(mgr.GetConfig(), client.Options{Scheme: scheme})
-	if err != nil {
-		setupLog.Error(err, "unable to create a client for CRDs")
-		os.Exit(1)
-	}
-	crdCtx := ctrl.LoggerInto(context.Background(), setupLog)
-	if err := crds.Apply(crdCtx, crdClient, controller.ReleaseVersion()); err != nil {
-		setupLog.Error(err, "unable to apply CRDs")
 		os.Exit(1)
 	}
 
