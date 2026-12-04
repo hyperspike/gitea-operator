@@ -37,7 +37,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	log "sigs.k8s.io/controller-runtime/pkg/log"
 
-	hyperv1 "hyperspike.io/gitea-operator/api/v1"
+	hyperv1 "hyperspike.io/forge-operator/api/v1"
 )
 
 // MigrateRepoReconciler reconciles a MigrateRepo object

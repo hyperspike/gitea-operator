@@ -8,7 +8,7 @@
 2. **Events.** Controllers emit events on transitions, so they read as a
    history: `kubectl get events --field-selector involvedObject.name=<name>`.
 3. **The manager's log.**
-   `kubectl -n gitea-operator-system logs deploy/gitea-operator-controller-manager -c manager`.
+   `kubectl -n forge-operator-system logs deploy/forge-operator-controller-manager -c manager`.
    With two replicas, only the leader reconciles; its log is the busy one.
 4. **The forge pod.** `kubectl logs <name>-0 -c gitea`, and anvil's with
    `-c anvil`; init containers with `-c migrate` and the others listed by
@@ -104,6 +104,6 @@ missing a permission, or the cloud flags are unset. Compare with the
 
 ## Reporting a bug
 
-Open an [issue](https://github.com/hyperspike/gitea-operator/issues) with the
+Open an [issue](https://github.com/hyperspike/forge-operator/issues) with the
 operator version, the forge image, the resource's YAML (without Secrets),
 its `kubectl describe` output, and the manager's log around the failure.

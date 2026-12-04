@@ -23,8 +23,8 @@ import (
 	"gitea.dev/modules/storage"
 	"xorm.io/xorm"
 
-	anvil "hyperspike.io/gitea-operator/anvil/internal/backend"
-	"hyperspike.io/gitea-operator/anvil/internal/backup"
+	anvil "hyperspike.io/forge-operator/anvil/internal/backend"
+	"hyperspike.io/forge-operator/anvil/internal/backup"
 )
 
 var _ backup.Restorer = backend{}

@@ -158,9 +158,9 @@ mirror that keeps syncing:
 apiVersion: hyperspike.io/v1
 kind: MigrateRepo
 metadata:
-  name: gitea-operator
+  name: forge-operator
 spec:
-  url: https://github.com/hyperspike/gitea-operator.git
+  url: https://github.com/hyperspike/forge-operator.git
   org:
     name: platform           # or user: {name: alice}
   service: github            # git, github, gitlab, gogs or gitea

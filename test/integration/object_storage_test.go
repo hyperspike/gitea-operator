@@ -28,8 +28,8 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 
-	hclient "hyperspike.io/gitea-operator/internal/client"
-	"hyperspike.io/gitea-operator/test/fakes"
+	hclient "hyperspike.io/forge-operator/internal/client"
+	"hyperspike.io/forge-operator/test/fakes"
 )
 
 // The object storage clients provision the bucket and credentials Gitea's

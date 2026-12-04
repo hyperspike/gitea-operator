@@ -1,10 +1,10 @@
-module hyperspike.io/gitea-operator/anvil/backends/gitea
+module hyperspike.io/forge-operator/anvil/backends/gitea
 
 go 1.27.4
 
 require (
 	gitea.dev v1.27.3
-	hyperspike.io/gitea-operator/anvil v0.0.0
+	hyperspike.io/forge-operator/anvil v0.0.0
 	xorm.io/xorm v1.4.3
 )
 
@@ -281,7 +281,7 @@ require (
 	gopkg.in/inf.v0 v0.9.1 // indirect
 	gopkg.in/ini.v1 v1.68.0 // indirect
 	gopkg.in/warnings.v0 v0.1.2 // indirect
-	hyperspike.io/gitea-operator v0.0.16 // indirect
+	hyperspike.io/forge-operator v0.0.16 // indirect
 	k8s.io/api v0.37.3 // indirect
 	k8s.io/apiextensions-apiserver v0.37.3 // indirect
 	k8s.io/apimachinery v0.37.3 // indirect
@@ -312,10 +312,10 @@ replace github.com/nektos/act v0.2.63 => gitea.com/gitea/act v0.262.0
 
 replace github.com/jaytaylor/html2text => github.com/Necoro/html2text v0.0.0-20250804200300-7bf1ce1c7347
 
-replace hyperspike.io/gitea-operator/anvil => ../..
+replace hyperspike.io/forge-operator/anvil => ../..
 
 // The operator API lives in the root module of this repository.
-replace hyperspike.io/gitea-operator => ../../..
+replace hyperspike.io/forge-operator => ../../..
 
 // actionlint (via act) does not build against the final yaml/v4 API; newer
 // k8s.io modules from the operator would otherwise pull v4.0.0 in.

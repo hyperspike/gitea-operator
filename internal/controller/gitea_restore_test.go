@@ -32,7 +32,7 @@ import (
 	"k8s.io/client-go/tools/events"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
-	hyperv1 "hyperspike.io/gitea-operator/api/v1"
+	hyperv1 "hyperspike.io/forge-operator/api/v1"
 )
 
 var restoreGiteaSeq atomic.Int32
@@ -45,7 +45,7 @@ var _ = Describe("Gitea restore", func() {
 		mock   *mockObjectClient
 		r      *GiteaReconciler
 		source = &hyperv1.BackupDestination{
-			Type: S3, Region: "us-east-2", Bucket: "gitea-operator-backup-old-default-0123456789ab", Path: "nightly/",
+			Type: S3, Region: "us-east-2", Bucket: "forge-operator-backup-old-default-0123456789ab", Path: "nightly/",
 		}
 	)
 

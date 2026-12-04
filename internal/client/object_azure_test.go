@@ -8,20 +8,20 @@ import (
 func TestAzureAccountName(t *testing.T) {
 	// Storage account names: 3 to 24 lowercase letters and digits.
 	valid := regexp.MustCompile(`^[a-z0-9]{3,24}$`)
-	a := AzureAccountName("gitea-operator-git-default-git.example.com")
-	b := AzureAccountName("gitea-operator-git-other-git.example.com")
+	a := AzureAccountName("forge-operator-git-default-git.example.com")
+	b := AzureAccountName("forge-operator-git-other-git.example.com")
 	if !valid.MatchString(a) || !valid.MatchString(b) {
 		t.Fatalf("invalid account names %q, %q", a, b)
 	}
 	if a == b {
 		t.Fatalf("different buckets share account %q", a)
 	}
-	if a != AzureAccountName("gitea-operator-git-default-git.example.com") {
+	if a != AzureAccountName("forge-operator-git-default-git.example.com") {
 		t.Fatal("account name isn't stable")
 	}
 	// Account names are unique across Azure: another subscription or
 	// resource group with the same Gitea gets its own.
-	bucket := "gitea-operator-git-default-git.example.com"
+	bucket := "forge-operator-git-default-git.example.com"
 	here := AzureSettings{SubscriptionID: "s1", ResourceGroup: "rg"}.AccountName(bucket)
 	for _, other := range []AzureSettings{
 		{SubscriptionID: "s2", ResourceGroup: "rg"},

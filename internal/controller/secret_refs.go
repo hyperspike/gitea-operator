@@ -32,7 +32,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	hyperv1 "hyperspike.io/gitea-operator/api/v1"
+	hyperv1 "hyperspike.io/forge-operator/api/v1"
 )
 
 // secretRefsField indexes resources by the names of the user-owned Secrets

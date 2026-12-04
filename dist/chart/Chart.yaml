@@ -1,5 +1,5 @@
 apiVersion: v2
-name: gitea-operator
+name: forge-operator
 description: Deploys Gitea or Forgejo on Kubernetes and manages their users, orgs, teams, repositories and runners.
 type: application
 
@@ -9,11 +9,11 @@ type: application
 version: 0.0.0
 appVersion: "latest"
 
-home: https://github.com/hyperspike/gitea-operator
+home: https://github.com/hyperspike/forge-operator
 # PNG rather than SVG: some chart browsers don't render SVG icons.
-icon: https://raw.githubusercontent.com/hyperspike/gitea-operator/main/docs/img/logo.png
+icon: https://raw.githubusercontent.com/hyperspike/forge-operator/main/docs/img/logo.png
 sources:
-  - https://github.com/hyperspike/gitea-operator
+  - https://github.com/hyperspike/forge-operator
 
 keywords:
   - kubernetes

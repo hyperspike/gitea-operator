@@ -14,7 +14,7 @@ limitations under the License.
 // Command manager runs anvil against a Gitea server.
 package main
 
-import "hyperspike.io/gitea-operator/anvil/internal/app"
+import "hyperspike.io/forge-operator/anvil/internal/app"
 
 func main() {
 	app.Run(backend{})

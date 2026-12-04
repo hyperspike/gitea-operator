@@ -31,7 +31,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	hyperv1 "hyperspike.io/gitea-operator/api/v1"
+	hyperv1 "hyperspike.io/forge-operator/api/v1"
 )
 
 // Gitea condition types. conditionReady mirrors status.ready.

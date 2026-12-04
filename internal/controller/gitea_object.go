@@ -17,8 +17,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
-	hyperv1 "hyperspike.io/gitea-operator/api/v1"
-	hclient "hyperspike.io/gitea-operator/internal/client"
+	hyperv1 "hyperspike.io/forge-operator/api/v1"
+	hclient "hyperspike.io/forge-operator/internal/client"
 )
 
 const (
@@ -101,6 +101,27 @@ func (r *GiteaReconciler) upsertObject(ctx context.Context, gitea *hyperv1.Gitea
 		logger.Error(err, "failed to list buckets")
 		return objectAccess{}, err
 	}
+	recordPrefix := gitea.Annotations[objectPrefixAnnotation] == ""
+	if recordPrefix {
+		// objectPrefix gives an unrecorded Gitea the legacy prefix when it
+		// holds the finalizer. One without it may still have a bucket under
+		// the legacy prefix, from a release before the rename that stopped
+		// before adding the finalizer; it keeps that bucket, with a client
+		// made for its prefix.
+		prefix := objectPrefix(gitea)
+		if prefix == hclient.NamePrefix {
+			legacy := gitea.DeepCopy()
+			setObjectPrefix(legacy, hclient.LegacyNamePrefix)
+			if slices.Contains(buckets, objectBucketName(legacy)) {
+				prefix = hclient.LegacyNamePrefix
+				if objClient, err = r.objectClient(ctx, objectStorageOpts(legacy)); err != nil {
+					logger.Error(err, "failed to create object client")
+					return objectAccess{}, err
+				}
+			}
+		}
+		setObjectPrefix(gitea, prefix)
+	}
 	bucketName := objectBucketName(gitea)
 	found := slices.Contains(buckets, bucketName)
 	if !found {
@@ -142,9 +163,10 @@ func (r *GiteaReconciler) upsertObject(ctx context.Context, gitea *hyperv1.Gitea
 		return access, err
 	}
 
-	if !controllerutil.ContainsFinalizer(gitea, objectFinalizer) {
+	if !controllerutil.ContainsFinalizer(gitea, objectFinalizer) || recordPrefix {
 		// Update returns the stored status, which would drop what this
-		// reconcile has recorded so far.
+		// reconcile has recorded so far. It stores the prefix annotation
+		// along with the finalizer.
 		status := gitea.Status.DeepCopy()
 		controllerutil.AddFinalizer(gitea, objectFinalizer)
 		err := r.Update(ctx, gitea)

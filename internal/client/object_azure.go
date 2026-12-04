@@ -25,11 +25,12 @@ const (
 	// AzureContainer is the blob container Gitea's data goes in, inside the
 	// storage account that stands for its bucket.
 	AzureContainer = "gitea"
-	// azureBucketTag names the bucket a storage account stands for.
-	azureBucketTag = "gitea-operator/bucket"
-	// azureActiveKeyTag names the account key Gitea uses, key1 or key2, so
-	// rotation regenerates the other one.
-	azureActiveKeyTag = "gitea-operator/active-key"
+	// azureBucketTag, under the client's name prefix, names the bucket a
+	// storage account stands for.
+	azureBucketTag = "bucket"
+	// azureActiveKeyTag, under the client's name prefix, names the account
+	// key Gitea uses, key1 or key2, so rotation regenerates the other one.
+	azureActiveKeyTag = "active-key"
 	azureKey1         = "key1"
 	azureKey2         = "key2"
 	// azureKeyRotation is how often Key Vault rotates the keys the operator
@@ -122,6 +123,7 @@ type AzureObjectClient struct {
 	vaultURL   string
 	location   string
 	kmsKey     string
+	prefix     string
 	// endpoint is spec.objectStorage.endpoint, the blob endpoint of the
 	// Gitea's own account; other accounts are reached on its domain.
 	endpoint string
@@ -181,6 +183,7 @@ func (a *AzureObjectClient) auth(settings AzureSettings, opts *ObjectOpts) error
 	a.settings = settings
 	a.location = strings.ToLower(opts.Region)
 	a.kmsKey = opts.KMSKey
+	a.prefix = opts.NamePrefix
 	a.endpoint = opts.Endpoint
 	a.account = settings.AccountName(opts.Bucket)
 	if opts.KMSKey == "" {
@@ -219,8 +222,14 @@ func (a *AzureObjectClient) ListBuckets() ([]string, error) {
 			return nil, err
 		}
 		for _, acct := range page.Value {
-			if b := acct.Tags[azureBucketTag]; b != nil {
-				buckets = append(buckets, *b)
+			// Accounts created under either prefix are listed, so the
+			// controller can tell whether a Gitea's bucket predates the
+			// rename to forge-operator.
+			for _, prefix := range []string{NamePrefix, LegacyNamePrefix} {
+				if b := acct.Tags[tagKey(prefix, azureBucketTag)]; b != nil {
+					buckets = append(buckets, *b)
+					break
+				}
 			}
 		}
 	}
@@ -276,7 +285,7 @@ func (a *AzureObjectClient) bucketKey(account string) (azureKey, error) {
 			Enabled: new(true),
 			Expires: &expires,
 		},
-		Tags: map[string]*string{configVersionTag: new(BucketConfigVersion)},
+		Tags: map[string]*string{tagKey(a.prefix, configVersionTag): new(BucketConfigVersion)},
 	}, nil)
 	if azureStatus(err, http.StatusConflict) {
 		// The key of a deleted bucket of the same name, which purge
@@ -318,10 +327,10 @@ func (a *AzureObjectClient) CreateBucket(bucket string) error {
 	// Only the Gitea's own account has a key handed out, which the operator
 	// rotates. A backup account's keys only sign its tokens, so Azure's key
 	// expiration policy would flag it forever.
-	tags := map[string]*string{configVersionTag: new(BucketConfigVersion)}
+	tags := map[string]*string{tagKey(a.prefix, configVersionTag): new(BucketConfigVersion)}
 	var keyPolicy *armstorage.KeyPolicy
 	if account == a.account {
-		tags[azureActiveKeyTag] = new(azureKey1)
+		tags[tagKey(a.prefix, azureActiveKeyTag)] = new(azureKey1)
 		keyPolicy = &armstorage.KeyPolicy{KeyExpirationPeriodInDays: new(int32(azureAccountKeyDays))}
 	}
 	key, err := a.bucketKey(account)
@@ -404,7 +413,7 @@ func (a *AzureObjectClient) CreateBucket(bucket string) error {
 		return fmt.Errorf("create container in %s: %w", account, err)
 	}
 
-	tags[azureBucketTag] = new(bucket)
+	tags[tagKey(a.prefix, azureBucketTag)] = new(bucket)
 	if _, err := a.accounts.Update(a.ctx, a.settings.ResourceGroup, account,
 		armstorage.AccountUpdateParameters{Tags: tags}, nil); err != nil {
 		return fmt.Errorf("tag storage account %s: %w", account, err)
@@ -496,7 +505,7 @@ func (a *AzureObjectClient) activeKey() (string, map[string]*string, error) {
 		return "", nil, err
 	}
 	active := azureKey1
-	if t := props.Tags[azureActiveKeyTag]; t != nil && *t == azureKey2 {
+	if t := props.Tags[tagKey(a.prefix, azureActiveKeyTag)]; t != nil && *t == azureKey2 {
 		active = azureKey2
 	}
 	return active, props.Tags, nil
@@ -505,7 +514,7 @@ func (a *AzureObjectClient) activeKey() (string, map[string]*string, error) {
 func (a *AzureObjectClient) setActiveKey(tags map[string]*string, key string) error {
 	merged := make(map[string]*string, len(tags)+1)
 	maps.Copy(merged, tags)
-	merged[azureActiveKeyTag] = new(key)
+	merged[tagKey(a.prefix, azureActiveKeyTag)] = new(key)
 	_, err := a.accounts.Update(a.ctx, a.settings.ResourceGroup, a.account,
 		armstorage.AccountUpdateParameters{Tags: merged}, nil)
 	return err

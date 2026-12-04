@@ -20,7 +20,7 @@ spec:
 ```
 
 The operator creates the backup bucket
-`gitea-operator-backup-<name>-<namespace>-<uid>`, hardened like the
+`forge-operator-backup-<name>-<namespace>-<uid>`, hardened like the
 instance's (versioned for 30 days, encrypted with a customer-managed key,
 public access blocked), and lets Gitea's identity list, read and write it but
 **not delete** from it. A compromised Gitea can't destroy its own backups.
@@ -111,7 +111,7 @@ location instead, as its `status.destination` was:
     source:
       type: s3
       region: us-east-2
-      bucket: gitea-operator-backup-gitea-default-0b9c4c6e8f6e
+      bucket: forge-operator-backup-gitea-default-0b9c4c6e8f6e
       path: before-upgrade/
 ```
 

@@ -63,7 +63,7 @@ jobs:
     # not logged in. Check it as an anonymous user would.
     - name: Check the Helm chart can be pulled anonymously
       run: |
-        repo="${{ github.repository_owner }}/charts/gitea-operator"
+        repo="${{ github.repository_owner }}/charts/forge-operator"
         tag="${GITHUB_REF_NAME#v}"
         if ! token=$(curl -fsS "https://ghcr.io/token?scope=repository:${repo}:pull" | jq -er .token) ||
            ! curl -fsS -o /dev/null -H "Authorization: Bearer ${token}" \
@@ -76,7 +76,7 @@ jobs:
       uses: svenstaro/upload-release-action@v2
       with:
         repo_token: ${{ secrets.GITHUB_TOKEN }}
-        file: dist/gitea-operator-*.tgz
+        file: dist/forge-operator-*.tgz
         file_glob: true
         tag: ${{ github.ref }}
         overwrite: true

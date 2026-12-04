@@ -30,7 +30,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/tools/events"
 
-	hyperspikeiov1 "hyperspike.io/gitea-operator/api/v1"
+	hyperspikeiov1 "hyperspike.io/forge-operator/api/v1"
 )
 
 var _ = Describe("Gitea SSH and scheduling", func() {

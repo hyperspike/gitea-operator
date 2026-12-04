@@ -40,12 +40,12 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
-	"hyperspike.io/gitea-operator/anvil/internal/backend"
-	"hyperspike.io/gitea-operator/anvil/internal/backup"
-	"hyperspike.io/gitea-operator/anvil/internal/controller"
-	"hyperspike.io/gitea-operator/anvil/internal/local"
-	"hyperspike.io/gitea-operator/anvil/internal/restart"
-	hyperv1 "hyperspike.io/gitea-operator/api/v1"
+	"hyperspike.io/forge-operator/anvil/internal/backend"
+	"hyperspike.io/forge-operator/anvil/internal/backup"
+	"hyperspike.io/forge-operator/anvil/internal/controller"
+	"hyperspike.io/forge-operator/anvil/internal/local"
+	"hyperspike.io/forge-operator/anvil/internal/restart"
+	hyperv1 "hyperspike.io/forge-operator/api/v1"
 	// +kubebuilder:scaffold:imports
 )
 

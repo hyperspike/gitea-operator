@@ -43,8 +43,8 @@ import (
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	certv1 "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
-	hyperv1 "hyperspike.io/gitea-operator/api/v1"
-	hclient "hyperspike.io/gitea-operator/internal/client"
+	hyperv1 "hyperspike.io/forge-operator/api/v1"
+	hclient "hyperspike.io/forge-operator/internal/client"
 )
 
 const (
@@ -466,7 +466,7 @@ func woodpeckerLabels(name string) map[string]string {
 	return map[string]string{
 		"app.kubernetes.io/name":       "woodpecker",
 		"app.kubernetes.io/instance":   name,
-		"app.kubernetes.io/managed-by": "gitea-operator",
+		"app.kubernetes.io/managed-by": "forge-operator",
 	}
 }
 

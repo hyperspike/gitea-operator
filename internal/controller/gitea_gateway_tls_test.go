@@ -33,7 +33,7 @@ import (
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 	gwv1b1 "sigs.k8s.io/gateway-api/apis/v1beta1"
 
-	hyperspikeiov1 "hyperspike.io/gitea-operator/api/v1"
+	hyperspikeiov1 "hyperspike.io/forge-operator/api/v1"
 )
 
 var _ = Describe("Gitea Gateway API TLS", func() {

@@ -20,7 +20,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	hyperspikeiov1 "hyperspike.io/gitea-operator/api/v1"
+	hyperspikeiov1 "hyperspike.io/forge-operator/api/v1"
 )
 
 var _ = Describe("anvil sidecar image", func() {

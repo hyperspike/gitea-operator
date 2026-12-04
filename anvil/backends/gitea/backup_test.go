@@ -16,7 +16,7 @@ package main
 import (
 	"testing"
 
-	"hyperspike.io/gitea-operator/anvil/internal/backup/backuptest"
+	"hyperspike.io/forge-operator/anvil/internal/backup/backuptest"
 )
 
 // TestDumpCoversEveryModel fails when the pinned forge has a package of

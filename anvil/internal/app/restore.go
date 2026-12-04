@@ -24,8 +24,8 @@ import (
 	"os/signal"
 	"syscall"
 
-	"hyperspike.io/gitea-operator/anvil/internal/backend"
-	"hyperspike.io/gitea-operator/anvil/internal/backup"
+	"hyperspike.io/forge-operator/anvil/internal/backend"
+	"hyperspike.io/forge-operator/anvil/internal/backup"
 )
 
 // The restore init container is configured through these, set by the

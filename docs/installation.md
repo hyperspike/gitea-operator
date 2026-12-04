@@ -40,9 +40,9 @@ one reports it in its conditions (for example `PostgresOperatorMissing` or
 ## Install with Helm
 
 ```sh
-helm install gitea-operator oci://ghcr.io/hyperspike/charts/gitea-operator \
-  --namespace gitea-operator-system --create-namespace
-kubectl -n gitea-operator-system rollout status deployment -l control-plane=controller-manager
+helm install forge-operator oci://ghcr.io/hyperspike/charts/forge-operator \
+  --namespace forge-operator-system --create-namespace
+kubectl -n forge-operator-system rollout status deployment -l control-plane=controller-manager
 ```
 
 The chart's [values](../dist/chart/values.yaml) cover:
@@ -62,9 +62,9 @@ The chart's [values](../dist/chart/values.yaml) cover:
 ## Install from the release bundle
 
 ```sh
-LATEST=$(curl -s https://api.github.com/repos/hyperspike/gitea-operator/releases/latest | jq -r .tag_name)
-kubectl apply -f https://github.com/hyperspike/gitea-operator/releases/download/$LATEST/install.yaml
-kubectl -n gitea-operator-system rollout status deployment -l control-plane=controller-manager
+LATEST=$(curl -s https://api.github.com/repos/hyperspike/forge-operator/releases/latest | jq -r .tag_name)
+kubectl apply -f https://github.com/hyperspike/forge-operator/releases/download/$LATEST/install.yaml
+kubectl -n forge-operator-system rollout status deployment -l control-plane=controller-manager
 ```
 
 The bundle is built from [`config/default`](../config/default). Its
@@ -79,7 +79,7 @@ Delete the **latest** release's bundle, which names the same objects but has
 no CRDs, so your instances stay:
 
 ```sh
-kubectl delete -f https://github.com/hyperspike/gitea-operator/releases/download/$LATEST/install.yaml
+kubectl delete -f https://github.com/hyperspike/forge-operator/releases/download/$LATEST/install.yaml
 ```
 
 Don't delete an older bundle that you installed from: early releases shipped
@@ -157,16 +157,16 @@ fails the install.
 Release images are signed with cosign, keylessly, from the release workflow:
 
 ```sh
-cosign verify ghcr.io/hyperspike/gitea-operator:$LATEST \
+cosign verify ghcr.io/hyperspike/forge-operator:$LATEST \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  --certificate-identity https://github.com/hyperspike/gitea-operator/.github/workflows/image.yaml@refs/tags/$LATEST
+  --certificate-identity https://github.com/hyperspike/forge-operator/.github/workflows/image.yaml@refs/tags/$LATEST
 ```
 
 ## Upgrading the operator
 
 ```sh
-helm upgrade gitea-operator oci://ghcr.io/hyperspike/charts/gitea-operator \
-  --namespace gitea-operator-system --version <version>
+helm upgrade forge-operator oci://ghcr.io/hyperspike/charts/forge-operator \
+  --namespace forge-operator-system --version <version>
 ```
 
 or apply the new release's `install.yaml`. The new manager applies its CRDs
@@ -175,12 +175,16 @@ to its own version, so upgrading the operator rolls every forge pod once
 onto the new sidecar. See [Upgrading](gitea/upgrading.md) for upgrading the
 forges themselves.
 
+The project was renamed from gitea-operator after v0.2.0. Moving an
+install from gitea-operator to forge-operator takes more than `helm upgrade`:
+see [Upgrading from gitea-operator](gitea/upgrading.md#upgrading-from-gitea-operator).
+
 ## Uninstalling
 
 ```sh
-helm uninstall gitea-operator -n gitea-operator-system
+helm uninstall forge-operator -n forge-operator-system
 # or
-kubectl delete -f https://github.com/hyperspike/gitea-operator/releases/download/$LATEST/install.yaml
+kubectl delete -f https://github.com/hyperspike/forge-operator/releases/download/$LATEST/install.yaml
 ```
 
 Instances keep running without the operator, but nothing reconciles them,
@@ -191,7 +195,7 @@ while the operator still runs, then the operator, then the CRDs:
 ```sh
 kubectl delete repoes,migraterepoes,runners,orgs,users,auths,backups --all -A
 kubectl delete gitea --all -A
-helm uninstall gitea-operator -n gitea-operator-system
+helm uninstall forge-operator -n forge-operator-system
 kubectl get crd -o name | grep '\.hyperspike\.io$' | xargs kubectl delete
 ```
 

@@ -1,4 +1,4 @@
-<mxfile host="gitea-operator hack/diagrams/generate.py">
+<mxfile host="forge-operator hack/diagrams/generate.py">
   <diagram id="resources" name="How the kinds refer to each other">
     <mxGraphModel grid="0" page="0" background="#ffffff" math="0" shadow="0">
       <root>

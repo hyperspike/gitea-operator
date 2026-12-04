@@ -29,8 +29,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
-	hyperv1 "hyperspike.io/gitea-operator/api/v1"
-	hyperspikeClient "hyperspike.io/gitea-operator/internal/client"
+	hyperv1 "hyperspike.io/forge-operator/api/v1"
+	hyperspikeClient "hyperspike.io/forge-operator/internal/client"
 )
 
 // runnerFinalizer holds a Runner until its runners are removed from the org.

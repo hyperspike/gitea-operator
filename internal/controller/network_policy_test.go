@@ -26,12 +26,12 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
 
-	hyperspikeiov1 "hyperspike.io/gitea-operator/api/v1"
+	hyperspikeiov1 "hyperspike.io/forge-operator/api/v1"
 )
 
 var _ = Describe("NetworkPolicies", func() {
 	ctx := context.Background()
-	const opNS = "gitea-operator-system"
+	const opNS = "forge-operator-system"
 
 	instance := func() *hyperspikeiov1.Gitea {
 		g := &hyperspikeiov1.Gitea{ObjectMeta: metav1.ObjectMeta{Name: "np", Namespace: DEFAULT}}

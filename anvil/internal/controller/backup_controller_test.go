@@ -31,8 +31,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	"hyperspike.io/gitea-operator/anvil/internal/backup"
-	hyperv1 "hyperspike.io/gitea-operator/api/v1"
+	"hyperspike.io/forge-operator/anvil/internal/backup"
+	hyperv1 "hyperspike.io/forge-operator/api/v1"
 )
 
 // fakeStore records what is saved to it.
@@ -90,7 +90,7 @@ var _ = Describe("Backup Controller", func() {
 			Status: hyperv1.BackupStatus{
 				Phase: phase,
 				Destination: &hyperv1.BackupDestination{
-					Type: "s3", Bucket: "gitea-operator-backup-git", Path: name + "/",
+					Type: "s3", Bucket: "forge-operator-backup-git", Path: name + "/",
 				},
 			},
 		}
@@ -118,7 +118,7 @@ var _ = Describe("Backup Controller", func() {
 		_, err := r.Reconcile(context.Background(), reqFor(name))
 		Expect(err).NotTo(HaveOccurred())
 
-		Expect(forge.bucket).To(Equal("gitea-operator-backup-git"))
+		Expect(forge.bucket).To(Equal("forge-operator-backup-git"))
 		Expect(forge.prefix).To(Equal(name + "/"))
 		Expect(forge.dest.saved).To(HaveKey(backup.ManifestPart))
 		Expect(forge.dest.saved).To(HaveKey(backup.DatabasePart))

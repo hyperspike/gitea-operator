@@ -3,27 +3,27 @@ kind: Namespace
 metadata:
   labels:
     app.kubernetes.io/managed-by: kustomize
-    app.kubernetes.io/name: gitea-operator
+    app.kubernetes.io/name: forge-operator
     control-plane: controller-manager
-  name: gitea-operator-system
+  name: forge-operator-system
 ---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   labels:
     app.kubernetes.io/managed-by: kustomize
-    app.kubernetes.io/name: gitea-operator
-  name: gitea-operator-controller-manager
-  namespace: gitea-operator-system
+    app.kubernetes.io/name: forge-operator
+  name: forge-operator-controller-manager
+  namespace: forge-operator-system
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   labels:
     app.kubernetes.io/managed-by: kustomize
-    app.kubernetes.io/name: gitea-operator
-  name: gitea-operator-leader-election-role
-  namespace: gitea-operator-system
+    app.kubernetes.io/name: forge-operator
+  name: forge-operator-leader-election-role
+  namespace: forge-operator-system
 rules:
 - apiGroups:
   - ""
@@ -62,8 +62,8 @@ kind: ClusterRole
 metadata:
   labels:
     app.kubernetes.io/managed-by: kustomize
-    app.kubernetes.io/name: gitea-operator
-  name: gitea-operator-auth-editor-role
+    app.kubernetes.io/name: forge-operator
+  name: forge-operator-auth-editor-role
 rules:
 - apiGroups:
   - hyperspike.io
@@ -89,8 +89,8 @@ kind: ClusterRole
 metadata:
   labels:
     app.kubernetes.io/managed-by: kustomize
-    app.kubernetes.io/name: gitea-operator
-  name: gitea-operator-auth-viewer-role
+    app.kubernetes.io/name: forge-operator
+  name: forge-operator-auth-viewer-role
 rules:
 - apiGroups:
   - hyperspike.io
@@ -112,8 +112,8 @@ kind: ClusterRole
 metadata:
   labels:
     app.kubernetes.io/managed-by: kustomize
-    app.kubernetes.io/name: gitea-operator
-  name: gitea-operator-backup-editor-role
+    app.kubernetes.io/name: forge-operator
+  name: forge-operator-backup-editor-role
 rules:
 - apiGroups:
   - hyperspike.io
@@ -139,8 +139,8 @@ kind: ClusterRole
 metadata:
   labels:
     app.kubernetes.io/managed-by: kustomize
-    app.kubernetes.io/name: gitea-operator
-  name: gitea-operator-backup-viewer-role
+    app.kubernetes.io/name: forge-operator
+  name: forge-operator-backup-viewer-role
 rules:
 - apiGroups:
   - hyperspike.io
@@ -162,8 +162,8 @@ kind: ClusterRole
 metadata:
   labels:
     app.kubernetes.io/managed-by: kustomize
-    app.kubernetes.io/name: gitea-operator
-  name: gitea-operator-gitea-editor-role
+    app.kubernetes.io/name: forge-operator
+  name: forge-operator-gitea-editor-role
 rules:
 - apiGroups:
   - hyperspike.io
@@ -189,8 +189,8 @@ kind: ClusterRole
 metadata:
   labels:
     app.kubernetes.io/managed-by: kustomize
-    app.kubernetes.io/name: gitea-operator
-  name: gitea-operator-gitea-viewer-role
+    app.kubernetes.io/name: forge-operator
+  name: forge-operator-gitea-viewer-role
 rules:
 - apiGroups:
   - hyperspike.io
@@ -210,7 +210,7 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: gitea-operator-manager-role
+  name: forge-operator-manager-role
 rules:
 - nonResourceURLs:
   - /.well-known/openid-configuration
@@ -511,8 +511,8 @@ kind: ClusterRole
 metadata:
   labels:
     app.kubernetes.io/managed-by: kustomize
-    app.kubernetes.io/name: gitea-operator
-  name: gitea-operator-metrics-auth-role
+    app.kubernetes.io/name: forge-operator
+  name: forge-operator-metrics-auth-role
 rules:
 - apiGroups:
   - authentication.k8s.io
@@ -532,8 +532,8 @@ kind: ClusterRole
 metadata:
   labels:
     app.kubernetes.io/managed-by: kustomize
-    app.kubernetes.io/name: gitea-operator
-  name: gitea-operator-metrics-reader
+    app.kubernetes.io/name: forge-operator
+  name: forge-operator-metrics-reader
 rules:
 - nonResourceURLs:
   - /metrics
@@ -545,8 +545,8 @@ kind: ClusterRole
 metadata:
   labels:
     app.kubernetes.io/managed-by: kustomize
-    app.kubernetes.io/name: gitea-operator
-  name: gitea-operator-migraterepo-admin-role
+    app.kubernetes.io/name: forge-operator
+  name: forge-operator-migraterepo-admin-role
 rules:
 - apiGroups:
   - hyperspike.io
@@ -566,8 +566,8 @@ kind: ClusterRole
 metadata:
   labels:
     app.kubernetes.io/managed-by: kustomize
-    app.kubernetes.io/name: gitea-operator
-  name: gitea-operator-migraterepo-editor-role
+    app.kubernetes.io/name: forge-operator
+  name: forge-operator-migraterepo-editor-role
 rules:
 - apiGroups:
   - hyperspike.io
@@ -593,8 +593,8 @@ kind: ClusterRole
 metadata:
   labels:
     app.kubernetes.io/managed-by: kustomize
-    app.kubernetes.io/name: gitea-operator
-  name: gitea-operator-migraterepo-viewer-role
+    app.kubernetes.io/name: forge-operator
+  name: forge-operator-migraterepo-viewer-role
 rules:
 - apiGroups:
   - hyperspike.io
@@ -616,8 +616,8 @@ kind: ClusterRole
 metadata:
   labels:
     app.kubernetes.io/managed-by: kustomize
-    app.kubernetes.io/name: gitea-operator
-  name: gitea-operator-org-editor-role
+    app.kubernetes.io/name: forge-operator
+  name: forge-operator-org-editor-role
 rules:
 - apiGroups:
   - hyperspike.io
@@ -643,8 +643,8 @@ kind: ClusterRole
 metadata:
   labels:
     app.kubernetes.io/managed-by: kustomize
-    app.kubernetes.io/name: gitea-operator
-  name: gitea-operator-org-viewer-role
+    app.kubernetes.io/name: forge-operator
+  name: forge-operator-org-viewer-role
 rules:
 - apiGroups:
   - hyperspike.io
@@ -666,8 +666,8 @@ kind: ClusterRole
 metadata:
   labels:
     app.kubernetes.io/managed-by: kustomize
-    app.kubernetes.io/name: gitea-operator
-  name: gitea-operator-repo-editor-role
+    app.kubernetes.io/name: forge-operator
+  name: forge-operator-repo-editor-role
 rules:
 - apiGroups:
   - hyperspike.io
@@ -693,8 +693,8 @@ kind: ClusterRole
 metadata:
   labels:
     app.kubernetes.io/managed-by: kustomize
-    app.kubernetes.io/name: gitea-operator
-  name: gitea-operator-repo-viewer-role
+    app.kubernetes.io/name: forge-operator
+  name: forge-operator-repo-viewer-role
 rules:
 - apiGroups:
   - hyperspike.io
@@ -716,8 +716,8 @@ kind: ClusterRole
 metadata:
   labels:
     app.kubernetes.io/managed-by: kustomize
-    app.kubernetes.io/name: gitea-operator
-  name: gitea-operator-runner-editor-role
+    app.kubernetes.io/name: forge-operator
+  name: forge-operator-runner-editor-role
 rules:
 - apiGroups:
   - hyperspike.io
@@ -743,8 +743,8 @@ kind: ClusterRole
 metadata:
   labels:
     app.kubernetes.io/managed-by: kustomize
-    app.kubernetes.io/name: gitea-operator
-  name: gitea-operator-runner-viewer-role
+    app.kubernetes.io/name: forge-operator
+  name: forge-operator-runner-viewer-role
 rules:
 - apiGroups:
   - hyperspike.io
@@ -766,8 +766,8 @@ kind: ClusterRole
 metadata:
   labels:
     app.kubernetes.io/managed-by: kustomize
-    app.kubernetes.io/name: gitea-operator
-  name: gitea-operator-user-editor-role
+    app.kubernetes.io/name: forge-operator
+  name: forge-operator-user-editor-role
 rules:
 - apiGroups:
   - hyperspike.io
@@ -793,8 +793,8 @@ kind: ClusterRole
 metadata:
   labels:
     app.kubernetes.io/managed-by: kustomize
-    app.kubernetes.io/name: gitea-operator
-  name: gitea-operator-user-viewer-role
+    app.kubernetes.io/name: forge-operator
+  name: forge-operator-user-viewer-role
 rules:
 - apiGroups:
   - hyperspike.io
@@ -816,8 +816,8 @@ kind: ClusterRole
 metadata:
   labels:
     app.kubernetes.io/managed-by: kustomize
-    app.kubernetes.io/name: gitea-operator
-  name: gitea-operator-woodpecker-editor-role
+    app.kubernetes.io/name: forge-operator
+  name: forge-operator-woodpecker-editor-role
 rules:
 - apiGroups:
   - hyperspike.io
@@ -843,8 +843,8 @@ kind: ClusterRole
 metadata:
   labels:
     app.kubernetes.io/managed-by: kustomize
-    app.kubernetes.io/name: gitea-operator
-  name: gitea-operator-woodpecker-viewer-role
+    app.kubernetes.io/name: forge-operator
+  name: forge-operator-woodpecker-viewer-role
 rules:
 - apiGroups:
   - hyperspike.io
@@ -866,8 +866,8 @@ kind: ClusterRole
 metadata:
   labels:
     app.kubernetes.io/managed-by: kustomize
-    app.kubernetes.io/name: gitea-operator
-  name: gitea-operator-woodpeckeragent-editor-role
+    app.kubernetes.io/name: forge-operator
+  name: forge-operator-woodpeckeragent-editor-role
 rules:
 - apiGroups:
   - hyperspike.io
@@ -893,8 +893,8 @@ kind: ClusterRole
 metadata:
   labels:
     app.kubernetes.io/managed-by: kustomize
-    app.kubernetes.io/name: gitea-operator
-  name: gitea-operator-woodpeckeragent-viewer-role
+    app.kubernetes.io/name: forge-operator
+  name: forge-operator-woodpeckeragent-viewer-role
 rules:
 - apiGroups:
   - hyperspike.io
@@ -916,59 +916,59 @@ kind: RoleBinding
 metadata:
   labels:
     app.kubernetes.io/managed-by: kustomize
-    app.kubernetes.io/name: gitea-operator
-  name: gitea-operator-leader-election-rolebinding
-  namespace: gitea-operator-system
+    app.kubernetes.io/name: forge-operator
+  name: forge-operator-leader-election-rolebinding
+  namespace: forge-operator-system
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: gitea-operator-leader-election-role
+  name: forge-operator-leader-election-role
 subjects:
 - kind: ServiceAccount
-  name: gitea-operator-controller-manager
-  namespace: gitea-operator-system
+  name: forge-operator-controller-manager
+  namespace: forge-operator-system
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
   labels:
     app.kubernetes.io/managed-by: kustomize
-    app.kubernetes.io/name: gitea-operator
-  name: gitea-operator-manager-rolebinding
+    app.kubernetes.io/name: forge-operator
+  name: forge-operator-manager-rolebinding
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: gitea-operator-manager-role
+  name: forge-operator-manager-role
 subjects:
 - kind: ServiceAccount
-  name: gitea-operator-controller-manager
-  namespace: gitea-operator-system
+  name: forge-operator-controller-manager
+  namespace: forge-operator-system
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
   labels:
     app.kubernetes.io/managed-by: kustomize
-    app.kubernetes.io/name: gitea-operator
-  name: gitea-operator-metrics-auth-rolebinding
+    app.kubernetes.io/name: forge-operator
+  name: forge-operator-metrics-auth-rolebinding
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: gitea-operator-metrics-auth-role
+  name: forge-operator-metrics-auth-role
 subjects:
 - kind: ServiceAccount
-  name: gitea-operator-controller-manager
-  namespace: gitea-operator-system
+  name: forge-operator-controller-manager
+  namespace: forge-operator-system
 ---
 apiVersion: v1
 kind: Service
 metadata:
   labels:
     app.kubernetes.io/managed-by: kustomize
-    app.kubernetes.io/name: gitea-operator
+    app.kubernetes.io/name: forge-operator
     control-plane: controller-manager
-  name: gitea-operator-controller-manager-metrics-service
-  namespace: gitea-operator-system
+  name: forge-operator-controller-manager-metrics-service
+  namespace: forge-operator-system
 spec:
   ports:
   - name: https
@@ -983,10 +983,10 @@ kind: Service
 metadata:
   labels:
     app.kubernetes.io/managed-by: kustomize
-    app.kubernetes.io/name: gitea-operator
+    app.kubernetes.io/name: forge-operator
     control-plane: controller-manager
-  name: gitea-operator-runner-webhook
-  namespace: gitea-operator-system
+  name: forge-operator-runner-webhook
+  namespace: forge-operator-system
 spec:
   ports:
   - name: runner-webhook
@@ -1001,10 +1001,10 @@ kind: Deployment
 metadata:
   labels:
     app.kubernetes.io/managed-by: kustomize
-    app.kubernetes.io/name: gitea-operator
+    app.kubernetes.io/name: forge-operator
     control-plane: controller-manager
-  name: gitea-operator-controller-manager
-  namespace: gitea-operator-system
+  name: forge-operator-controller-manager
+  namespace: forge-operator-system
 spec:
   replicas: 2
   selector:
@@ -1024,7 +1024,7 @@ spec:
         - --health-probe-bind-address=:8081
         command:
         - /manager
-        image: ghcr.io/hyperspike/gitea-operator:latest
+        image: ghcr.io/hyperspike/forge-operator:latest
         livenessProbe:
           httpGet:
             path: /healthz
@@ -1059,5 +1059,5 @@ spec:
         runAsNonRoot: true
         seccompProfile:
           type: RuntimeDefault
-      serviceAccountName: gitea-operator-controller-manager
+      serviceAccountName: forge-operator-controller-manager
       terminationGracePeriodSeconds: 10

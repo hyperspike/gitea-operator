@@ -47,7 +47,7 @@ import (
 	_ "gitea.dev/models/user"
 	_ "gitea.dev/models/webhook"
 
-	"hyperspike.io/gitea-operator/anvil/internal/backup"
+	"hyperspike.io/forge-operator/anvil/internal/backup"
 )
 
 var _ backup.Forge = backend{}

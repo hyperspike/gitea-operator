@@ -25,8 +25,8 @@ import (
 	"os/signal"
 	"syscall"
 
-	"hyperspike.io/gitea-operator/anvil/internal/backend"
-	"hyperspike.io/gitea-operator/anvil/internal/forgeinit"
+	"hyperspike.io/forge-operator/anvil/internal/backend"
+	"hyperspike.io/forge-operator/anvil/internal/forgeinit"
 )
 
 // The init containers the operator runs before the forge starts, in order.

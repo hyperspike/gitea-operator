@@ -34,8 +34,8 @@ import (
 	"k8s.io/client-go/tools/events"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
-	hyperspikeiov1 "hyperspike.io/gitea-operator/api/v1"
-	hclient "hyperspike.io/gitea-operator/internal/client"
+	hyperspikeiov1 "hyperspike.io/forge-operator/api/v1"
+	hclient "hyperspike.io/forge-operator/internal/client"
 )
 
 // mockObjectClient is an hclient.ObjectClient that keeps buckets in memory,
@@ -189,14 +189,75 @@ var _ = Describe("Gitea object storage", func() {
 
 	BeforeEach(func() {
 		name = fmt.Sprintf("objstore-%d", objectGiteaSeq.Add(1))
-		bucket = "gitea-operator-" + name + "-" + DEFAULT + "-" + host
-		user = "gitea-operator-" + name + "-" + DEFAULT
+		bucket = "forge-operator-" + name + "-" + DEFAULT + "-" + host
+		user = "forge-operator-" + name + "-" + DEFAULT
 		mock = newMockObjectClient("aws")
 		r = &GiteaReconciler{
 			Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(20),
 			NewObjectClient: mock.factory,
 		}
 		unsetEnv("AWS_REGION")
+	})
+
+	Describe("name prefix", func() {
+		stored := func() *hyperspikeiov1.Gitea {
+			GinkgoHelper()
+			fetched := &hyperspikeiov1.Gitea{}
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: name, Namespace: DEFAULT}, fetched)).To(Succeed())
+			return fetched
+		}
+
+		It("names a new Gitea's storage forge-operator-* and records the prefix", func() {
+			g := newObjectGitea(hyperspikeiov1.ObjectSpec{Type: S3})
+
+			_, _, err := upsertKeys(ctx, r, g)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(mock.recorded()).To(ContainElement("CreateBucket " + bucket))
+			Expect(stored().Annotations).To(HaveKeyWithValue(objectPrefixAnnotation, hclient.NamePrefix))
+		})
+
+		It("keeps the gitea-operator-* names of a Gitea provisioned before the rename", func() {
+			g := newObjectGitea(hyperspikeiov1.ObjectSpec{Type: S3})
+			controllerutil.AddFinalizer(g, objectFinalizer)
+			Expect(k8sClient.Update(ctx, g)).To(Succeed())
+			legacyBucket := "gitea-operator-" + name + "-" + DEFAULT + "-" + host
+			mock.buckets = []string{legacyBucket}
+
+			_, _, err := upsertKeys(ctx, r, g)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(mock.recorded()).To(Equal([]string{
+				"ListBuckets",
+				"Credentials gitea-operator-" + name + "-" + DEFAULT + " " + legacyBucket,
+			}))
+			Expect(mock.builtWith()).To(ConsistOf(HaveField("NamePrefix", hclient.LegacyNamePrefix)))
+			Expect(stored().Annotations).To(HaveKeyWithValue(objectPrefixAnnotation, hclient.LegacyNamePrefix))
+		})
+
+		It("finds a gitea-operator-* bucket created before the finalizer was added", func() {
+			g := newObjectGitea(hyperspikeiov1.ObjectSpec{Type: S3})
+			legacyBucket := "gitea-operator-" + name + "-" + DEFAULT + "-" + host
+			mock.buckets = []string{legacyBucket}
+
+			_, _, err := upsertKeys(ctx, r, g)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(mock.recorded()).NotTo(ContainElement(HavePrefix("CreateBucket")))
+			Expect(mock.builtWith()).To(HaveExactElements(
+				HaveField("NamePrefix", hclient.NamePrefix),
+				HaveField("NamePrefix", hclient.LegacyNamePrefix),
+			), "the client is rebuilt for the legacy prefix")
+			Expect(stored().Annotations).To(HaveKeyWithValue(objectPrefixAnnotation, hclient.LegacyNamePrefix))
+			Expect(objectBucketName(g)).To(Equal(legacyBucket))
+			Expect(backupBucketName(g)).To(HavePrefix("gitea-operator-backup-"))
+		})
+
+		It("keeps a recorded prefix over the finalizer", func() {
+			g := newObjectGitea(hyperspikeiov1.ObjectSpec{Type: S3})
+			controllerutil.AddFinalizer(g, objectFinalizer)
+			setObjectPrefix(g, hclient.NamePrefix)
+			Expect(objectPrefix(g)).To(Equal(hclient.NamePrefix))
+			Expect(objectBucketName(g)).To(Equal(bucket))
+			Expect(objectUserName(g)).To(Equal(user))
+		})
 	})
 
 	It("creates the bucket, issues credentials and stores them in <name>-object", func() {
@@ -274,6 +335,7 @@ var _ = Describe("Gitea object storage", func() {
 			_, _, err := upsertKeys(ctx, r, g)
 			Expect(err).NotTo(HaveOccurred())
 			want.Bucket = objectBucketName(g)
+			want.NamePrefix = hclient.NamePrefix
 			Expect(mock.builtWith()).To(Equal([]hclient.ObjectOpts{want}))
 		},
 		Entry("s3 defaults to us-east-1", hyperspikeiov1.ObjectSpec{Type: S3}, "",

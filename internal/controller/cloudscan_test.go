@@ -35,9 +35,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/yaml"
 
-	hyperv1 "hyperspike.io/gitea-operator/api/v1"
-	hclient "hyperspike.io/gitea-operator/internal/client"
-	"hyperspike.io/gitea-operator/internal/cloudscan"
+	hyperv1 "hyperspike.io/forge-operator/api/v1"
+	hclient "hyperspike.io/forge-operator/internal/client"
+	"hyperspike.io/forge-operator/internal/cloudscan"
 )
 
 const cloudScanIssuer = "https://oidc.eks.us-east-2.amazonaws.com/id/CLOUDSCAN"

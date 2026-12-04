@@ -32,8 +32,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
-	hyperv1 "hyperspike.io/gitea-operator/api/v1"
-	hclient "hyperspike.io/gitea-operator/internal/client"
+	hyperv1 "hyperspike.io/forge-operator/api/v1"
+	hclient "hyperspike.io/forge-operator/internal/client"
 )
 
 const (
@@ -65,7 +65,7 @@ func backupBucketName(gitea *hyperv1.Gitea) string {
 	if len(uid) > 12 {
 		uid = uid[:12]
 	}
-	full := objectNamePrefix + "backup-" + gitea.Name + "-" + gitea.Namespace + "-" + uid
+	full := objectPrefix(gitea) + "-backup-" + gitea.Name + "-" + gitea.Namespace + "-" + uid
 	if bucketNameRE.MatchString(full) && !strings.Contains(full, ".") {
 		return full
 	}

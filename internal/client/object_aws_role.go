@@ -58,8 +58,8 @@ func (a *AWSObjectClient) ensureRole(opts *RoleOpts) (string, error) {
 		out, err := a.iam.CreateRole(a.ctx, &iam.CreateRoleInput{
 			RoleName:                 &opts.Name,
 			AssumeRolePolicyDocument: &trust,
-			Description:              aws.String("gitea-operator: lets Gitea " + opts.Namespace + "/" + opts.ServiceAccount + " use its bucket"),
-			Tags:                     []iamtypes.Tag{{Key: aws.String("gitea-operator/bucket"), Value: aws.String(opts.Bucket)}},
+			Description:              aws.String(namePrefix(a.prefix) + ": lets Gitea " + opts.Namespace + "/" + opts.ServiceAccount + " use its bucket"),
+			Tags:                     []iamtypes.Tag{{Key: aws.String(tagKey(a.prefix, "bucket")), Value: aws.String(opts.Bucket)}},
 		})
 		if err != nil {
 			return "", err
@@ -173,7 +173,7 @@ func (a *AWSObjectClient) ensurePodIdentity(opts *RoleOpts, roleARN string) erro
 		Namespace:      &opts.Namespace,
 		ServiceAccount: &opts.ServiceAccount,
 		RoleArn:        &roleARN,
-		Tags:           map[string]string{"gitea-operator/bucket": opts.Bucket},
+		Tags:           map[string]string{tagKey(a.prefix, "bucket"): opts.Bucket},
 	}, a.inClusterRegion(opts))
 	return err
 }

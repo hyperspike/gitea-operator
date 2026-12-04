@@ -25,8 +25,8 @@ import (
 	"gitea.dev/models/db"
 	"gitea.dev/models/user"
 
-	anvil "hyperspike.io/gitea-operator/anvil/internal/backend"
-	"hyperspike.io/gitea-operator/anvil/internal/forgetest"
+	anvil "hyperspike.io/forge-operator/anvil/internal/backend"
+	"hyperspike.io/forge-operator/anvil/internal/forgetest"
 )
 
 // defaultImage is the rootless variant of the Gitea CRD's default image.

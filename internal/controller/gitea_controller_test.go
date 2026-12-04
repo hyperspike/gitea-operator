@@ -32,7 +32,8 @@ import (
 	"k8s.io/client-go/tools/events"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	hyperspikeiov1 "hyperspike.io/gitea-operator/api/v1"
+	hyperspikeiov1 "hyperspike.io/forge-operator/api/v1"
+	hclient "hyperspike.io/forge-operator/internal/client"
 )
 
 var _ = Describe("Gitea Controller", func() {
@@ -169,7 +170,9 @@ var _ = Describe("Gitea Controller", func() {
 
 		// deleting creates a Gitea holding the object storage finalizer,
 		// with spec.objectStorage when storage is set, and deletes it.
-		deleting := func(storage *hyperspikeiov1.ObjectSpec) {
+		// deleting creates a Gitea that was provisioned, with the given name
+		// prefix recorded (none, as from before the rename), and deletes it.
+		deletingWith := func(storage *hyperspikeiov1.ObjectSpec, prefix string) {
 			GinkgoHelper()
 			g := &hyperspikeiov1.Gitea{
 				ObjectMeta: metav1.ObjectMeta{
@@ -180,8 +183,15 @@ var _ = Describe("Gitea Controller", func() {
 					ObjectStorage: storage,
 				},
 			}
+			if prefix != "" {
+				setObjectPrefix(g, prefix)
+			}
 			Expect(k8sClient.Create(ctx, g)).To(Succeed())
 			Expect(k8sClient.Delete(ctx, g)).To(Succeed())
+		}
+		deleting := func(storage *hyperspikeiov1.ObjectSpec) {
+			GinkgoHelper()
+			deletingWith(storage, hclient.NamePrefix)
 		}
 
 		BeforeEach(func() {
@@ -215,11 +225,25 @@ var _ = Describe("Gitea Controller", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(res.RequeueAfter).To(BeZero())
 			Expect(mock.recorded()).To(Equal([]string{
-				"DeleteUser " + objectUserName(g),
-				"DeleteBucket " + objectBucketName(g),
+				"DeleteUser forge-operator-" + key.Name + "-" + DEFAULT,
+				"DeleteBucket forge-operator-" + key.Name + "-" + DEFAULT + "-git.example.com",
 			}), "nothing is provisioned again before it is deleted")
 			Expect(gone()).To(BeTrue())
 			noPostgresql()
+		})
+
+		It("deletes the gitea-operator-named storage of a Gitea provisioned before the rename", func() {
+			deletingWith(&hyperspikeiov1.ObjectSpec{Type: S3}, "")
+
+			_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(mock.recorded()).To(Equal([]string{
+				"DeleteUser gitea-operator-" + key.Name + "-" + DEFAULT,
+				"DeleteBucket gitea-operator-" + key.Name + "-" + DEFAULT + "-git.example.com",
+			}))
+			Expect(mock.builtWith()).To(ConsistOf(
+				HaveField("NamePrefix", hclient.LegacyNamePrefix)))
+			Expect(gone()).To(BeTrue())
 		})
 
 		It("keeps the finalizer and reports the error when cleanup fails", func() {

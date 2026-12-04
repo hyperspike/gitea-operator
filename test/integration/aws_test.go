@@ -25,8 +25,8 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	hclient "hyperspike.io/gitea-operator/internal/client"
-	"hyperspike.io/gitea-operator/test/fakes"
+	hclient "hyperspike.io/forge-operator/internal/client"
+	"hyperspike.io/forge-operator/test/fakes"
 )
 
 // The s3 object client runs against fakes.AWS, which models S3 and IAM limits

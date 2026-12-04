@@ -35,9 +35,9 @@ cert-manager, the Valkey operator and the Prometheus operator are optional;
 ## 2. Install the operator
 
 ```sh
-helm install gitea-operator oci://ghcr.io/hyperspike/charts/gitea-operator \
-  --namespace gitea-operator-system --create-namespace
-kubectl -n gitea-operator-system rollout status deployment -l control-plane=controller-manager
+helm install forge-operator oci://ghcr.io/hyperspike/charts/forge-operator \
+  --namespace forge-operator-system --create-namespace
+kubectl -n forge-operator-system rollout status deployment -l control-plane=controller-manager
 ```
 
 The operator applies its CustomResourceDefinitions when it starts, so once

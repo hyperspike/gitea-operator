@@ -11,10 +11,10 @@ metadata:
 {{- end }}
   labels:
     app.kubernetes.io/managed-by: {{ .Release.Service }}
-    app.kubernetes.io/name: {{ include "gitea-operator.name" . }}
+    app.kubernetes.io/name: {{ include "forge-operator.name" . }}
     helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}
     app.kubernetes.io/instance: {{ .Release.Name }}
-  name: {{ include "gitea-operator.resourceName" (dict "suffix" "repo-viewer-role" "context" $) }}
+  name: {{ include "forge-operator.resourceName" (dict "suffix" "repo-viewer-role" "context" $) }}
 rules:
 - apiGroups:
   - hyperspike.io

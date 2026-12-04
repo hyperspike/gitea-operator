@@ -50,14 +50,14 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
-	hclient "hyperspike.io/gitea-operator/internal/client"
+	hclient "hyperspike.io/forge-operator/internal/client"
 
 	certv1 "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
 	cmetav1 "github.com/cert-manager/cert-manager/pkg/apis/meta/v1"
 	cnpgv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 	monitoringv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
 	zalandov1 "github.com/zalando/postgres-operator/pkg/apis/acid.zalan.do/v1"
-	hyperv1 "hyperspike.io/gitea-operator/api/v1"
+	hyperv1 "hyperspike.io/forge-operator/api/v1"
 	valkeyv1 "hyperspike.io/valkey-operator/api/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -1546,6 +1546,7 @@ func objectStorageOpts(gitea *hyperv1.Gitea) *hclient.ObjectOpts {
 		Region:        objectStorageRegion(gitea),
 		KMSKey:        gitea.Spec.ObjectStorage.KMSKey,
 		Bucket:        objectBucketName(gitea),
+		NamePrefix:    objectPrefix(gitea),
 	}
 }
 

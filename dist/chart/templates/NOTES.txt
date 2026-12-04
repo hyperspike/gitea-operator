@@ -16,9 +16,9 @@ instances, in place. To check it is running:
 {{- if .Values.metrics.enabled }}
 
 Metrics are served on port {{ .Values.metrics.port }} of the
-{{ include "gitea-operator.resourceName" (dict "suffix" "controller-manager-metrics-service" "context" $) }} Service.
+{{ include "forge-operator.resourceName" (dict "suffix" "controller-manager-metrics-service" "context" $) }} Service.
 {{- if .Values.metrics.secure }} Bind the
-{{ include "gitea-operator.resourceName" (dict "suffix" "metrics-reader" "context" $) }} ClusterRole to whatever scrapes them.
+{{ include "forge-operator.resourceName" (dict "suffix" "metrics-reader" "context" $) }} ClusterRole to whatever scrapes them.
 {{- end }}
 {{- if .Values.networkPolicy.enabled }} Label the scraper's namespace
 metrics=enabled so the NetworkPolicy lets it in.

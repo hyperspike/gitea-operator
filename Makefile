@@ -131,7 +131,7 @@ GOARCH ?= amd64
 ARCHES ?= amd64 arm64
 GO_BUILD = CGO_ENABLED=0 GOOS=linux $(GO) build $(VV) \
 		-trimpath \
-		-ldflags "-X hyperspike.io/gitea-operator/internal/controller.Version=$(VERSION)" \
+		-ldflags "-X hyperspike.io/forge-operator/internal/controller.Version=$(VERSION)" \
 		-gcflags all="-trimpath=/src -trimpath=$(PWD)" \
 		-asmflags all="-trimpath=/src -trimpath=$(PWD)" \
 		-installsuffix cgo
@@ -161,7 +161,7 @@ docker-push: ## Push docker image with the manager.
 	$(CONTAINER_TOOL) push ${IMG}
 
 # docker-buildx builds and pushes one image for every architecture in ARCHES
-# (make docker-buildx IMG=myregistry/gitea-operator:0.0.1). The Dockerfile
+# (make docker-buildx IMG=myregistry/forge-operator:0.0.1). The Dockerfile
 # only copies the binaries built above, so no emulation is involved.
 comma := ,
 empty :=
@@ -169,10 +169,10 @@ space := $(empty) $(empty)
 PLATFORMS ?= $(subst $(space),$(comma),$(addprefix linux/,$(ARCHES)))
 .PHONY: docker-buildx
 docker-buildx: image-binaries ## Build and push a multi-arch docker image for the manager.
-	- $(CONTAINER_TOOL) buildx create --name gitea-operator-builder
-	$(CONTAINER_TOOL) buildx use gitea-operator-builder
+	- $(CONTAINER_TOOL) buildx create --name forge-operator-builder
+	$(CONTAINER_TOOL) buildx use forge-operator-builder
 	- $(CONTAINER_TOOL) buildx build --push --platform=$(PLATFORMS) --tag ${IMG} .
-	- $(CONTAINER_TOOL) buildx rm gitea-operator-builder
+	- $(CONTAINER_TOOL) buildx rm forge-operator-builder
 
 .PHONY: build-installer
 build-installer: manifests generate kustomize ## Generate dist/install.yaml (no CRDs: the operator applies them).
@@ -228,7 +228,7 @@ helm-package: helm ## Package the chart for a release into dist/: make helm-pack
 
 .PHONY: helm-push
 helm-push: helm-package ## Push the packaged chart to CHART_REPO (log in with helm registry login first).
-	$(HELM) push dist/gitea-operator-$(CHART_VERSION).tgz $(CHART_REPO)
+	$(HELM) push dist/forge-operator-$(CHART_VERSION).tgz $(CHART_REPO)
 
 .PHONY: helm-registry-login
 helm-registry-login: helm ## Log helm in to a registry: HELM_REGISTRY, HELM_REGISTRY_USER and HELM_REGISTRY_PASSWORD.
@@ -408,9 +408,9 @@ endef
 ##@ Helm Deployment
 
 ## Namespace to deploy the Helm release
-HELM_NAMESPACE ?= gitea-operator-system
+HELM_NAMESPACE ?= forge-operator-system
 ## Name of the Helm release
-HELM_RELEASE ?= gitea-operator
+HELM_RELEASE ?= forge-operator
 ## Path to the Helm chart directory
 HELM_CHART_DIR ?= dist/chart
 ## Additional arguments to pass to helm commands

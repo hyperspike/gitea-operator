@@ -41,7 +41,7 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 
-	hclient "hyperspike.io/gitea-operator/internal/client"
+	hclient "hyperspike.io/forge-operator/internal/client"
 )
 
 const azuriteImage = "mcr.microsoft.com/azure-storage/azurite:3.35.0"
@@ -58,7 +58,7 @@ func (staticToken) GetToken(context.Context, policy.TokenRequestOptions) (azcore
 // the storage account's keys.
 var _ = Describe("Object storage clients", func() {
 	Context("azure backup access", Ordered, func() {
-		const bucket = "gitea-operator-backup-it"
+		const bucket = "forge-operator-backup-it"
 		var (
 			ctx     = context.Background()
 			account = hclient.AzureSettings{
@@ -68,7 +68,7 @@ var _ = Describe("Object storage clients", func() {
 			blobURL string
 			obj     hclient.ObjectClient
 			owner   *container.Client
-			who     = hclient.Principal{User: "gitea-operator-it-default"}
+			who     = hclient.Principal{User: "forge-operator-it-default"}
 		)
 
 		BeforeAll(func() {
@@ -118,7 +118,7 @@ var _ = Describe("Object storage clients", func() {
 				ARM:           armOpts,
 				BlobURL:       func(string) string { return blobURL },
 				TokenProtocol: sas.ProtocolHTTPSandHTTP,
-			}, &hclient.ObjectOpts{CloudProvider: "azure", Region: "westeurope", Bucket: "gitea-operator-it"})
+			}, &hclient.ObjectOpts{CloudProvider: "azure", Region: "westeurope", Bucket: "forge-operator-it"})
 			Expect(err).NotTo(HaveOccurred())
 
 			// Resource Manager would create the container with the account.

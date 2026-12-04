@@ -26,7 +26,7 @@ import (
 	"github.com/onsi/ginkgo/v2"
 	"google.golang.org/api/option"
 
-	hclient "hyperspike.io/gitea-operator/internal/client"
+	hclient "hyperspike.io/forge-operator/internal/client"
 )
 
 // SetAWSEnv points the AWS SDK's default config, which the s3 object client

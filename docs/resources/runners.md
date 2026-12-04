@@ -167,7 +167,7 @@ pod for it. `status.queuedJobs` is the Runner's share, `activeRunners` and
 `idleRunners` count its pods, and the `JobsUnmatched` condition is True,
 with a Warning event, while queued jobs match no Ephemeral `Runner`'s
 labels. The operator exports the same as the metrics
-`gitea_operator_runner_queued_jobs` and `gitea_operator_runner_pods`.
+`forge_operator_runner_queued_jobs` and `forge_operator_runner_pods`.
 Instance-wide and org `Runner`s don't share a queue, so both may start a
 pod for an org's job; the one left without a job is removed after
 `idleTimeoutMinutes`.
@@ -210,13 +210,13 @@ delivery only costs time. Instance-wide `Runner`s keep polling: neither
 forge sends job events to system webhooks.
 
 The manager listens on `--runner-webhook-bind-address` (`:9444`), behind the
-`gitea-operator-runner-webhook` Service; the install and the chart include
+`forge-operator-runner-webhook` Service; the install and the chart include
 it, and its NetworkPolicy admits any source, since deliveries are checked
 against their `Runner`'s secret. Set the URL forges reach it at:
 
 ```yaml
 args:
-- --runner-webhook-url=http://gitea-operator-runner-webhook.gitea-operator-system.svc:9444
+- --runner-webhook-url=http://forge-operator-runner-webhook.forge-operator-system.svc:9444
 ```
 
 Gitea and Forgejo only deliver to private addresses they allow. The

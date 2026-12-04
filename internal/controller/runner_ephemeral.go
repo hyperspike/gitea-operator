@@ -39,7 +39,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 
-	hyperv1 "hyperspike.io/gitea-operator/api/v1"
+	hyperv1 "hyperspike.io/forge-operator/api/v1"
 )
 
 const (
@@ -77,12 +77,12 @@ const (
 // runnerQueuedJobs is the operator's view of each Ephemeral Runner's
 // queue, which neither forge exports.
 var runnerQueuedJobs = prometheus.NewGaugeVec(prometheus.GaugeOpts{
-	Name: "gitea_operator_runner_queued_jobs",
+	Name: "forge_operator_runner_queued_jobs",
 	Help: "Queued Actions jobs assigned to an Ephemeral Runner.",
 }, []string{"namespace", "name"})
 
 var runnerPods = prometheus.NewGaugeVec(prometheus.GaugeOpts{
-	Name: "gitea_operator_runner_pods",
+	Name: "forge_operator_runner_pods",
 	Help: "Runner pods of an Ephemeral Runner, by state (active or idle).",
 }, []string{"namespace", "name", "state"})
 

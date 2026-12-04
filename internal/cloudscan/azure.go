@@ -17,7 +17,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/security/keyvault/azkeys"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/container"
 
-	hclient "hyperspike.io/gitea-operator/internal/client"
+	hclient "hyperspike.io/forge-operator/internal/client"
 )
 
 const (
@@ -39,7 +39,7 @@ const (
 
 	// azureActiveKeyTag is the account tag the client keeps the name of the
 	// key Gitea uses in.
-	azureActiveKeyTag = "gitea-operator/active-key"
+	azureActiveKeyTag = "forge-operator/active-key"
 )
 
 // AzureAccountName is the storage account the client makes for bucket

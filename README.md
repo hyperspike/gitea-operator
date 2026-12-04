@@ -1,11 +1,11 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/img/logo-dark.svg">
-    <img src="docs/img/logo.svg" alt="gitea-operator logo: an anvil and a lightning bolt in a purple heptagon" width="160">
+    <img src="docs/img/logo.svg" alt="forge-operator logo: an anvil and a lightning bolt in a purple heptagon" width="160">
   </picture>
 </p>
 
-# gitea-operator
+# forge-operator
 
 A Kubernetes operator that deploys and manages [Gitea](https://github.com/go-gitea/gitea)
 and [Forgejo](https://forgejo.org), along with the users, organizations, teams,
@@ -97,8 +97,8 @@ Gitea 1.20 and Forgejo 11 and later.
 ## Installing
 
 ```sh
-helm install gitea-operator oci://ghcr.io/hyperspike/charts/gitea-operator \
-  --namespace gitea-operator-system --create-namespace
+helm install forge-operator oci://ghcr.io/hyperspike/charts/forge-operator \
+  --namespace forge-operator-system --create-namespace
 ```
 
 You also need a Postgres operator (Zalando or CloudNativePG), and optionally
@@ -106,6 +106,10 @@ cert-manager, the Valkey operator and the Prometheus operator.
 [Installation](docs/installation.md) covers the release bundle, the
 manager's flags, upgrades and uninstalling, and
 [Getting started](docs/getting-started.md) walks through a first instance.
+
+This project was called gitea-operator up to v0.2.0; see
+[Upgrading from gitea-operator](docs/gitea/upgrading.md#upgrading-from-gitea-operator)
+to move an existing install.
 
 ## Documentation
 

@@ -72,7 +72,7 @@ make docker-build IMG=localhost:5000/controller:$TAG
 docker push localhost:5000/controller:$TAG
 make build-installer IMG=localhost:5000/controller:$TAG
 kubectl apply -f dist/install.yaml
-kubectl -n gitea-operator-system rollout status deployment/gitea-operator-controller-manager
+kubectl -n forge-operator-system rollout status deployment/forge-operator-controller-manager
 
 kubectl apply -f config/samples/v1_gitea.yaml
 make tunnel                # in another shell: reach the ingress
@@ -86,9 +86,9 @@ EKS or GKE clusters with OpenTofu.
 ## Deploying from source
 
 ```sh
-make docker-build docker-push IMG=<registry>/gitea-operator:<tag>
-make deploy IMG=<registry>/gitea-operator:<tag>
-# or: make helm-deploy IMG=<registry>/gitea-operator:<tag>
+make docker-build docker-push IMG=<registry>/forge-operator:<tag>
+make deploy IMG=<registry>/forge-operator:<tag>
+# or: make helm-deploy IMG=<registry>/forge-operator:<tag>
 ```
 
 `make docker-build` builds for `linux/amd64`; `GOARCH=arm64` builds for arm64

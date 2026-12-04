@@ -4,17 +4,17 @@ kind: Certificate
 metadata:
   labels:
     app.kubernetes.io/managed-by: {{ .Release.Service }}
-    app.kubernetes.io/name: {{ include "gitea-operator.name" . }}
+    app.kubernetes.io/name: {{ include "forge-operator.name" . }}
     helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}
     app.kubernetes.io/instance: {{ .Release.Name }}
-  name: {{ include "gitea-operator.resourceName" (dict "suffix" "metrics-certs" "context" $) }}
+  name: {{ include "forge-operator.resourceName" (dict "suffix" "metrics-certs" "context" $) }}
   namespace: {{ .Release.Namespace }}
 spec:
   dnsNames:
-  - {{ include "gitea-operator.resourceName" (dict "suffix" "controller-manager-metrics-service" "context" $) }}.{{ .Release.Namespace }}.svc
-  - {{ include "gitea-operator.resourceName" (dict "suffix" "controller-manager-metrics-service" "context" $) }}.{{ .Release.Namespace }}.svc.cluster.local
+  - {{ include "forge-operator.resourceName" (dict "suffix" "controller-manager-metrics-service" "context" $) }}.{{ .Release.Namespace }}.svc
+  - {{ include "forge-operator.resourceName" (dict "suffix" "controller-manager-metrics-service" "context" $) }}.{{ .Release.Namespace }}.svc.cluster.local
   issuerRef:
     kind: Issuer
-    name: {{ include "gitea-operator.resourceName" (dict "suffix" "selfsigned-issuer" "context" $) }}
-  secretName: {{ include "gitea-operator.metricsCertSecretName" . }}
+    name: {{ include "forge-operator.resourceName" (dict "suffix" "selfsigned-issuer" "context" $) }}
+  secretName: {{ include "forge-operator.metricsCertSecretName" . }}
 {{- end }}

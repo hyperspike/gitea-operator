@@ -3,8 +3,8 @@
 # Helm plugin wraps the cert-manager resources and the manager's certificate
 # mount in certManager.enabled; the chart adds its own ServiceMonitor
 # (prometheus.enabled). Keep the rest in step with config/default.
-namespace: gitea-operator-system
-namePrefix: gitea-operator-
+namespace: forge-operator-system
+namePrefix: forge-operator-
 
 resources:
 - ../rbac

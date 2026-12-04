@@ -25,6 +25,10 @@ Whichever cloud you use:
   versions for 30 days (repository archives for 1), and block public access.
 - Deleting the Gitea deletes its bucket, with everything in it, and schedules
   the key the operator created for deletion. Backup buckets are kept.
+- What the operator creates is named and tagged `forge-operator-*`. Storage
+  created before the project was renamed from gitea-operator keeps its
+  `gitea-operator-*` names; see
+  [Upgrading from gitea-operator](../gitea/upgrading.md#object-storage-created-before-the-rename).
 
 The OpenTofu in `hack/aws` and `hack/gcp` builds test clusters with these
 permissions.

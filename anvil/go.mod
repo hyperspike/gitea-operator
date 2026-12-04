@@ -1,4 +1,4 @@
-module hyperspike.io/gitea-operator/anvil
+module hyperspike.io/forge-operator/anvil
 
 go 1.27.4
 
@@ -7,7 +7,7 @@ require (
 	github.com/onsi/ginkgo/v2 v2.35.0
 	github.com/onsi/gomega v1.44.0
 	github.com/testcontainers/testcontainers-go v0.45.0
-	hyperspike.io/gitea-operator v0.0.16
+	hyperspike.io/forge-operator v0.0.16
 	k8s.io/api v0.37.3
 	k8s.io/apimachinery v0.37.3
 	k8s.io/client-go v0.37.3
@@ -151,4 +151,4 @@ require (
 )
 
 // The operator API lives in the parent module of this repository.
-replace hyperspike.io/gitea-operator => ../
+replace hyperspike.io/forge-operator => ../

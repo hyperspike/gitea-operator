@@ -77,9 +77,9 @@ way through `Backup` `status.phase`, or the `Gitea`'s
 
 The manager serves controller-runtime metrics (reconcile counts, errors and
 durations, work queue depth) over HTTPS on port 8443 of the Service
-`gitea-operator-controller-manager-metrics-service`. Only callers the API
+`forge-operator-controller-manager-metrics-service`. Only callers the API
 server allows to `get` the `/metrics` URL can read them: bind the
-`gitea-operator-metrics-reader` ClusterRole to your Prometheus's
+`forge-operator-metrics-reader` ClusterRole to your Prometheus's
 ServiceAccount.
 
 With Helm, `prometheus.enabled: true` adds a ServiceMonitor for it, and

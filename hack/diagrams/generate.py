@@ -141,7 +141,7 @@ class Diagram:
 
     def xml(self):
         body = "\n        ".join(self.cells)
-        return f"""<mxfile host="gitea-operator hack/diagrams/generate.py">
+        return f"""<mxfile host="forge-operator hack/diagrams/generate.py">
   <diagram id="{self.name}" name="{escape(self.title)}">
     <mxGraphModel grid="0" page="0" background="#ffffff" math="0" shadow="0">
       <root>
@@ -158,7 +158,7 @@ class Diagram:
 def architecture():
     d = Diagram("architecture", "How it works")
     # Operator, across the top.
-    d.group("gitea-operator-system: the manager Deployment (leader-elected)",
+    d.group("forge-operator-system: the manager Deployment (leader-elected)",
             260, 20, 720, 160, OPERATOR, icons=["deploy"])
     ctrl = d.box("<b>Gitea</b> controller<br>StatefulSet, Services, Ingress or routes,<br>"
                  "certificates, NetworkPolicies, buckets, backups", 280, 60, 335, 90, OPERATOR,
@@ -240,7 +240,7 @@ def backup_restore():
     backup = d.box("<b>Backup</b><br>Pending → Running →<br>Completed / Failed", 560, 30, 200, 80, CR,
                     icons=["crd"])
     anvil = d.box("<b>anvil</b> in the<br>forge pod", 560, 180, 200, 60, ANVIL, icons=["pod"])
-    bucket = d.box("<b>backup bucket</b><br>gitea-operator-backup-…<br>Gitea: list, read, write,<br>"
+    bucket = d.box("<b>backup bucket</b><br>forge-operator-backup-…<br>Gitea: list, read, write,<br>"
                    "no delete; versioned 30 days", 860, 130, 230, 150, CLOUD,
                    icons=["s3", "gcs", "azure"], size=32, place="top")
     d.box("&lt;backup&gt;/<br>&nbsp;database.sql.gz<br>&nbsp;data.tar.gz<br>&nbsp;repos.tar.gz<br>"

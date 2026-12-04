@@ -29,8 +29,8 @@ import (
 	"k8s.io/client-go/tools/events"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	hyperspikeiov1 "hyperspike.io/gitea-operator/api/v1"
-	hclient "hyperspike.io/gitea-operator/internal/client"
+	hyperspikeiov1 "hyperspike.io/forge-operator/api/v1"
+	hclient "hyperspike.io/forge-operator/internal/client"
 )
 
 const azureTestHost = "azure.example.com"
@@ -71,14 +71,14 @@ var _ = Describe("Gitea object storage on Azure", func() {
 
 	It("writes backups to the backup bucket's container", func() {
 		g := azureGitea("az-endpoint")
-		backupAccount := hclient.AzureAccountName("gitea-operator-backup-x")
-		Expect(backupEndpoint(g, "gitea-operator-backup-x")).To(Equal(
+		backupAccount := hclient.AzureAccountName("forge-operator-backup-x")
+		Expect(backupEndpoint(g, "forge-operator-backup-x")).To(Equal(
 			"https://" + backupAccount + ".blob.core.windows.net/" + hclient.AzureContainer))
 
 		By("reaching the backup account on the domain of the Gitea's own endpoint")
 		account := hclient.AzureAccountName(objectBucketName(g))
 		g.Spec.ObjectStorage.Endpoint = "https://" + account + ".blob.core.usgovcloudapi.net/"
-		Expect(backupEndpoint(g, "gitea-operator-backup-x")).To(Equal(
+		Expect(backupEndpoint(g, "forge-operator-backup-x")).To(Equal(
 			"https://" + backupAccount + ".blob.core.usgovcloudapi.net/" + hclient.AzureContainer))
 
 		g.Spec.ObjectStorage = &hyperspikeiov1.ObjectSpec{Type: S3, Endpoint: "s3.example.com"}
@@ -88,14 +88,14 @@ var _ = Describe("Gitea object storage on Azure", func() {
 	It("restores with the backup's container and the restore token", func() {
 		g := azureGitea("az-restore")
 		spec := &corev1.PodSpec{}
-		addRestoreContainer(g, spec, &hyperspikeiov1.BackupDestination{Type: Azure, Bucket: "gitea-operator-backup-x", Path: "nightly/"})
+		addRestoreContainer(g, spec, &hyperspikeiov1.BackupDestination{Type: Azure, Bucket: "forge-operator-backup-x", Path: "nightly/"})
 		Expect(spec.InitContainers).To(HaveLen(1))
 		vars := map[string]corev1.EnvVar{}
 		for _, e := range spec.InitContainers[0].Env {
 			vars[e.Name] = e
 		}
 		Expect(vars["ANVIL_RESTORE_TYPE"].Value).To(Equal(Azure))
-		Expect(vars["ANVIL_RESTORE_ENDPOINT"].Value).To(Equal(hclient.Azure.ContainerURL("gitea-operator-backup-x", "")))
+		Expect(vars["ANVIL_RESTORE_ENDPOINT"].Value).To(Equal(hclient.Azure.ContainerURL("forge-operator-backup-x", "")))
 		token := vars["ANVIL_RESTORE_TOKEN"].ValueFrom
 		Expect(token).NotTo(BeNil())
 		Expect(token.SecretKeyRef.Name).To(Equal(backupTokenSecret(g)))
