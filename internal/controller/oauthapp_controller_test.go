@@ -346,6 +346,33 @@ var _ = Describe("OAuthApp Controller", func() {
 		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, secretKey, &corev1.Secret{}))).To(BeTrue())
 	})
 
+	It("keeps spec.secretLabels on the Secret, including one written again, and removes the ones dropped", func() {
+		const partOf = "app.kubernetes.io/part-of"
+		newApp(func(a *hyperspikeiov1.OAuthApp) {
+			a.Spec.SecretLabels = map[string]string{partOf: "argocd", "team": "platform"}
+		})
+		reconcileOK()
+		s := getSecret()
+		Expect(s.Labels).To(HaveKeyWithValue(partOf, "argocd"))
+		Expect(s.Labels).To(HaveKeyWithValue("team", "platform"))
+
+		s.Labels["mine"] = "kept"
+		Expect(k8sClient.Update(ctx, s)).To(Succeed())
+		app := &hyperspikeiov1.OAuthApp{}
+		Expect(k8sClient.Get(ctx, key, app)).To(Succeed())
+		app.Spec.SecretLabels = map[string]string{partOf: "argocd"}
+		Expect(k8sClient.Update(ctx, app)).To(Succeed())
+		reconcileOK()
+		s = getSecret()
+		Expect(s.Labels).To(HaveKeyWithValue(partOf, "argocd"))
+		Expect(s.Labels).NotTo(HaveKey("team"), "a label the spec drops is removed")
+		Expect(s.Labels).To(HaveKeyWithValue("mine", "kept"), "labels added some other way are left alone")
+
+		Expect(k8sClient.Delete(ctx, s)).To(Succeed())
+		reconcileOK()
+		Expect(getSecret().Labels).To(HaveKeyWithValue(partOf, "argocd"), "a Secret written again is labelled again")
+	})
+
 	It("refuses to overwrite a Secret it doesn't own", func() {
 		Expect(k8sClient.Create(ctx, &corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{Name: secretKey.Name, Namespace: DEFAULT},

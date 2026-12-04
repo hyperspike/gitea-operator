@@ -190,6 +190,17 @@ spec:
                 minItems: 1
                 type: array
                 x-kubernetes-list-type: set
+              secretLabels:
+                additionalProperties:
+                  type: string
+                description: |-
+                  secretLabels are labels put on the Secret, such as
+                  app.kubernetes.io/part-of: argocd for Argo CD to read it. They are set
+                  again whenever the Secret is written, including when it is created
+                  again after being deleted, and removed once the spec drops them.
+                  Other labels on the Secret are left alone.
+                maxProperties: 32
+                type: object
               secretName:
                 description: |-
                   secretName is the Secret the application's credentials are written

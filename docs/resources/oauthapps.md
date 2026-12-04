@@ -35,6 +35,7 @@ asks them to authorize it.
 | `confidential` | `true` | A confidential client authenticates with its client secret. Set `false` for a CLI or single-page app, which uses PKCE |
 | `skipSecondaryAuthorization` | `false` | Signs users in without asking them to authorize the application. Gitea 1.23 and later: Forgejo and older Gitea ignore it |
 | `secretName` | `<name>-oauth-client` | The Secret the credentials are written to |
+| `secretLabels` | none | Labels put on the Secret, such as `app.kubernetes.io/part-of: argocd`. Kept when the Secret is written again, and removed once the spec drops them; other labels are left alone |
 
 Like the other in-forge resources, `instance` can be a
 [`connection`](external.md) to a forge the operator doesn't deploy.
@@ -89,10 +90,24 @@ regeneration.
 
 Argo CD reads `$<secret>:<key>` references from Secrets labelled
 `app.kubernetes.io/part-of: argocd` in its namespace, so put the OAuthApp in
-Argo CD's namespace and label its Secret. The references keep the
-credentials out of the ConfigMap:
+Argo CD's namespace and label its Secret through `secretLabels`. The
+references keep the credentials out of the ConfigMap:
 
 ```yaml
+apiVersion: hyperspike.io/v1
+kind: OAuthApp
+metadata:
+  name: argocd
+  namespace: argocd
+spec:
+  instance:
+    name: git
+    namespace: git
+  redirectURIs:
+  - https://argocd.example.com/auth/callback
+  secretLabels:
+    app.kubernetes.io/part-of: argocd
+---
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -108,13 +123,8 @@ data:
     requestedScopes: [openid, profile, email, groups]
 ```
 
-```sh
-kubectl -n argocd label secret argocd-oauth-client app.kubernetes.io/part-of=argocd
-```
-
-The operator keeps labels added to the Secret, but a Secret it writes again
-after it was deleted needs labelling again. With a private CA, give
-`oidc.config` the PEM in the Secret's `ca.crt` as `rootCA`.
+With a private CA, give `oidc.config` the PEM in the Secret's `ca.crt` as
+`rootCA`.
 
 ### Grafana
 

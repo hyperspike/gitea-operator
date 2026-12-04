@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -41,6 +42,10 @@ import (
 )
 
 const oauthAppFinalizer = "oauthapp.hyperspike.io/finalizer"
+
+// oauthSecretLabelsAnnotation on an OAuthApp's Secret lists the label keys
+// spec.secretLabels set on it.
+const oauthSecretLabelsAnnotation = "hyperspike.io/secret-labels" // #nosec G101 -- an annotation name, not a credential
 
 // Keys of an OAuthApp's Secret.
 const (
@@ -357,11 +362,38 @@ func (r *OAuthAppReconciler) writeSecret(ctx context.Context, app *hyperv1.OAuth
 			secret.Annotations = map[string]string{}
 		}
 		secret.Annotations[oauthApplicationIDAnnotation] = strconv.FormatInt(id, 10)
+		applySecretLabels(secret, app.Spec.SecretLabels)
 		secret.Type = corev1.SecretTypeOpaque
 		secret.Data = data
 		return controllerutil.SetControllerReference(app, secret, r.Scheme)
 	})
 	return err
+}
+
+// applySecretLabels sets spec.secretLabels on secret, and removes the ones
+// it set before that the spec has dropped. oauthSecretLabelsAnnotation
+// records which labels came from the spec, so labels added some other way
+// are left alone.
+func applySecretLabels(secret *corev1.Secret, want map[string]string) {
+	if prev := secret.Annotations[oauthSecretLabelsAnnotation]; prev != "" {
+		for k := range strings.SplitSeq(prev, ",") {
+			if _, ok := want[k]; !ok {
+				delete(secret.Labels, k)
+			}
+		}
+	}
+	if len(want) == 0 {
+		delete(secret.Annotations, oauthSecretLabelsAnnotation)
+		return
+	}
+	if secret.Labels == nil {
+		secret.Labels = map[string]string{}
+	}
+	keys := slices.Sorted(maps.Keys(want))
+	for _, k := range keys {
+		secret.Labels[k] = want[k]
+	}
+	secret.Annotations[oauthSecretLabelsAnnotation] = strings.Join(keys, ",")
 }
 
 // deleteOwnedSecret deletes a Secret the OAuthApp owns, such as the one it

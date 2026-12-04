@@ -72,6 +72,15 @@ type OAuthAppSpec struct {
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
 	// +optional
 	SecretName string `json:"secretName,omitempty"`
+
+	// secretLabels are labels put on the Secret, such as
+	// app.kubernetes.io/part-of: argocd for Argo CD to read it. They are set
+	// again whenever the Secret is written, including when it is created
+	// again after being deleted, and removed once the spec drops them.
+	// Other labels on the Secret are left alone.
+	// +kubebuilder:validation:MaxProperties=32
+	// +optional
+	SecretLabels map[string]string `json:"secretLabels,omitempty"`
 }
 
 // OAuthAppStatus is the observed state of an OAuthApp.
