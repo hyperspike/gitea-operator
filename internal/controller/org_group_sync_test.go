@@ -42,7 +42,11 @@ var _ = Describe("Group-synced teams", func() {
 	authFor := func(name, inst string, m map[string]map[string][]string) hyperspikeiov1.Auth {
 		return hyperspikeiov1.Auth{
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT},
-			Spec:       hyperspikeiov1.AuthSpec{Instance: hyperspikeiov1.InstanceType{Name: inst}, GroupTeamMap: m},
+			Spec: hyperspikeiov1.AuthSpec{
+				Instance:       hyperspikeiov1.InstanceType{Name: inst},
+				GroupClaimName: "groups",
+				GroupTeamMap:   m,
+			},
 		}
 	}
 	orgOn := func(name, gitea string) *hyperspikeiov1.Org {
