@@ -459,13 +459,17 @@ var _ = Describe("Forge settings", func() {
 
 				It("waits for a team that doesn't exist, then gives it access", func() {
 					updatePlatform(func(r *hyperv1.Repo) { r.Spec.Teams = []string{deployers} })
-					mustReconcile(ctx, repos, pKey())
+					// A team created in the web UI has no watch, so the Repo
+					// retries.
+					res, err := repos.Reconcile(ctx, ctrl.Request{NamespacedName: pKey()})
+					Expect(err).NotTo(HaveOccurred())
+					Expect(res.RequeueAfter).To(BeNumerically(">", 0))
 					c := ready()
 					Expect(c.Status).To(Equal(metav1.ConditionFalse))
 					Expect(c.Reason).To(Equal("TeamNotFound"))
 					Expect(c.Message).To(ContainSubstring(deployers))
 
-					_, _, err := api.CreateTeam(owner, g.CreateTeamOption{Name: deployers, Permission: g.AccessModeWrite,
+					_, _, err = api.CreateTeam(owner, g.CreateTeamOption{Name: deployers, Permission: g.AccessModeWrite,
 						Units: []g.RepoUnitType{g.RepoUnitCode}})
 					Expect(err).NotTo(HaveOccurred())
 					mustReconcile(ctx, repos, pKey())

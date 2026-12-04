@@ -23,6 +23,7 @@ BACKEND ?= gitea
 # against a pinned checkout (see backends/forgejo/go.mod).
 FORGEJO_VERSION ?= v17.0.2
 FORGEJO_REPO ?= https://codeberg.org/forgejo/forgejo.git
+FORGEJO_MIRROR ?= https://code.forgejo.org/forgejo/forgejo.git
 FORGEJO_SRC := backends/forgejo/.forgejo-src
 FORGEJO_STAMP := $(FORGEJO_SRC)/.anvil-$(FORGEJO_VERSION)
 
@@ -172,10 +173,17 @@ check-tidy: forgejo-src ## Check each module's go.mod and go.sum are tidy; run g
 
 .PHONY: forgejo-src
 forgejo-src: $(FORGEJO_STAMP) ## Fetch the pinned Forgejo source the forgejo backend builds against.
+# Codeberg sometimes answers CI with a 504, so each source is tried a few
+# times, then the mirror on Forgejo's own instance.
 $(FORGEJO_STAMP):
-	rm -rf $(FORGEJO_SRC)
-	git -c advice.detachedHead=false clone -q --depth 1 --branch $(FORGEJO_VERSION) $(FORGEJO_REPO) $(FORGEJO_SRC)
-	touch $@
+	$Qfor repo in $(FORGEJO_REPO) $(FORGEJO_MIRROR); do \
+		for try in 1 2 3; do \
+			rm -rf $(FORGEJO_SRC); \
+			git -c advice.detachedHead=false clone -q --depth 1 --branch $(FORGEJO_VERSION) $$repo $(FORGEJO_SRC) && \
+				touch $@ && exit 0; \
+			echo "cloning $$repo failed (attempt $$try)"; sleep $$((try * 5)); \
+		done; \
+	done; exit 1
 
 .PHONY: run
 run: manifests generate fmt vet ## Run a controller from your host (BACKEND=gitea|forgejo).
