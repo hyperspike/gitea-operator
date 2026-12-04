@@ -36,6 +36,7 @@ const (
 var _ = Describe("Auth Controller", func() {
 	ctx := context.Background()
 	key := types.NamespacedName{Name: "auth-test", Namespace: DEFAULT}
+	gitInstance := hyperspikeiov1.InstanceType{Name: "git"}
 
 	secretRef := func(key string) corev1.SecretKeySelector {
 		return corev1.SecretKeySelector{
@@ -48,17 +49,54 @@ var _ = Describe("Auth Controller", func() {
 		cleanup(ctx, &hyperspikeiov1.Auth{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace}})
 	})
 
-	It("rejects an Auth without scopes", func() {
+	It("rejects an OpenID Connect Auth without a discovery URL", func() {
 		auth := &hyperspikeiov1.Auth{
 			ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace},
 			Spec: hyperspikeiov1.AuthSpec{
 				Provider:     "openidConnect",
 				ClientID:     secretRef("id"),
 				ClientSecret: secretRef("secret"),
-				Instance:     hyperspikeiov1.InstanceType{Name: "git"},
+				Instance:     gitInstance,
 			},
 		}
-		Expect(k8sClient.Create(ctx, auth)).NotTo(Succeed())
+		err := k8sClient.Create(ctx, auth)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("needs autoDiscoveryURL"))
+	})
+
+	It("rejects a required claim value without its name", func() {
+		auth := &hyperspikeiov1.Auth{
+			ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace},
+			Spec: hyperspikeiov1.AuthSpec{
+				Provider:           "github",
+				ClientID:           secretRef("id"),
+				ClientSecret:       secretRef("secret"),
+				RequiredClaimValue: "example.com",
+				Instance:           gitInstance,
+			},
+		}
+		err := k8sClient.Create(ctx, auth)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("requiredClaimValue needs requiredClaimName"))
+	})
+
+	It("accepts an OAuth2 provider with only credentials and custom URLs", func() {
+		auth := &hyperspikeiov1.Auth{
+			ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace},
+			Spec: hyperspikeiov1.AuthSpec{
+				Provider:     "github",
+				ClientID:     secretRef("id"),
+				ClientSecret: secretRef("secret"),
+				CustomURLs: &hyperspikeiov1.AuthCustomURLs{
+					AuthURL:    "https://ghe.example/login/oauth/authorize",
+					TokenURL:   "https://ghe.example/login/oauth/access_token",
+					ProfileURL: "https://ghe.example/api/v3/user",
+					EmailURL:   "https://ghe.example/api/v3/user/emails",
+				},
+				Instance: gitInstance,
+			},
+		}
+		Expect(k8sClient.Create(ctx, auth)).To(Succeed())
 	})
 
 	It("reconciles a valid Auth", func() {
@@ -71,7 +109,7 @@ var _ = Describe("Auth Controller", func() {
 				AutoDiscoveryURL: "https://oidc.example.com/.well-known/openid-configuration",
 				Scopes:           []string{"openid", "email"},
 				GroupClaimName:   "groups",
-				Instance:         hyperspikeiov1.InstanceType{Name: "git"},
+				Instance:         gitInstance,
 			},
 		}
 		Expect(k8sClient.Create(ctx, auth)).To(Succeed())

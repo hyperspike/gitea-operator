@@ -126,12 +126,16 @@ func registeredSettings(cfg *oauth2.Source) anvil.OAuth2Source {
 		ClientID:         cfg.ClientID,
 		ClientSecret:     cfg.ClientSecret,
 		AutoDiscoveryURL: cfg.OpenIDConnectAutoDiscoveryURL,
+		CustomURLs:       customURLs(cfg.CustomURLMapping),
 		Scopes:           cfg.Scopes,
 	}
 }
 
 // applyOAuth2Source sets the fields an Auth manages, keeping the rest.
 func applyOAuth2Source(cfg *oauth2.Source, src anvil.OAuth2Source) error {
+	if src.ExternalIDClaim != "" {
+		return fmt.Errorf("%w: externalIDClaim is Gitea only", anvil.ErrUnsupported)
+	}
 	groupTeamMap, err := anvil.EncodeGroupTeamMap(src.GroupTeamMap)
 	if err != nil {
 		return err
@@ -144,6 +148,14 @@ func applyOAuth2Source(cfg *oauth2.Source, src anvil.OAuth2Source) error {
 	cfg.Scopes = slices.Clone(src.Scopes)
 	cfg.OpenIDConnectAutoDiscoveryURL = src.AutoDiscoveryURL
 	cfg.GroupClaimName = src.GroupClaimName
+	cfg.CustomURLMapping = customURLMapping(src.CustomURLs)
+	cfg.IconURL = src.IconURL
+	cfg.RequiredClaimName = src.RequiredClaimName
+	cfg.RequiredClaimValue = src.RequiredClaimValue
+	cfg.AdminGroup = src.AdminGroup
+	cfg.RestrictedGroup = src.RestrictedGroup
+	cfg.SkipLocalTwoFA = src.SkipLocalTwoFactor
+	cfg.AttributeSSHPublicKey = src.SSHPublicKeyClaim
 	return nil
 }
 
@@ -155,5 +167,42 @@ func oauth2SourceMatches(cfg *oauth2.Source, src anvil.OAuth2Source) bool {
 		cfg.OpenIDConnectAutoDiscoveryURL == src.AutoDiscoveryURL &&
 		cfg.GroupClaimName == src.GroupClaimName &&
 		anvil.GroupTeamMapEqual(cfg.GroupTeamMap, src.GroupTeamMap) &&
-		cfg.GroupTeamMapRemoval == src.GroupTeamMapRemoval
+		cfg.GroupTeamMapRemoval == src.GroupTeamMapRemoval &&
+		customURLs(cfg.CustomURLMapping) == src.CustomURLs &&
+		cfg.IconURL == src.IconURL &&
+		cfg.RequiredClaimName == src.RequiredClaimName &&
+		cfg.RequiredClaimValue == src.RequiredClaimValue &&
+		cfg.AdminGroup == src.AdminGroup &&
+		cfg.RestrictedGroup == src.RestrictedGroup &&
+		cfg.SkipLocalTwoFA == src.SkipLocalTwoFactor &&
+		cfg.AttributeSSHPublicKey == src.SSHPublicKeyClaim
+}
+
+// customURLs reads the forge's stored custom URLs, nil meaning none.
+func customURLs(m *oauth2.CustomURLMapping) anvil.CustomURLs {
+	if m == nil {
+		return anvil.CustomURLs{}
+	}
+	return anvil.CustomURLs{
+		AuthURL:    m.AuthURL,
+		TokenURL:   m.TokenURL,
+		ProfileURL: m.ProfileURL,
+		EmailURL:   m.EmailURL,
+		Tenant:     m.Tenant,
+	}
+}
+
+// customURLMapping stores custom URLs the way the forge's admin form does:
+// nil when nothing is overridden.
+func customURLMapping(c anvil.CustomURLs) *oauth2.CustomURLMapping {
+	if c.IsZero() {
+		return nil
+	}
+	return &oauth2.CustomURLMapping{
+		AuthURL:    c.AuthURL,
+		TokenURL:   c.TokenURL,
+		ProfileURL: c.ProfileURL,
+		EmailURL:   c.EmailURL,
+		Tenant:     c.Tenant,
+	}
 }

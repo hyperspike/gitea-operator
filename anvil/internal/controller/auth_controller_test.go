@@ -19,7 +19,6 @@ import (
 	"context"
 	"fmt"
 	"reflect"
-	"slices"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -61,6 +60,8 @@ type fakeBackend struct {
 	sources map[string]*fakeSource
 	writes  int
 	deleted []string
+	// ensureErr, when set, is returned by EnsureOAuth2Source.
+	ensureErr error
 }
 
 func newFakeBackend() *fakeBackend {
@@ -72,6 +73,9 @@ func (*fakeBackend) InitDB(context.Context) error                    { return ni
 func (*fakeBackend) ResetAdmin(context.Context, backend.Admin) error { return nil }
 
 func (f *fakeBackend) EnsureOAuth2Source(_ context.Context, src backend.OAuth2Source) (int64, backend.SourceChange, error) {
+	if f.ensureErr != nil {
+		return 0, backend.SourceChange{}, f.ensureErr
+	}
 	s, ok := f.sources[src.Name]
 	if !ok {
 		s = &fakeSource{id: f.nextID, oauth: true, src: src}
@@ -114,10 +118,7 @@ func (*fakeBackend) ApplyConfig(string, []string) error               { return n
 func (*fakeBackend) EnsureAdmin(context.Context, backend.Admin) error { return nil }
 
 func equalSource(a, b backend.OAuth2Source) bool {
-	return a.Name == b.Name && a.Provider == b.Provider && a.ClientID == b.ClientID &&
-		a.ClientSecret == b.ClientSecret && slices.Equal(a.Scopes, b.Scopes) &&
-		a.AutoDiscoveryURL == b.AutoDiscoveryURL && a.GroupClaimName == b.GroupClaimName &&
-		reflect.DeepEqual(a.GroupTeamMap, b.GroupTeamMap) && a.GroupTeamMapRemoval == b.GroupTeamMapRemoval
+	return reflect.DeepEqual(a, b)
 }
 
 func newSecret() *corev1.Secret {
@@ -459,5 +460,74 @@ var _ = Describe("Auth Controller", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(fb.sources).To(HaveKey(testAuthName))
 		Expect(r.Restarter.(*fakeRestarter).reasons).To(BeEmpty())
+	})
+
+	It("passes access, claim, icon, custom URL, SSH key and two-factor settings to the source", func() {
+		fb := newFakeBackend()
+		auth := newAuth(testAuthName, testInstance)
+		auth.Spec.Provider = "github"
+		auth.Spec.AutoDiscoveryURL = ""
+		auth.Spec.CustomURLs = &hyperv1.AuthCustomURLs{
+			AuthURL:    "https://ghe.example/login/oauth/authorize",
+			TokenURL:   "https://ghe.example/login/oauth/access_token",
+			ProfileURL: "https://ghe.example/api/v3/user",
+			EmailURL:   "https://ghe.example/api/v3/user/emails",
+		}
+		auth.Spec.IconURL = "https://ghe.example/icon.svg"
+		auth.Spec.RequiredClaimName = "hd"
+		auth.Spec.RequiredClaimValue = "example.com"
+		auth.Spec.AdminGroup = "admins"
+		auth.Spec.RestrictedGroup = "contractors"
+		auth.Spec.ExternalIDClaim = "oid"
+		auth.Spec.SkipLocalTwoFactor = true
+		auth.Spec.SSHPublicKeyClaim = "ssh_keys"
+		r, c := newReconciler(fb, newSecret(), auth)
+
+		_, err := r.Reconcile(ctx, reqFor(testAuthName))
+		Expect(err).NotTo(HaveOccurred())
+		src := fb.sources[testAuthName].src
+		Expect(src.CustomURLs).To(Equal(backend.CustomURLs{
+			AuthURL:    "https://ghe.example/login/oauth/authorize",
+			TokenURL:   "https://ghe.example/login/oauth/access_token",
+			ProfileURL: "https://ghe.example/api/v3/user",
+			EmailURL:   "https://ghe.example/api/v3/user/emails",
+		}))
+		Expect(src.IconURL).To(Equal("https://ghe.example/icon.svg"))
+		Expect(src.RequiredClaimName).To(Equal("hd"))
+		Expect(src.RequiredClaimValue).To(Equal("example.com"))
+		Expect(src.AdminGroup).To(Equal("admins"))
+		Expect(src.RestrictedGroup).To(Equal("contractors"))
+		Expect(src.ExternalIDClaim).To(Equal("oid"))
+		Expect(src.SkipLocalTwoFactor).To(BeTrue())
+		Expect(src.SSHPublicKeyClaim).To(Equal("ssh_keys"))
+
+		// A sign-in setting changes without a restart; a custom URL needs one.
+		got := getAuth(ctx, c)
+		got.Spec.AdminGroup = "site-admins"
+		Expect(c.Update(ctx, got)).To(Succeed())
+		_, err = r.Reconcile(ctx, reqFor(testAuthName))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(fb.writes).To(Equal(2))
+		Expect(r.Restarter.(*fakeRestarter).reasons).To(BeEmpty())
+
+		got = getAuth(ctx, c)
+		got.Spec.CustomURLs.Tenant = "corp.example"
+		Expect(c.Update(ctx, got)).To(Succeed())
+		_, err = r.Reconcile(ctx, reqFor(testAuthName))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(r.Restarter.(*fakeRestarter).reasons).To(HaveLen(1))
+	})
+
+	It("reports settings the forge doesn't have as Unsupported", func() {
+		fb := newFakeBackend()
+		fb.ensureErr = fmt.Errorf("%w: externalIDClaim is Gitea only", backend.ErrUnsupported)
+		r, c := newReconciler(fb, newSecret(), newAuth(testAuthName, testInstance))
+
+		_, err := r.Reconcile(ctx, reqFor(testAuthName))
+		Expect(err).To(MatchError(backend.ErrUnsupported))
+		cond := readyCondition(getAuth(ctx, c))
+		Expect(cond).NotTo(BeNil())
+		Expect(cond.Status).To(Equal(metav1.ConditionFalse))
+		Expect(cond.Reason).To(Equal(reasonUnsupported))
 	})
 })

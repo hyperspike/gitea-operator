@@ -123,6 +123,7 @@ var _ = Describe("Group-synced teams", func() {
 	It("lists Auths to work out group-mapped teams", func() {
 		auth := authFor("gs-idp", instance, map[string]map[string][]string{"eng": {"gs-org": {platform}}})
 		auth.Spec.Provider = "openidConnect"
+		auth.Spec.AutoDiscoveryURL = "https://oidc.example.com/.well-known/openid-configuration"
 		auth.Spec.Scopes = []string{"openid"}
 		auth.Spec.ClientID = corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "s"}, Key: "id"}
 		auth.Spec.ClientSecret = corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "s"}, Key: "secret"}

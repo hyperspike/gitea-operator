@@ -60,10 +60,11 @@ func (backend) EnsureOAuth2Source(ctx context.Context, src anvil.OAuth2Source) (
 			return 0, anvil.SourceChange{}, err
 		}
 		source := &model.Source{
-			Type:     model.OAuth2,
-			Name:     src.Name,
-			IsActive: true,
-			Cfg:      cfg,
+			Type:            model.OAuth2,
+			Name:            src.Name,
+			IsActive:        true,
+			TwoFactorPolicy: twoFactorPolicy(src.SkipLocalTwoFactor),
+			Cfg:             cfg,
 		}
 		if err := model.CreateSource(ctx, source); err != nil {
 			return 0, anvil.SourceChange{}, err
@@ -75,7 +76,8 @@ func (backend) EnsureOAuth2Source(ctx context.Context, src anvil.OAuth2Source) (
 	if !existing.IsOAuth2() || !ok {
 		return existing.ID, anvil.SourceChange{}, fmt.Errorf("%w: %q", anvil.ErrNotOAuth2, src.Name)
 	}
-	if existing.IsActive && oauth2SourceMatches(cfg, src) {
+	if existing.IsActive && oauth2SourceMatches(cfg, src) &&
+		existing.TwoFactorPolicy == twoFactorPolicy(src.SkipLocalTwoFactor) {
 		return existing.ID, anvil.SourceChange{}, nil
 	}
 	// An inactive source was never registered by the running forge; it
@@ -85,6 +87,7 @@ func (backend) EnsureOAuth2Source(ctx context.Context, src anvil.OAuth2Source) (
 		return existing.ID, anvil.SourceChange{}, err
 	}
 	existing.IsActive = true
+	existing.TwoFactorPolicy = twoFactorPolicy(src.SkipLocalTwoFactor)
 	if err := model.UpdateSource(ctx, existing); err != nil {
 		return existing.ID, anvil.SourceChange{}, err
 	}
@@ -126,7 +129,9 @@ func registeredSettings(cfg *oauth2.Source) anvil.OAuth2Source {
 		ClientID:         cfg.ClientID,
 		ClientSecret:     cfg.ClientSecret,
 		AutoDiscoveryURL: cfg.OpenIDConnectAutoDiscoveryURL,
+		CustomURLs:       customURLs(cfg.CustomURLMapping),
 		Scopes:           cfg.Scopes,
+		ExternalIDClaim:  cfg.ExternalIDClaim,
 	}
 }
 
@@ -144,6 +149,14 @@ func applyOAuth2Source(cfg *oauth2.Source, src anvil.OAuth2Source) error {
 	cfg.Scopes = slices.Clone(src.Scopes)
 	cfg.OpenIDConnectAutoDiscoveryURL = src.AutoDiscoveryURL
 	cfg.GroupClaimName = src.GroupClaimName
+	cfg.CustomURLMapping = customURLMapping(src.CustomURLs)
+	cfg.IconURL = src.IconURL
+	cfg.RequiredClaimName = src.RequiredClaimName
+	cfg.RequiredClaimValue = src.RequiredClaimValue
+	cfg.AdminGroup = src.AdminGroup
+	cfg.RestrictedGroup = src.RestrictedGroup
+	cfg.ExternalIDClaim = src.ExternalIDClaim
+	cfg.SSHPublicKeyClaimName = src.SSHPublicKeyClaim
 	return nil
 }
 
@@ -155,5 +168,51 @@ func oauth2SourceMatches(cfg *oauth2.Source, src anvil.OAuth2Source) bool {
 		cfg.OpenIDConnectAutoDiscoveryURL == src.AutoDiscoveryURL &&
 		cfg.GroupClaimName == src.GroupClaimName &&
 		anvil.GroupTeamMapEqual(cfg.GroupTeamMap, src.GroupTeamMap) &&
-		cfg.GroupTeamMapRemoval == src.GroupTeamMapRemoval
+		cfg.GroupTeamMapRemoval == src.GroupTeamMapRemoval &&
+		customURLs(cfg.CustomURLMapping) == src.CustomURLs &&
+		cfg.IconURL == src.IconURL &&
+		cfg.RequiredClaimName == src.RequiredClaimName &&
+		cfg.RequiredClaimValue == src.RequiredClaimValue &&
+		cfg.AdminGroup == src.AdminGroup &&
+		cfg.RestrictedGroup == src.RestrictedGroup &&
+		cfg.ExternalIDClaim == src.ExternalIDClaim &&
+		cfg.SSHPublicKeyClaimName == src.SSHPublicKeyClaim
+}
+
+// customURLs reads the forge's stored custom URLs, nil meaning none.
+func customURLs(m *oauth2.CustomURLMapping) anvil.CustomURLs {
+	if m == nil {
+		return anvil.CustomURLs{}
+	}
+	return anvil.CustomURLs{
+		AuthURL:    m.AuthURL,
+		TokenURL:   m.TokenURL,
+		ProfileURL: m.ProfileURL,
+		EmailURL:   m.EmailURL,
+		Tenant:     m.Tenant,
+	}
+}
+
+// customURLMapping stores custom URLs the way the forge's admin form does:
+// nil when nothing is overridden.
+func customURLMapping(c anvil.CustomURLs) *oauth2.CustomURLMapping {
+	if c.IsZero() {
+		return nil
+	}
+	return &oauth2.CustomURLMapping{
+		AuthURL:    c.AuthURL,
+		TokenURL:   c.TokenURL,
+		ProfileURL: c.ProfileURL,
+		EmailURL:   c.EmailURL,
+		Tenant:     c.Tenant,
+	}
+}
+
+// twoFactorPolicy is the login_source.two_factor_policy value: "skip" skips
+// the forge's own second factor for the source, "" is the default.
+func twoFactorPolicy(skip bool) string {
+	if skip {
+		return "skip"
+	}
+	return ""
 }

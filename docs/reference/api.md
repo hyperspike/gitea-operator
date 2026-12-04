@@ -185,11 +185,33 @@ must be in the Gitea's namespace. Deleting it deletes the login source.
 | `status` _[AuthStatus](#authstatus)_ | status is the observed state of the Auth. |  | Optional: \{\} <br /> |
 
 
+#### AuthCustomURLs
+
+
+
+AuthCustomURLs are the endpoints of a built-in OAuth2 provider that runs
+somewhere other than its public default.
+
+
+
+_Appears in:_
+- [AuthSpec](#authspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `authURL` _string_ | authURL is the authorization endpoint, or for mastodon the<br />instance's URL. Used by github, gitlab, gitea, nextcloud and mastodon. |  | Optional: \{\} <br /> |
+| `tokenURL` _string_ | tokenURL is the token endpoint. Used by github, gitlab, gitea and<br />nextcloud. |  | Optional: \{\} <br /> |
+| `profileURL` _string_ | profileURL is the endpoint that returns the signed-in user. Used by<br />github, gitlab, gitea and nextcloud. |  | Optional: \{\} <br /> |
+| `emailURL` _string_ | emailURL is the endpoint that returns the user's email addresses.<br />Used by github. |  | Optional: \{\} <br /> |
+| `tenant` _string_ | tenant is the Entra ID tenant ID or domain for azureadv2. Without it<br />azureadv2 accepts accounts from any tenant. |  | Optional: \{\} <br /> |
+
+
 #### AuthSpec
 
 
 
-AuthSpec is an OpenID Connect login source and its group-to-team mapping.
+AuthSpec is an OAuth2 or OpenID Connect login source and its
+group-to-team mapping.
 
 
 
@@ -198,14 +220,23 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `provider` _string_ | provider is the forge's OAuth2 provider name, e.g. openidConnect. An<br />Auth with an empty provider is ignored. |  | Required: \{\} <br /> |
-| `clientID` _[SecretKeySelector](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#secretkeyselector-v1-core)_ | clientID is the Secret key holding the OIDC client ID. |  | Required: \{\} <br /> |
-| `clientSecret` _[SecretKeySelector](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#secretkeyselector-v1-core)_ | clientSecret is the Secret key holding the OIDC client secret. |  | Required: \{\} <br /> |
-| `autoDiscoveryURL` _string_ | autoDiscoveryURL is the provider's OpenID discovery URL, e.g.<br />https://oidc.example.com/.well-known/openid-configuration. |  | Required: \{\} <br /> |
-| `scopes` _string array_ | scopes requested from the provider, e.g. openid, email, profile and<br />the scope that adds the group claim. A change restarts the forge. |  | Required: \{\} <br /> |
-| `groupClaimName` _string_ | groupClaimName is the ID token claim that lists the user's groups. |  | Required: \{\} <br /> |
+| `provider` _string_ | provider is the forge's OAuth2 provider name: openidConnect for any<br />OpenID Connect provider, or a built-in one such as github, gitlab,<br />gitea, azureadv2, bitbucket, discord or gplus. An Auth with an empty<br />provider is ignored. |  | Required: \{\} <br /> |
+| `clientID` _[SecretKeySelector](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#secretkeyselector-v1-core)_ | clientID is the Secret key holding the OAuth2 client ID. |  | Required: \{\} <br /> |
+| `clientSecret` _[SecretKeySelector](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#secretkeyselector-v1-core)_ | clientSecret is the Secret key holding the OAuth2 client secret. |  | Required: \{\} <br /> |
+| `autoDiscoveryURL` _string_ | autoDiscoveryURL is the provider's OpenID discovery URL, e.g.<br />https://oidc.example.com/.well-known/openid-configuration. Required<br />for openidConnect and aws-cognito, unused by the other providers. A<br />change restarts the forge. |  | Optional: \{\} <br /> |
+| `customURLs` _[AuthCustomURLs](#authcustomurls)_ | customURLs override the endpoints of a built-in provider: GitHub<br />Enterprise Server, a self-managed GitLab, another Gitea, Nextcloud or<br />Mastodon, or the Entra ID tenant for azureadv2. Each provider uses<br />only the URLs it supports. A change restarts the forge. |  | Optional: \{\} <br /> |
+| `iconURL` _string_ | iconURL is the image shown on the sign-in button instead of the<br />provider's icon. |  | Optional: \{\} <br /> |
+| `scopes` _string array_ | scopes requested from the provider, e.g. openid, email, profile and<br />the scope that adds the group claim, on top of the provider's<br />defaults. A change restarts the forge. |  | Optional: \{\} <br /> |
+| `requiredClaimName` _string_ | requiredClaimName is a claim the user's ID token or profile must<br />carry to sign in, e.g. hd for a Google Workspace domain. |  | Optional: \{\} <br /> |
+| `requiredClaimValue` _string_ | requiredClaimValue is the value requiredClaimName must have, when<br />set. A claim that's a list must contain it. |  | Optional: \{\} <br /> |
+| `groupClaimName` _string_ | groupClaimName is the ID token or userinfo claim that lists the<br />user's groups, for groupTeamMap, adminGroup and restrictedGroup. |  | Optional: \{\} <br /> |
+| `adminGroup` _string_ | adminGroup makes members of this group site administrators, and<br />removes the role from those who leave it, at each sign-in.<br />Needs groupClaimName. |  | Optional: \{\} <br /> |
+| `restrictedGroup` _string_ | restrictedGroup makes members of this group restricted users, who<br />see only the orgs and repos they're explicitly added to, at each<br />sign-in. Needs groupClaimName. |  | Optional: \{\} <br /> |
 | `groupTeamMap` _object (keys:string, values:object)_ | groupTeamMap adds users to Gitea teams from their identity provider<br />groups when they sign in: group -> Gitea org name -> team names, for<br />example \{"platform-eng": \{"hyperspike": ["platform"]\}\}. Teams it maps<br />are left to group sync: an Org team on the same instance without an<br />explicit memberPolicy defaults to Ignore. |  | Optional: \{\} <br /> |
 | `groupTeamMapRemoval` _boolean_ | groupTeamMapRemoval also removes users from mapped teams when they are<br />no longer in the group. |  | Optional: \{\} <br /> |
+| `externalIDClaim` _string_ | externalIDClaim is the claim that identifies the user at the<br />provider, instead of sub, e.g. oid for Entra ID. Gitea only: Forgejo<br />reports the Auth as Unsupported when it's set. A change restarts the<br />forge. |  | Optional: \{\} <br /> |
+| `sshPublicKeyClaim` _string_ | sshPublicKeyClaim is a claim holding a list of the user's SSH public<br />keys. At each sign-in the user's keys from this source are replaced<br />with the claim's, so people can push over SSH without adding keys. |  | Optional: \{\} <br /> |
+| `skipLocalTwoFactor` _boolean_ | skipLocalTwoFactor skips the forge's own second-factor prompt for<br />users signing in through this source, leaving MFA to the provider. |  | Optional: \{\} <br /> |
 | `instance` _[InstanceType](#instancetype)_ | instance is the Gitea to add the login source to. |  | Required: \{\} <br /> |
 
 

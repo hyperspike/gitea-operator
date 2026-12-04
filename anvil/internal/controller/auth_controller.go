@@ -84,6 +84,7 @@ const (
 	reasonSecretError    = "SecretError"
 	reasonDatabaseError  = "DatabaseError"
 	reasonSourceConflict = "SourceConflict"
+	reasonUnsupported    = "Unsupported"
 	reasonSyncFailed     = "SyncFailed"
 	reasonDeleteFailed   = "DeleteFailed"
 
@@ -195,10 +196,23 @@ func (r *AuthReconciler) ensureSource(ctx context.Context, auth *hyperv1.Auth) (
 
 		GroupTeamMap:        auth.Spec.GroupTeamMap,
 		GroupTeamMapRemoval: auth.Spec.GroupTeamMapRemoval,
+
+		CustomURLs:         customURLs(auth.Spec.CustomURLs),
+		IconURL:            auth.Spec.IconURL,
+		RequiredClaimName:  auth.Spec.RequiredClaimName,
+		RequiredClaimValue: auth.Spec.RequiredClaimValue,
+		AdminGroup:         auth.Spec.AdminGroup,
+		RestrictedGroup:    auth.Spec.RestrictedGroup,
+		ExternalIDClaim:    auth.Spec.ExternalIDClaim,
+		SSHPublicKeyClaim:  auth.Spec.SSHPublicKeyClaim,
+		SkipLocalTwoFactor: auth.Spec.SkipLocalTwoFactor,
 	})
 	if err != nil {
 		if errors.Is(err, backend.ErrNotOAuth2) {
 			return id, reasonSourceConflict, err
+		}
+		if errors.Is(err, backend.ErrUnsupported) {
+			return id, reasonUnsupported, err
 		}
 		return id, reasonSyncFailed, err
 	}
@@ -209,6 +223,20 @@ func (r *AuthReconciler) ensureSource(ctx context.Context, auth *hyperv1.Auth) (
 		r.restart(ctx, auth.Name)
 	}
 	return id, "", nil
+}
+
+// customURLs copies the spec's custom URLs, nil meaning the defaults.
+func customURLs(c *hyperv1.AuthCustomURLs) backend.CustomURLs {
+	if c == nil {
+		return backend.CustomURLs{}
+	}
+	return backend.CustomURLs{
+		AuthURL:    c.AuthURL,
+		TokenURL:   c.TokenURL,
+		ProfileURL: c.ProfileURL,
+		EmailURL:   c.EmailURL,
+		Tenant:     c.Tenant,
+	}
 }
 
 func (r *AuthReconciler) deleteSource(ctx context.Context, auth *hyperv1.Auth) error {
