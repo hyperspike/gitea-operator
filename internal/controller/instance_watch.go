@@ -78,7 +78,8 @@ func readiness(obj client.Object) string {
 	case *hyperv1.User:
 		return fmt.Sprint(o.Status.Provisioned, readyStatus(o.Status.Conditions))
 	case *hyperv1.Org:
-		return fmt.Sprint(o.Status.Provisioned, readyStatus(o.Status.Conditions))
+		// Repos also wait on the org's teams.
+		return fmt.Sprint(o.Status.Provisioned, readyStatus(o.Status.Conditions), o.Status.Teams)
 	case *hyperv1.Woodpecker:
 		// Agents read the server's address and agent secret from status.
 		return fmt.Sprint(o.Status.GRPCAddress, o.Status.AgentSecretName, readyStatus(o.Status.Conditions))

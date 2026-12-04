@@ -24,6 +24,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/json"
 	"net/http"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -35,6 +36,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
+	ctrl "sigs.k8s.io/controller-runtime"
 
 	hyperv1 "hyperspike.io/forge-operator/api/v1"
 	"hyperspike.io/forge-operator/internal/controller"
@@ -334,6 +336,252 @@ var _ = Describe("Forge settings", func() {
 					r := getRepo()
 					Expect(r.Status.Managed).To(BeNil())
 					Expect(r.Status.Actions).To(BeNil())
+				})
+			})
+
+			Describe("Repo settings, teams and branch protection", func() {
+				const (
+					platform  = "platform"
+					deployers = "deployers"
+				)
+				isGitea := kind.name == "gitea"
+				pKey := func() types.NamespacedName { return key(platform) }
+				getPlatform := func() *hyperv1.Repo {
+					GinkgoHelper()
+					r := &hyperv1.Repo{}
+					Expect(k8sClient.Get(ctx, pKey(), r)).To(Succeed())
+					return r
+				}
+				updatePlatform := func(edit func(*hyperv1.Repo)) {
+					GinkgoHelper()
+					r := getPlatform()
+					edit(r)
+					Expect(k8sClient.Update(ctx, r)).To(Succeed())
+				}
+				// reconcilePlatform reconciles a Repo expected to fail, past
+				// the passes that only add its finalizer.
+				reconcilePlatform := func() error {
+					var err error
+					for range 3 {
+						_, err = repos.Reconcile(ctx, ctrl.Request{NamespacedName: pKey()})
+					}
+					return err
+				}
+				// raw reads a forge API path as the admin, for settings the
+				// SDK doesn't decode.
+				raw := func(path string) map[string]any {
+					GinkgoHelper()
+					req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.URL+"/api/v1"+path, nil)
+					Expect(err).NotTo(HaveOccurred())
+					req.Header.Set("Authorization", "token "+f.Token)
+					resp, err := http.DefaultClient.Do(req)
+					Expect(err).NotTo(HaveOccurred())
+					defer func() { _ = resp.Body.Close() }()
+					Expect(resp.StatusCode).To(Equal(http.StatusOK))
+					out := map[string]any{}
+					Expect(json.NewDecoder(resp.Body).Decode(&out)).To(Succeed())
+					return out
+				}
+				ready := func() *metav1.Condition {
+					GinkgoHelper()
+					c := meta.FindStatusCondition(getPlatform().Status.Conditions, "Ready")
+					Expect(c).NotTo(BeNil())
+					return c
+				}
+				repoTeams := func() []string {
+					GinkgoHelper()
+					teams, _, err := api.GetRepoTeams(owner, platform)
+					Expect(err).NotTo(HaveOccurred())
+					var names []string
+					for _, t := range teams {
+						names = append(names, t.Name)
+					}
+					return names
+				}
+
+				It("applies units and merge settings, and leaves them be once they match", func() {
+					Expect(k8sClient.Create(ctx, &hyperv1.Repo{
+						ObjectMeta: metav1.ObjectMeta{Name: platform, Namespace: ns},
+						Spec: hyperv1.RepoSpec{
+							AutoInit: true,
+							Org:      &hyperv1.OrgRef{Name: owner},
+							Settings: &hyperv1.RepoSettings{
+								HasWiki: new(false), HasProjects: new(false), HasPullRequests: new(true),
+								AllowMergeCommits: new(false), AllowSquashMerge: new(true), AllowRebaseUpdate: new(true),
+								DefaultMergeStyle: "squash", DefaultUpdateStyle: "rebase",
+								DefaultDeleteBranchAfterMerge: new(true), DefaultAllowMaintainerEdit: new(true),
+								AllowManualMerge: new(true),
+							},
+						},
+					})).To(Succeed())
+					mustReconcile(ctx, repos, pKey())
+
+					got := raw("/repos/" + owner + "/" + platform)
+					Expect(got).To(HaveKeyWithValue("has_wiki", false))
+					Expect(got).To(HaveKeyWithValue("has_projects", false))
+					Expect(got).To(HaveKeyWithValue("allow_merge_commits", false))
+					Expect(got).To(HaveKeyWithValue("allow_squash_merge", true))
+					Expect(got).To(HaveKeyWithValue("default_merge_style", "squash"))
+					Expect(got).To(HaveKeyWithValue("default_update_style", "rebase"))
+					Expect(got).To(HaveKeyWithValue("default_delete_branch_after_merge", true))
+					Expect(got).To(HaveKeyWithValue("default_allow_maintainer_edit", true))
+					if isGitea {
+						Expect(got).To(HaveKeyWithValue("allow_manual_merge", true))
+						Expect(getPlatform().Status.Managed).To(BeNil(), "Gitea reports every setting")
+					} else {
+						Expect(getPlatform().Status.Managed.UnreportedSettings).NotTo(BeEmpty())
+					}
+					Expect(ready().Status).To(Equal(metav1.ConditionTrue))
+
+					// The forge reports what was sent, so another pass edits
+					// nothing.
+					before := got["updated_at"]
+					mustReconcile(ctx, repos, pKey())
+					Expect(raw("/repos/" + owner + "/" + platform)["updated_at"]).To(Equal(before))
+				})
+
+				It("sets the projects mode on Gitea, and reports it on Forgejo", func() {
+					updatePlatform(func(r *hyperv1.Repo) {
+						r.Spec.Settings.HasProjects = new(true)
+						r.Spec.Settings.ProjectsMode = "repo"
+					})
+					if isGitea {
+						mustReconcile(ctx, repos, pKey())
+						Expect(raw("/repos/"+owner+"/"+platform)).To(HaveKeyWithValue("projects_mode", "repo"))
+					} else {
+						Expect(reconcilePlatform()).To(MatchError(ContainSubstring("projectsMode")))
+						Expect(ready().Status).To(Equal(metav1.ConditionFalse))
+						Expect(raw("/repos/"+owner+"/"+platform)).To(HaveKeyWithValue("has_projects", true))
+					}
+					updatePlatform(func(r *hyperv1.Repo) { r.Spec.Settings.ProjectsMode = "" })
+					mustReconcile(ctx, repos, pKey())
+				})
+
+				It("waits for a team that doesn't exist, then gives it access", func() {
+					updatePlatform(func(r *hyperv1.Repo) { r.Spec.Teams = []string{deployers} })
+					mustReconcile(ctx, repos, pKey())
+					c := ready()
+					Expect(c.Status).To(Equal(metav1.ConditionFalse))
+					Expect(c.Reason).To(Equal("TeamNotFound"))
+					Expect(c.Message).To(ContainSubstring(deployers))
+
+					_, _, err := api.CreateTeam(owner, g.CreateTeamOption{Name: deployers, Permission: g.AccessModeWrite,
+						Units: []g.RepoUnitType{g.RepoUnitCode}})
+					Expect(err).NotTo(HaveOccurred())
+					mustReconcile(ctx, repos, pKey())
+					Expect(ready().Status).To(Equal(metav1.ConditionTrue))
+					Expect(repoTeams()).To(ContainElement(deployers))
+					Expect(getPlatform().Status.Managed.Teams).To(ConsistOf(deployers))
+				})
+
+				It("reports allowlisted users the forge drops for lack of access", func() {
+					updatePlatform(func(r *hyperv1.Repo) {
+						r.Spec.BranchProtections = []hyperv1.BranchProtection{{
+							Rule: "main", MergeAllowlistUsers: []string{carol},
+						}}
+					})
+					Expect(reconcilePlatform()).To(MatchError(ContainSubstring("didn't keep every setting")))
+					Expect(ready().Status).To(Equal(metav1.ConditionFalse))
+				})
+
+				It("applies the merge, approvals and deploy-key allowlists", func() {
+					updatePlatform(func(r *hyperv1.Repo) {
+						// Merging needs write access.
+						r.Spec.Collaborators = []hyperv1.RepoCollaborator{{User: bob, Permission: "write"}}
+						r.Spec.BranchProtections = []hyperv1.BranchProtection{{
+							Rule: "main", EnablePush: true, PushAllowlistDeployKeys: true,
+							MergeAllowlistUsers: []string{bob}, MergeAllowlistTeams: []string{deployers},
+							RequiredApprovals: 1, ApprovalsAllowlistUsers: []string{bob},
+							BlockOnOfficialReviewRequests: true, UnprotectedFilePatterns: "docs/**",
+						}}
+					})
+					mustReconcile(ctx, repos, pKey())
+
+					bp, _, err := api.GetBranchProtection(owner, platform, "main")
+					Expect(err).NotTo(HaveOccurred())
+					Expect(bp.EnablePushWhitelist).To(BeTrue())
+					Expect(bp.PushWhitelistDeployKeys).To(BeTrue())
+					Expect(bp.EnableMergeWhitelist).To(BeTrue())
+					Expect(bp.MergeWhitelistUsernames).To(ConsistOf(bob))
+					Expect(bp.MergeWhitelistTeams).To(ConsistOf(deployers))
+					Expect(bp.EnableApprovalsWhitelist).To(BeTrue())
+					Expect(bp.ApprovalsWhitelistUsernames).To(ConsistOf(bob))
+					Expect(bp.BlockOnOfficialReviewRequests).To(BeTrue())
+					Expect(bp.UnprotectedFilePatterns).To(Equal("docs/**"))
+
+					before := bp.Updated
+					mustReconcile(ctx, repos, pKey())
+					bp, _, err = api.GetBranchProtection(owner, platform, "main")
+					Expect(err).NotTo(HaveOccurred())
+					Expect(bp.Updated).To(Equal(before), "a rule that matches isn't edited")
+				})
+
+				It("applies Gitea's force-push and bypass allowlists and priority, and reports them on Forgejo", func() {
+					updatePlatform(func(r *hyperv1.Repo) {
+						b := &r.Spec.BranchProtections[0]
+						b.EnableForcePush = true
+						b.ForcePushAllowlistUsers = []string{bob}
+						b.BypassAllowlistTeams = []string{deployers}
+						b.Priority = new(int64(3))
+					})
+					if !isGitea {
+						Expect(reconcilePlatform()).To(MatchError(ContainSubstring("the forge has no force push")))
+						Expect(ready().Status).To(Equal(metav1.ConditionFalse))
+						updatePlatform(func(r *hyperv1.Repo) {
+							b := &r.Spec.BranchProtections[0]
+							b.EnableForcePush, b.ForcePushAllowlistUsers, b.BypassAllowlistTeams, b.Priority = false, nil, nil, nil
+						})
+						mustReconcile(ctx, repos, pKey())
+						Expect(ready().Status).To(Equal(metav1.ConditionTrue))
+						return
+					}
+					mustReconcile(ctx, repos, pKey())
+					bp := raw("/repos/" + owner + "/" + platform + "/branch_protections/main")
+					Expect(bp).To(HaveKeyWithValue("enable_force_push", true))
+					Expect(bp).To(HaveKeyWithValue("enable_force_push_allowlist", true))
+					Expect(bp).To(HaveKeyWithValue("force_push_allowlist_usernames", ConsistOf(bob)))
+					Expect(bp).To(HaveKeyWithValue("enable_bypass_allowlist", true))
+					Expect(bp).To(HaveKeyWithValue("bypass_allowlist_teams", ConsistOf(deployers)))
+					Expect(bp).To(HaveKeyWithValue("priority", BeEquivalentTo(3)))
+
+					before := bp["updated_at"]
+					mustReconcile(ctx, repos, pKey())
+					Expect(raw("/repos/" + owner + "/" + platform + "/branch_protections/main")["updated_at"]).To(Equal(before))
+
+					// Dropping them turns them off.
+					updatePlatform(func(r *hyperv1.Repo) {
+						b := &r.Spec.BranchProtections[0]
+						b.EnableForcePush, b.ForcePushAllowlistUsers, b.BypassAllowlistTeams = false, nil, nil
+					})
+					mustReconcile(ctx, repos, pKey())
+					bp = raw("/repos/" + owner + "/" + platform + "/branch_protections/main")
+					Expect(bp).To(HaveKeyWithValue("enable_force_push", false))
+					Expect(bp).To(HaveKeyWithValue("enable_bypass_allowlist", false))
+				})
+
+				It("takes access only from the teams it gave it", func() {
+					const readers = "readers"
+					_, _, err := api.CreateTeam(owner, g.CreateTeamOption{Name: readers, Permission: g.AccessModeRead,
+						Units: []g.RepoUnitType{g.RepoUnitCode}})
+					Expect(err).NotTo(HaveOccurred())
+					_, err = api.AddRepoTeam(owner, platform, readers)
+					Expect(err).NotTo(HaveOccurred())
+
+					updatePlatform(func(r *hyperv1.Repo) { r.Spec.Teams = []string{deployers, readers} })
+					mustReconcile(ctx, repos, pKey())
+					Expect(getPlatform().Status.Managed.Teams).To(ConsistOf(deployers), "readers already had access")
+
+					updatePlatform(func(r *hyperv1.Repo) {
+						r.Spec.Teams = nil
+						r.Spec.BranchProtections = nil
+						r.Spec.Collaborators = nil
+					})
+					mustReconcile(ctx, repos, pKey())
+					Expect(repoTeams()).To(ContainElement(readers))
+					Expect(repoTeams()).NotTo(ContainElement(deployers))
+					if m := getPlatform().Status.Managed; m != nil {
+						Expect(m.Teams).To(BeEmpty())
+					}
 				})
 			})
 

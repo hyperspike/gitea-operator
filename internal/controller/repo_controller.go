@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	g "code.gitea.io/sdk/gitea"
 	"k8s.io/apimachinery/pkg/api/equality"
@@ -105,13 +106,19 @@ func (r *RepoReconciler) reconcileRepo(ctx context.Context, repo *hyperv1.Repo) 
 		}
 	}
 
-	settings := &repoSettings{c: r.Client, h: h.Client, owner: owner.name, ownerIsUser: owner.isUser,
-		name: repo.GiteaName(), repo: repo}
+	settings := &repoSettings{c: r.Client, h: h.Client, api: callerFor(h), owner: owner.name,
+		ownerIsUser: owner.isUser, name: repo.GiteaName(), repo: repo}
 	settingsErr, err := ensureRepo(ctx, h.Client, owner, repo, func() error { return settings.sync(ctx) })
 	if err == nil {
 		repo.Status.Provisioned = true
 	}
 	err = errors.Join(err, settingsErr)
+	if err == nil && len(settings.missingTeams) > 0 {
+		// The owning Org is watched: creating the team requeues the Repo.
+		markCondition(repo, &repo.Status.Conditions, conditionReady, metav1.ConditionFalse, "TeamNotFound",
+			fmt.Sprintf("waiting for team(s) %s in org %s", strings.Join(settings.missingTeams, ", "), owner.name))
+		return ctrl.Result{}, nil
+	}
 	markReadyCondition(repo, &repo.Status.Conditions, err, metav1.ConditionTrue, reasonSynced,
 		"the repository exists in the forge and matches the spec")
 	return ctrl.Result{}, err

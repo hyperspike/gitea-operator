@@ -41,7 +41,7 @@ spec:
 | Field | |
 |-------|---|
 | `permission` | `none`, `read`, `write`, `admin` or `owner` on the org's repositories. |
-| `includeAllRepos` | Access to every repository, including later ones. Without it, add repositories to the team in the forge. |
+| `includeAllRepos` | Access to every repository, including later ones. Without it, give the team a repository through the `Repo`'s [`teams`](repos.md#teams). |
 | `createOrgRepo` | Members can create repositories in the org. |
 | `unitsMap` | Per-unit access, as in the web UI's table: `repo.code`, `repo.issues`, `repo.pulls`, `repo.ext_issues`, `repo.wiki`, `repo.ext_wiki`, `repo.releases`, `repo.projects`, `repo.packages`, `repo.actions`, each `none`, `read` or `write`. Units left out get no access. Needs a `permission` of `none`, `read` or `write`. |
 | `members` | Usernames. |

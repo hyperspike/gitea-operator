@@ -22,6 +22,8 @@ import (
 )
 
 // RepoSpec is the desired state of a repository and its settings.
+// +kubebuilder:validation:XValidation:rule="!has(self.teams) || size(self.teams) == 0 || has(self.org)",message="teams need an org to own the repository"
+// +kubebuilder:validation:XValidation:rule="!has(self.user) || !has(self.branchProtections) || self.branchProtections.all(b, !has(b.pushAllowlistTeams) && !has(b.mergeAllowlistTeams) && !has(b.approvalsAllowlistTeams) && !has(b.forcePushAllowlistTeams) && !has(b.bypassAllowlistTeams))",message="branch protection teams need an org to own the repository"
 type RepoSpec struct {
 	// name is the repository's name in Gitea. It defaults to metadata.name,
 	// so metadata.name can be unique in the namespace (for example
@@ -105,8 +107,9 @@ type RepoSpec struct {
 	// branchProtections are branch protection rules. The operator removes
 	// the rules it created once the spec drops them; a rule that was
 	// already there is edited to match the spec and left in place. The
-	// push allowlist only applies with enablePush, and teams only on a
-	// repository an org owns.
+	// push allowlist only applies with enablePush, the force-push
+	// allowlist with enableForcePush, and teams only on a repository an
+	// org owns.
 	// +listType=map
 	// +listMapKey=rule
 	// +kubebuilder:validation:MaxItems=64
@@ -145,12 +148,123 @@ type RepoSpec struct {
 	// +optional
 	Actions *ActionsSpec `json:"actions,omitempty"`
 
+	// settings are the repository's units and pull request merge settings.
+	// A setting left unset is left as the forge has it.
+	// +optional
+	Settings *RepoSettings `json:"settings,omitempty"`
+
+	// teams of the owning org given access to the repository, each with
+	// the permission and units the Org gives it. The operator adds the teams the
+	// repository doesn't have and removes the ones it added once the spec
+	// drops them; teams the forge gave access otherwise, such as ones with
+	// includeAllRepos, are left alone. A team that doesn't exist yet
+	// leaves Ready False with reason TeamNotFound until the Org creates
+	// it. Needs org.
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:items:MinLength=1
+	// +kubebuilder:validation:items:MaxLength=255
+	// +optional
+	Teams []string `json:"teams,omitempty"`
+
 	// user owns the repository. Set user or org.
 	// +optional
 	User *UserRef `json:"user,omitempty"`
 	// org owns the repository. Set user or org.
 	// +optional
 	Org *OrgRef `json:"org,omitempty"`
+}
+
+// RepoSettings are a repository's units and pull request merge settings.
+// The operator compares each one it sets with what the forge reports and
+// edits only those that differ. The pull request settings apply while
+// pull requests are enabled, and projectsMode while projects are.
+// +kubebuilder:validation:XValidation:rule="!has(self.hasPullRequests) || self.hasPullRequests || !(has(self.allowMergeCommits) || has(self.allowRebase) || has(self.allowRebaseExplicit) || has(self.allowSquashMerge) || has(self.allowFastForwardOnlyMerge) || has(self.allowManualMerge) || has(self.autodetectManualMerge) || has(self.allowRebaseUpdate) || has(self.defaultMergeStyle) || has(self.defaultUpdateStyle) || has(self.defaultDeleteBranchAfterMerge) || has(self.defaultAllowMaintainerEdit) || has(self.ignoreWhitespaceConflicts))",message="pull request settings need hasPullRequests"
+// +kubebuilder:validation:XValidation:rule="!has(self.hasProjects) || self.hasProjects || !has(self.projectsMode)",message="projectsMode needs hasProjects"
+// +kubebuilder:validation:XValidation:rule="!has(self.defaultMergeStyle) || !((self.defaultMergeStyle == 'merge' && has(self.allowMergeCommits) && !self.allowMergeCommits) || (self.defaultMergeStyle == 'rebase' && has(self.allowRebase) && !self.allowRebase) || (self.defaultMergeStyle == 'rebase-merge' && has(self.allowRebaseExplicit) && !self.allowRebaseExplicit) || (self.defaultMergeStyle == 'squash' && has(self.allowSquashMerge) && !self.allowSquashMerge) || (self.defaultMergeStyle == 'fast-forward-only' && has(self.allowFastForwardOnlyMerge) && !self.allowFastForwardOnlyMerge) || (self.defaultMergeStyle == 'manually-merged' && has(self.allowManualMerge) && !self.allowManualMerge))",message="defaultMergeStyle must be a merge style the settings allow"
+// +kubebuilder:validation:XValidation:rule="!has(self.defaultUpdateStyle) || self.defaultUpdateStyle != 'rebase' || !has(self.allowRebaseUpdate) || self.allowRebaseUpdate",message="defaultUpdateStyle rebase needs allowRebaseUpdate"
+type RepoSettings struct {
+	// hasIssues enables the issue tracker.
+	// +optional
+	HasIssues *bool `json:"hasIssues,omitempty"`
+	// hasWiki enables the wiki.
+	// +optional
+	HasWiki *bool `json:"hasWiki,omitempty"`
+	// hasPullRequests enables pull requests.
+	// +optional
+	HasPullRequests *bool `json:"hasPullRequests,omitempty"`
+	// hasProjects enables projects.
+	// +optional
+	HasProjects *bool `json:"hasProjects,omitempty"`
+	// hasReleases enables releases.
+	// +optional
+	HasReleases *bool `json:"hasReleases,omitempty"`
+	// hasPackages enables packages.
+	// +optional
+	HasPackages *bool `json:"hasPackages,omitempty"`
+	// hasActions enables Actions.
+	// +optional
+	HasActions *bool `json:"hasActions,omitempty"`
+
+	// projectsMode is which projects the repository shows: all, repo
+	// (the repository's own) or owner (its owner's). Gitea only: Forgejo
+	// has no such setting, and setting it there leaves Ready False.
+	// +kubebuilder:validation:Enum=all;repo;owner
+	// +optional
+	ProjectsMode string `json:"projectsMode,omitempty"`
+
+	// allowMergeCommits allows merging pull requests with a merge commit.
+	// +optional
+	AllowMergeCommits *bool `json:"allowMergeCommits,omitempty"`
+	// allowRebase allows rebasing pull requests onto the base branch.
+	// +optional
+	AllowRebase *bool `json:"allowRebase,omitempty"`
+	// allowRebaseExplicit allows rebasing then creating a merge commit.
+	// +optional
+	AllowRebaseExplicit *bool `json:"allowRebaseExplicit,omitempty"`
+	// allowSquashMerge allows squashing pull requests into one commit.
+	// +optional
+	AllowSquashMerge *bool `json:"allowSquashMerge,omitempty"`
+	// allowFastForwardOnlyMerge allows merging only by fast-forwarding.
+	// +optional
+	AllowFastForwardOnlyMerge *bool `json:"allowFastForwardOnlyMerge,omitempty"`
+	// allowManualMerge allows marking a pull request as merged by hand.
+	// Forgejo doesn't report it, so there it is sent only when the spec
+	// changes it.
+	// +optional
+	AllowManualMerge *bool `json:"allowManualMerge,omitempty"`
+	// autodetectManualMerge marks a pull request merged once its commits
+	// reach the base branch. Forgejo doesn't report it, so there it is sent
+	// only when the spec changes it.
+	// +optional
+	AutodetectManualMerge *bool `json:"autodetectManualMerge,omitempty"`
+	// allowRebaseUpdate allows updating a pull request's branch by
+	// rebasing it.
+	// +optional
+	AllowRebaseUpdate *bool `json:"allowRebaseUpdate,omitempty"`
+
+	// defaultMergeStyle is the merge style offered first. It must be one
+	// the settings allow.
+	// +kubebuilder:validation:Enum=merge;rebase;rebase-merge;squash;fast-forward-only;manually-merged
+	// +optional
+	DefaultMergeStyle string `json:"defaultMergeStyle,omitempty"`
+	// defaultUpdateStyle is how a pull request's branch is updated by
+	// default: merge or rebase.
+	// +kubebuilder:validation:Enum=merge;rebase
+	// +optional
+	DefaultUpdateStyle string `json:"defaultUpdateStyle,omitempty"`
+	// defaultDeleteBranchAfterMerge deletes a pull request's branch once it
+	// is merged, by default.
+	// +optional
+	DefaultDeleteBranchAfterMerge *bool `json:"defaultDeleteBranchAfterMerge,omitempty"`
+	// defaultAllowMaintainerEdit lets maintainers edit new pull requests'
+	// branches, by default.
+	// +optional
+	DefaultAllowMaintainerEdit *bool `json:"defaultAllowMaintainerEdit,omitempty"`
+	// ignoreWhitespaceConflicts ignores whitespace when checking pull
+	// requests for conflicts.
+	// +optional
+	IgnoreWhitespaceConflicts *bool `json:"ignoreWhitespaceConflicts,omitempty"`
 }
 
 // MirrorSpec is a push mirror: the forge pushes the repository to
@@ -195,6 +309,7 @@ type RepoCollaborator struct {
 }
 
 // BranchProtection is a branch protection rule.
+// +kubebuilder:validation:XValidation:rule="!has(self.enableForcePush) || !self.enableForcePush || (has(self.enablePush) && self.enablePush)",message="enableForcePush needs enablePush"
 type BranchProtection struct {
 	// rule is the branch name, or a glob such as release/*, the rule
 	// protects. It can't change: a new rule is a new entry.
@@ -224,12 +339,97 @@ type BranchProtection struct {
 	// +optional
 	PushAllowlistTeams []string `json:"pushAllowlistTeams,omitempty"`
 
+	// pushAllowlistDeployKeys also lets deploy keys with write access
+	// push, when enablePush is set. With no allowlisted users or teams,
+	// only deploy keys can push.
+	// +optional
+	PushAllowlistDeployKeys bool `json:"pushAllowlistDeployKeys,omitempty"`
+
+	// enableForcePush allows force-pushing to matching branches, for those
+	// who may push. It needs enablePush. Gitea only, like the force-push
+	// allowlist: setting them on Forgejo leaves Ready False.
+	// +optional
+	EnableForcePush bool `json:"enableForcePush,omitempty"`
+
+	// forcePushAllowlistUsers limits force-pushing, when enableForcePush is
+	// set, to these users.
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=256
+	// +kubebuilder:validation:items:MaxLength=40
+	// +optional
+	ForcePushAllowlistUsers []string `json:"forcePushAllowlistUsers,omitempty"`
+
+	// forcePushAllowlistTeams limits force-pushing, when enableForcePush is
+	// set, to members of these teams of the owning org.
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=256
+	// +kubebuilder:validation:items:MaxLength=255
+	// +optional
+	ForcePushAllowlistTeams []string `json:"forcePushAllowlistTeams,omitempty"`
+
+	// forcePushAllowlistDeployKeys also lets deploy keys with write access
+	// force-push, when enableForcePush is set.
+	// +optional
+	ForcePushAllowlistDeployKeys bool `json:"forcePushAllowlistDeployKeys,omitempty"`
+
+	// mergeAllowlistUsers limits merging pull requests to these users.
+	// The merge allowlist is on while it or mergeAllowlistTeams lists
+	// anyone.
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=256
+	// +kubebuilder:validation:items:MaxLength=40
+	// +optional
+	MergeAllowlistUsers []string `json:"mergeAllowlistUsers,omitempty"`
+
+	// mergeAllowlistTeams limits merging pull requests to members of these
+	// teams of the owning org.
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=256
+	// +kubebuilder:validation:items:MaxLength=255
+	// +optional
+	MergeAllowlistTeams []string `json:"mergeAllowlistTeams,omitempty"`
+
+	// bypassAllowlistUsers can merge and push past the rule's status
+	// checks, required approvals and protected files. Gitea only, like
+	// bypassAllowlistTeams: setting them on Forgejo leaves Ready False.
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=256
+	// +kubebuilder:validation:items:MaxLength=40
+	// +optional
+	BypassAllowlistUsers []string `json:"bypassAllowlistUsers,omitempty"`
+
+	// bypassAllowlistTeams are teams of the owning org whose members can
+	// bypass the rule, as bypassAllowlistUsers can.
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=256
+	// +kubebuilder:validation:items:MaxLength=255
+	// +optional
+	BypassAllowlistTeams []string `json:"bypassAllowlistTeams,omitempty"`
+
 	// requiredApprovals is the number of approving reviews a pull request
 	// needs to merge.
 	// +kubebuilder:validation:Minimum=0
 	// +kubebuilder:validation:Maximum=100
 	// +optional
 	RequiredApprovals int64 `json:"requiredApprovals,omitempty"`
+
+	// approvalsAllowlistUsers limits the approvals that count towards
+	// requiredApprovals to these users'. Approvals count from anyone with
+	// write access while neither it nor approvalsAllowlistTeams lists
+	// anyone.
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=256
+	// +kubebuilder:validation:items:MaxLength=40
+	// +optional
+	ApprovalsAllowlistUsers []string `json:"approvalsAllowlistUsers,omitempty"`
+
+	// approvalsAllowlistTeams limits the approvals that count towards
+	// requiredApprovals to members of these teams of the owning org.
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=256
+	// +kubebuilder:validation:items:MaxLength=255
+	// +optional
+	ApprovalsAllowlistTeams []string `json:"approvalsAllowlistTeams,omitempty"`
 
 	// enableStatusCheck requires statusCheckContexts to pass before merging.
 	// +optional
@@ -251,6 +451,11 @@ type BranchProtection struct {
 	// +optional
 	BlockOnRejectedReviews bool `json:"blockOnRejectedReviews,omitempty"`
 
+	// blockOnOfficialReviewRequests blocks merging while a review is
+	// requested from an official reviewer.
+	// +optional
+	BlockOnOfficialReviewRequests bool `json:"blockOnOfficialReviewRequests,omitempty"`
+
 	// blockOnOutdatedBranch blocks merging a pull request behind its base.
 	// +optional
 	BlockOnOutdatedBranch bool `json:"blockOnOutdatedBranch,omitempty"`
@@ -264,6 +469,19 @@ type BranchProtection struct {
 	// +kubebuilder:validation:MaxLength=1024
 	// +optional
 	ProtectedFilePatterns string `json:"protectedFilePatterns,omitempty"`
+
+	// unprotectedFilePatterns are semicolon-separated globs of files that
+	// may be changed by a push even when pushing is otherwise refused.
+	// +kubebuilder:validation:MaxLength=1024
+	// +optional
+	UnprotectedFilePatterns string `json:"unprotectedFilePatterns,omitempty"`
+
+	// priority orders the rules that match a branch: the one with the
+	// lowest priority applies. Unset leaves the forge's order. Gitea only:
+	// setting it on Forgejo leaves Ready False.
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	Priority *int64 `json:"priority,omitempty"`
 }
 
 // DeployKey is an SSH key with access to one repository.
@@ -359,6 +577,20 @@ type RepoManagedStatus struct {
 	// +kubebuilder:validation:items:MaxLength=50
 	// +optional
 	Labels []string `json:"labels,omitempty"`
+
+	// teams the operator gave access to the repository.
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:items:MaxLength=255
+	// +optional
+	Teams []string `json:"teams,omitempty"`
+
+	// unreportedSettings is a hash of the settings the forge accepts but
+	// doesn't report back, such as Forgejo's allowManualMerge, as last
+	// sent; they are sent again when it changes.
+	// +kubebuilder:validation:MaxLength=64
+	// +optional
+	UnreportedSettings string `json:"unreportedSettings,omitempty"`
 }
 
 // RepoStatus is the observed state of a Repo.
@@ -370,7 +602,7 @@ type RepoStatus struct {
 	Provisioned bool `json:"provisioned,omitempty"`
 
 	// managed records the topics, collaborators, branch protections,
-	// deploy keys, webhooks and labels the operator created.
+	// deploy keys, webhooks, labels and teams the operator created.
 	// +optional
 	Managed *RepoManagedStatus `json:"managed,omitempty"`
 

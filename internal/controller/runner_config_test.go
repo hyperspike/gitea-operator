@@ -17,7 +17,6 @@ limitations under the License.
 package controller
 
 import (
-	g "code.gitea.io/sdk/gitea"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	appsv1 "k8s.io/api/apps/v1"
@@ -164,40 +163,6 @@ var _ = Describe("Repo settings helpers", func() {
 		Expect(secretChanged("", "hook/secret:uid@2")).To(BeTrue())
 	})
 
-	It("matches a forge branch protection to the spec, treating null lists as empty", func() {
-		spec := &hyperspikeiov1.BranchProtection{Rule: "main", RequiredApprovals: 1, EnableStatusCheck: true,
-			StatusCheckContexts: []string{"ci/build"}}
-		s := &repoSettings{}
-		forge := protectionFromSpec(spec)
-		Expect(s.protectionMatches(forge, spec)).To(BeTrue())
-		forge.RequiredApprovals = 2
-		Expect(s.protectionMatches(forge, spec)).To(BeFalse())
-	})
-
-	It("matches the push allowlist as the forge stores it", func() {
-		const bob = "bob"
-		org := &repoSettings{}
-		user := &repoSettings{ownerIsUser: true}
-
-		// Without enablePush the forge keeps no allowlist.
-		spec := &hyperspikeiov1.BranchProtection{Rule: "main", PushAllowlistUsers: []string{bob}}
-		Expect(org.protectionMatches(protectionFromSpec(spec), spec)).To(BeTrue())
-
-		// Usernames come back in the forge's case.
-		spec = &hyperspikeiov1.BranchProtection{Rule: "main", EnablePush: true, PushAllowlistUsers: []string{"Carol"}}
-		forge := protectionFromSpec(spec)
-		forge.EnablePushWhitelist, forge.PushWhitelistUsernames = true, []string{"carol"}
-		Expect(org.protectionMatches(forge, spec)).To(BeTrue())
-
-		// A user's repository has no teams to allow.
-		spec = &hyperspikeiov1.BranchProtection{Rule: "main", EnablePush: true,
-			PushAllowlistUsers: []string{bob}, PushAllowlistTeams: []string{"ops"}}
-		forge = protectionFromSpec(spec)
-		forge.EnablePushWhitelist, forge.PushWhitelistUsernames = true, []string{bob}
-		Expect(user.protectionMatches(forge, spec)).To(BeTrue())
-		Expect(org.protectionMatches(forge, spec)).To(BeFalse())
-	})
-
 	It("compares collaborator names ignoring case", func() {
 		Expect(authoritative(nil, []string{"dave", "erin"}, []string{"Dave"})).To(Equal([]string{"erin"}))
 	})
@@ -230,12 +195,3 @@ var _ = Describe("Runner config rollout", func() {
 		Expect(statefulSetRolledOut(sts)).To(BeFalse())
 	})
 })
-
-// protectionFromSpec is the forge's view of a rule created from spec.
-func protectionFromSpec(b *hyperspikeiov1.BranchProtection) *g.BranchProtection {
-	return &g.BranchProtection{
-		RuleName: b.Rule, EnablePush: b.EnablePush, RequiredApprovals: b.RequiredApprovals,
-		EnableStatusCheck: b.EnableStatusCheck, StatusCheckContexts: b.StatusCheckContexts,
-		DismissStaleApprovals: b.DismissStaleApprovals, BlockOnRejectedReviews: b.BlockOnRejectedReviews,
-	}
-}

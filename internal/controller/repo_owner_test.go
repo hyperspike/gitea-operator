@@ -63,6 +63,10 @@ type fakeGitea struct {
 	requests  []fakeRequest
 }
 
+// echoRequest, as a response body, answers with the request's body, as the
+// forge answers a create or edit with what it saved.
+type echoRequest struct{}
+
 func newFakeGitea(responses map[string]fakeResponse) *fakeGitea {
 	f := &fakeGitea{responses: responses}
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -78,6 +82,9 @@ func newFakeGitea(responses map[string]fakeResponse) *fakeGitea {
 		resp, ok := f.responses[route]
 		if !ok {
 			resp = fakeResponse{status: http.StatusNotFound, body: map[string]string{"message": "not found"}}
+		}
+		if _, echo := resp.body.(echoRequest); echo {
+			resp.body = req.body
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(resp.status)

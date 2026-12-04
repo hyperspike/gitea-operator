@@ -109,6 +109,40 @@ var _ = Describe("Repo Controller", func() {
 		expectWaiting(res, err, repo.Status.Conditions, "OwnerNotReady")
 	})
 
+	It("validates teams, settings and branch protections", func() {
+		create := func(spec hyperspikeiov1.RepoSpec) error {
+			return k8sClient.Create(ctx, &hyperspikeiov1.Repo{
+				ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace}, Spec: spec})
+		}
+		user := &hyperspikeiov1.UserRef{Name: userName}
+		Expect(create(hyperspikeiov1.RepoSpec{User: user, Teams: []string{testTeam}})).
+			To(MatchError(ContainSubstring("teams need an org")))
+		Expect(create(hyperspikeiov1.RepoSpec{User: user, BranchProtections: []hyperspikeiov1.BranchProtection{{
+			Rule: testRule, MergeAllowlistTeams: []string{"release"}}}})).
+			To(MatchError(ContainSubstring("branch protection teams need an org")))
+		Expect(create(hyperspikeiov1.RepoSpec{User: user, BranchProtections: []hyperspikeiov1.BranchProtection{{
+			Rule: testRule, EnableForcePush: true}}})).
+			To(MatchError(ContainSubstring("enableForcePush needs enablePush")))
+		Expect(create(hyperspikeiov1.RepoSpec{User: user, Settings: &hyperspikeiov1.RepoSettings{
+			AllowSquashMerge: new(false), DefaultMergeStyle: "squash"}})).
+			To(MatchError(ContainSubstring("defaultMergeStyle must be a merge style the settings allow")))
+		Expect(create(hyperspikeiov1.RepoSpec{User: user, Settings: &hyperspikeiov1.RepoSettings{
+			HasPullRequests: new(false), AllowRebase: new(true)}})).
+			To(MatchError(ContainSubstring("pull request settings need hasPullRequests")))
+		Expect(create(hyperspikeiov1.RepoSpec{User: user, Settings: &hyperspikeiov1.RepoSettings{
+			AllowRebaseUpdate: new(false), DefaultUpdateStyle: "rebase"}})).
+			To(MatchError(ContainSubstring("defaultUpdateStyle rebase needs allowRebaseUpdate")))
+		Expect(create(hyperspikeiov1.RepoSpec{User: user, Settings: &hyperspikeiov1.RepoSettings{
+			HasProjects: new(false), ProjectsMode: "repo"}})).
+			To(MatchError(ContainSubstring("projectsMode needs hasProjects")))
+
+		Expect(create(hyperspikeiov1.RepoSpec{Org: &hyperspikeiov1.OrgRef{Name: orgName}, Teams: []string{testTeam},
+			Settings: &hyperspikeiov1.RepoSettings{HasPullRequests: new(true), AllowSquashMerge: new(true),
+				DefaultMergeStyle: "squash"},
+			BranchProtections: []hyperspikeiov1.BranchProtection{{Rule: testRule, EnablePush: true,
+				EnableForcePush: true, ForcePushAllowlistTeams: []string{"release"}}}})).To(Succeed())
+	})
+
 	It("releases its finalizer on deletion once the owner is gone", func() {
 		newRepo(&hyperspikeiov1.UserRef{Name: userName}, nil)
 		repo := &hyperspikeiov1.Repo{}

@@ -30,17 +30,22 @@ import (
 	hyperv1 "hyperspike.io/forge-operator/api/v1"
 )
 
-// repoSettings syncs a repository's topics, collaborators, branch
-// protections, deploy keys, labels, webhooks and Actions settings.
+// repoSettings syncs a repository's units and merge settings, topics,
+// collaborators, teams, branch protections, deploy keys, labels, webhooks
+// and Actions settings.
 type repoSettings struct {
-	c     client.Reader
-	h     *g.Client
+	c client.Reader
+	h *g.Client
+	// api calls the forge's API directly, for what the SDK lacks.
+	api   forgeCaller
 	owner string
 	// ownerIsUser is set when a user, not an org, owns the repository; the
 	// forge has no teams to allow then.
 	ownerIsUser bool
 	name        string
 	repo        *hyperv1.Repo
+	// missingTeams are spec.teams that don't exist in the org.
+	missingTeams []string
 }
 
 // sync applies every setting, recording what the operator created in the
@@ -51,9 +56,11 @@ func (s *repoSettings) sync(ctx context.Context) error {
 		m = &hyperv1.RepoManagedStatus{}
 	}
 	errs := []error{
+		s.syncUnits(ctx, m),
 		s.syncTopics(m),
 		s.syncCollaborators(m),
-		s.syncBranchProtections(m),
+		s.syncTeams(m),
+		s.syncBranchProtections(ctx, m),
 		s.syncDeployKeys(ctx, m),
 		s.syncLabels(m),
 		syncWebhooks(ctx, s.c, s.repo.Namespace, repoHooks{h: s.h, owner: s.owner, repo: s.name},
@@ -61,7 +68,8 @@ func (s *repoSettings) sync(ctx context.Context) error {
 		syncActions(ctx, s.c, s.repo.Namespace, repoActions{h: s.h, owner: s.owner, repo: s.name},
 			s.repo.Spec.Actions, &s.repo.Status.Actions),
 	}
-	if len(m.Topics)+len(m.Collaborators)+len(m.BranchProtections)+len(m.DeployKeys)+len(m.Labels)+len(m.Webhooks) == 0 {
+	if len(m.Topics)+len(m.Collaborators)+len(m.Teams)+len(m.BranchProtections)+len(m.DeployKeys)+
+		len(m.Labels)+len(m.Webhooks) == 0 && m.UnreportedSettings == "" {
 		m = nil
 	}
 	s.repo.Status.Managed = m
@@ -194,147 +202,6 @@ func (s *repoSettings) syncCollaborators(m *hyperv1.RepoManagedStatus) error {
 		}
 	}
 	m.Collaborators = managed
-	return errors.Join(errs...)
-}
-
-// protectionRule is a forge rule's name: rule_name, or branch_name on
-// releases that predate it.
-func protectionRule(p *g.BranchProtection) string {
-	if p.RuleName != "" {
-		return p.RuleName
-	}
-	return p.BranchName
-}
-
-// pushAllowlist is the push allowlist the forge keeps for b: it ignores
-// teams on a repository a user owns, and keeps an allowlist only while push
-// is enabled. on reports whether the allowlist is enabled.
-func (s *repoSettings) pushAllowlist(b *hyperv1.BranchProtection) (users, teams []string, on bool) {
-	users = b.PushAllowlistUsers
-	if !s.ownerIsUser {
-		teams = b.PushAllowlistTeams
-	}
-	return users, teams, b.EnablePush && len(users)+len(teams) > 0
-}
-
-// protectionMatches reports whether the forge rule has the spec's settings,
-// as the forge would store them. The forge returns empty lists as null, and
-// usernames and team names in their own case; the allowlists aren't
-// compared while it is off.
-func (s *repoSettings) protectionMatches(p *g.BranchProtection, b *hyperv1.BranchProtection) bool {
-	users, teams, allowlist := s.pushAllowlist(b)
-	return p.EnablePush == b.EnablePush &&
-		p.EnablePushWhitelist == allowlist &&
-		(!allowlist || sameSetFold(p.PushWhitelistUsernames, users) && sameSetFold(p.PushWhitelistTeams, teams)) &&
-		p.RequiredApprovals == b.RequiredApprovals &&
-		p.EnableStatusCheck == b.EnableStatusCheck &&
-		sameSet(p.StatusCheckContexts, b.StatusCheckContexts) &&
-		p.DismissStaleApprovals == b.DismissStaleApprovals &&
-		p.BlockOnRejectedReviews == b.BlockOnRejectedReviews &&
-		p.BlockOnOutdatedBranch == b.BlockOnOutdatedBranch &&
-		p.RequireSignedCommits == b.RequireSignedCommits &&
-		p.ProtectedFilePatterns == b.ProtectedFilePatterns
-}
-
-func nonNil(s []string) []string {
-	if s == nil {
-		return []string{}
-	}
-	return s
-}
-
-func (s *repoSettings) protectionEdit(b *hyperv1.BranchProtection) g.EditBranchProtectionOption {
-	users, teams, allowlist := s.pushAllowlist(b)
-	return g.EditBranchProtectionOption{
-		EnablePush:             new(b.EnablePush),
-		EnablePushWhitelist:    new(allowlist),
-		PushWhitelistUsernames: nonNil(users),
-		PushWhitelistTeams:     nonNil(teams),
-		RequiredApprovals:      new(b.RequiredApprovals),
-		EnableStatusCheck:      new(b.EnableStatusCheck),
-		StatusCheckContexts:    nonNil(b.StatusCheckContexts),
-		DismissStaleApprovals:  new(b.DismissStaleApprovals),
-		BlockOnRejectedReviews: new(b.BlockOnRejectedReviews),
-		BlockOnOutdatedBranch:  new(b.BlockOnOutdatedBranch),
-		RequireSignedCommits:   new(b.RequireSignedCommits),
-		ProtectedFilePatterns:  new(b.ProtectedFilePatterns),
-	}
-}
-
-// syncBranchProtections creates and edits the spec's rules, and deletes the
-// rules the operator created that the spec drops. A rule that was already
-// there is edited to match but not recorded, so it is left in place once
-// the spec drops it.
-func (s *repoSettings) syncBranchProtections(m *hyperv1.RepoManagedStatus) error {
-	spec := s.repo.Spec.BranchProtections
-	if len(spec) == 0 && len(m.BranchProtections) == 0 {
-		return nil
-	}
-	existing := map[string]*g.BranchProtection{}
-	for page := 1; ; page++ {
-		batch, _, err := s.h.ListBranchProtections(s.owner, s.name, g.ListBranchProtectionsOptions{
-			ListOptions: g.ListOptions{Page: page, PageSize: giteaPageSize},
-		})
-		if err != nil {
-			return fmt.Errorf("listing branch protections: %w", err)
-		}
-		for _, p := range batch {
-			existing[protectionRule(p)] = p
-		}
-		if len(batch) < giteaPageSize {
-			break
-		}
-	}
-
-	var errs []error
-	rules := make([]string, 0, len(spec))
-	for i := range spec {
-		b := &spec[i]
-		if slices.Contains(m.BranchProtections, b.Rule) {
-			rules = append(rules, b.Rule)
-		}
-		p, ok := existing[b.Rule]
-		switch {
-		case !ok:
-			users, teams, allowlist := s.pushAllowlist(b)
-			if _, _, err := s.h.CreateBranchProtection(s.owner, s.name, g.CreateBranchProtectionOption{
-				RuleName:               b.Rule,
-				EnablePush:             b.EnablePush,
-				EnablePushWhitelist:    allowlist,
-				PushWhitelistUsernames: users,
-				PushWhitelistTeams:     teams,
-				RequiredApprovals:      b.RequiredApprovals,
-				EnableStatusCheck:      b.EnableStatusCheck,
-				StatusCheckContexts:    b.StatusCheckContexts,
-				DismissStaleApprovals:  b.DismissStaleApprovals,
-				BlockOnRejectedReviews: b.BlockOnRejectedReviews,
-				BlockOnOutdatedBranch:  b.BlockOnOutdatedBranch,
-				RequireSignedCommits:   b.RequireSignedCommits,
-				ProtectedFilePatterns:  b.ProtectedFilePatterns,
-			}); err != nil {
-				errs = append(errs, fmt.Errorf("creating branch protection %s: %w", b.Rule, err))
-			} else if !slices.Contains(rules, b.Rule) {
-				rules = append(rules, b.Rule)
-			}
-		case !s.protectionMatches(p, b):
-			if _, _, err := s.h.EditBranchProtection(s.owner, s.name, b.Rule, s.protectionEdit(b)); err != nil {
-				errs = append(errs, fmt.Errorf("editing branch protection %s: %w", b.Rule, err))
-			}
-		}
-	}
-	for _, rule := range m.BranchProtections {
-		if slices.ContainsFunc(spec, func(b hyperv1.BranchProtection) bool { return b.Rule == rule }) {
-			continue
-		}
-		if _, ok := existing[rule]; !ok {
-			continue
-		}
-		if resp, err := s.h.DeleteBranchProtection(s.owner, s.name, rule); err != nil && !isNotFound(resp) {
-			errs = append(errs, fmt.Errorf("deleting branch protection %s: %w", rule, err))
-			rules = append(rules, rule)
-		}
-	}
-	m.BranchProtections = rules
 	return errors.Join(errs...)
 }
 
