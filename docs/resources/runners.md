@@ -136,6 +136,12 @@ containers run in it. Without `rootless`, the daemon is a
 exited. With `rootless`, the runner container stops act_runner first and
 the daemon after it.
 
+Runner pods started by an operator release from before this behaviour
+still have Kubernetes' default 30-second grace period and act_runner's
+`shutdown_timeout` of 0. Upgrading the operator rolls them once onto the
+new template, and that roll cancels the jobs they are running. Upgrade
+when the runners are idle, or expect those jobs to need a re-run.
+
 ## Isolation
 
 Jobs run in Docker containers, which needs privileges. Pick the strongest
