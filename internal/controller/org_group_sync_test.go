@@ -42,7 +42,11 @@ var _ = Describe("Group-synced teams", func() {
 	authFor := func(name, inst string, m map[string]map[string][]string) hyperspikeiov1.Auth {
 		return hyperspikeiov1.Auth{
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT},
-			Spec:       hyperspikeiov1.AuthSpec{Instance: hyperspikeiov1.InstanceType{Name: inst}, GroupTeamMap: m},
+			Spec: hyperspikeiov1.AuthSpec{
+				Instance:       hyperspikeiov1.InstanceType{Name: inst},
+				GroupClaimName: "groups",
+				GroupTeamMap:   m,
+			},
 		}
 	}
 	orgOn := func(name, gitea string) *hyperspikeiov1.Org {
@@ -123,6 +127,7 @@ var _ = Describe("Group-synced teams", func() {
 	It("lists Auths to work out group-mapped teams", func() {
 		auth := authFor("gs-idp", instance, map[string]map[string][]string{"eng": {"gs-org": {platform}}})
 		auth.Spec.Provider = "openidConnect"
+		auth.Spec.AutoDiscoveryURL = "https://oidc.example.com/.well-known/openid-configuration"
 		auth.Spec.Scopes = []string{"openid"}
 		auth.Spec.ClientID = corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "s"}, Key: "id"}
 		auth.Spec.ClientSecret = corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "s"}, Key: "secret"}

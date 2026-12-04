@@ -60,7 +60,37 @@ type OAuth2Source struct {
 	// GroupTeamMapRemoval removes users from mapped teams when they leave
 	// the group.
 	GroupTeamMapRemoval bool
+
+	// CustomURLs override a built-in provider's endpoints or tenant.
+	CustomURLs CustomURLs
+	IconURL    string
+	// RequiredClaimName and RequiredClaimValue restrict sign-in to users
+	// whose token carries the claim (with the value, when set).
+	RequiredClaimName  string
+	RequiredClaimValue string
+	AdminGroup         string
+	RestrictedGroup    string
+	// ExternalIDClaim identifies the user instead of sub. Gitea only.
+	ExternalIDClaim string
+	// SSHPublicKeyClaim lists the user's SSH public keys, synced at sign-in.
+	SSHPublicKeyClaim string
+	// SkipLocalTwoFactor skips the forge's own second factor for this
+	// source.
+	SkipLocalTwoFactor bool
 }
+
+// CustomURLs are a built-in provider's endpoints, as the forge's
+// CustomURLMapping stores them. The zero value uses the provider's defaults.
+type CustomURLs struct {
+	AuthURL    string
+	TokenURL   string
+	ProfileURL string
+	EmailURL   string
+	Tenant     string
+}
+
+// IsZero reports whether no URL is overridden.
+func (c CustomURLs) IsZero() bool { return c == CustomURLs{} }
 
 // EncodeGroupTeamMap renders a group team map the way the forge stores it: a
 // JSON object, or "" when empty.
@@ -104,9 +134,11 @@ type Backend interface {
 	ResetAdmin(ctx context.Context, a Admin) error
 	// EnsureOAuth2Source creates an active OAuth2 login source named
 	// src.Name, or updates the existing one when the fields it manages
-	// differ. Fields it doesn't manage (e.g. an icon URL set in the web UI)
-	// are kept. It returns the source's ID and what changed. A source with
-	// that name that isn't OAuth2 is an error.
+	// differ. Fields it doesn't manage (e.g. Gitea's full name claim or
+	// Forgejo's quota groups, set in the web UI) are kept. It returns the
+	// source's ID and what changed. A source with that name that isn't
+	// OAuth2 is an error, and so is a setting this forge doesn't have
+	// (ErrUnsupported), whether or not the source exists yet.
 	EnsureOAuth2Source(ctx context.Context, src OAuth2Source) (id int64, change SourceChange, err error)
 	// DeleteOAuth2Source deletes the login source with the given name. A
 	// missing source is not an error. NeedsRestart is set when the deleted
@@ -168,19 +200,27 @@ type SourceChange struct {
 	// already active changed. The forge registers each provider once, when
 	// it starts or when a source is first used, and keeps the old settings
 	// until it restarts. A new source, or a change to settings read at sign-in
-	// (group claims and mappings), doesn't need one.
+	// (icon, required claim, group claims, admin and restricted groups,
+	// mappings, two-factor policy), doesn't need one.
 	NeedsRestart bool
 }
 
 // ProviderChanged reports whether the settings the forge registers a provider
-// with (provider, client credentials, discovery URL, scopes) differ.
+// with (provider, client credentials, discovery URL, custom URLs, scopes and
+// the external ID claim) differ.
 func ProviderChanged(have, want OAuth2Source) bool {
 	return have.Provider != want.Provider ||
 		have.ClientID != want.ClientID ||
 		have.ClientSecret != want.ClientSecret ||
 		have.AutoDiscoveryURL != want.AutoDiscoveryURL ||
+		have.CustomURLs != want.CustomURLs ||
+		have.ExternalIDClaim != want.ExternalIDClaim ||
 		!slices.Equal(have.Scopes, want.Scopes)
 }
+
+// ErrUnsupported is returned by EnsureOAuth2Source when the source asks for a
+// setting the forge doesn't have.
+var ErrUnsupported = errors.New("not supported by this forge")
 
 // ErrNotOAuth2 is returned by EnsureOAuth2Source when a login source with the
 // requested name exists but isn't an OAuth2 source.

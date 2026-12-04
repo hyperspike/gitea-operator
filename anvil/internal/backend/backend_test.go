@@ -64,6 +64,15 @@ func TestProviderChanged(t *testing.T) {
 		"scopes":        {func(s *OAuth2Source) { s.Scopes = []string{"openid", "email"} }, true},
 		"group claim":   {func(s *OAuth2Source) { s.GroupClaimName = "groups" }, false},
 		"group map":     {func(s *OAuth2Source) { s.GroupTeamMap = map[string]map[string][]string{"g": {"o": {"t"}}} }, false},
+		"custom URL":    {func(s *OAuth2Source) { s.CustomURLs.AuthURL = "https://ghe.example/login/oauth/authorize" }, true},
+		"tenant":        {func(s *OAuth2Source) { s.CustomURLs.Tenant = "corp.example" }, true},
+		"external ID":   {func(s *OAuth2Source) { s.ExternalIDClaim = "oid" }, true},
+		"icon":          {func(s *OAuth2Source) { s.IconURL = "https://idp.example/icon.svg" }, false},
+		"required":      {func(s *OAuth2Source) { s.RequiredClaimName = "hd" }, false},
+		"admin group":   {func(s *OAuth2Source) { s.AdminGroup = "admins" }, false},
+		"restricted":    {func(s *OAuth2Source) { s.RestrictedGroup = "contractors" }, false},
+		"skip 2FA":      {func(s *OAuth2Source) { s.SkipLocalTwoFactor = true }, false},
+		"ssh keys":      {func(s *OAuth2Source) { s.SSHPublicKeyClaim = "ssh_keys" }, false},
 	} {
 		want := base
 		want.Scopes = append([]string(nil), base.Scopes...)

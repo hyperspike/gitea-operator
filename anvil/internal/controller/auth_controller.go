@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -72,6 +73,10 @@ type Restarter interface {
 
 const authFinalizer = "auth.hyperspike.io/finalizer"
 
+// sourceConflictRetry is how often an Auth blocked by a login source of
+// another type checks whether that source is gone.
+const sourceConflictRetry = 5 * time.Minute
+
 // Condition type and reasons reported on Auth.status.
 const (
 	conditionReady = "Ready"
@@ -84,6 +89,7 @@ const (
 	reasonSecretError    = "SecretError"
 	reasonDatabaseError  = "DatabaseError"
 	reasonSourceConflict = "SourceConflict"
+	reasonUnsupported    = "Unsupported"
 	reasonSyncFailed     = "SyncFailed"
 	reasonDeleteFailed   = "DeleteFailed"
 
@@ -146,8 +152,19 @@ func (r *AuthReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 	id, reason, err := r.ensureSource(ctx, &auth)
 	if err != nil {
 		logger.Error(err, "Failed to sync source", "name", auth.Name, "reason", reason)
-		if serr := r.setReady(ctx, &auth, 0, metav1.ConditionFalse, reason, err.Error()); serr != nil {
+		serr := r.setReady(ctx, &auth, 0, metav1.ConditionFalse, reason, err.Error())
+		if serr != nil {
 			logger.Error(serr, "Failed to update status", "name", auth.Name)
+		}
+		switch reason {
+		case reasonUnsupported:
+			// Only a change to the spec can fix it, and that triggers a
+			// reconcile; retrying would just repeat the error.
+			return ctrl.Result{}, serr
+		case reasonSourceConflict:
+			// Fixed by deleting the other source in the forge, which nothing
+			// watches, so check again now and then rather than backing off.
+			return ctrl.Result{RequeueAfter: sourceConflictRetry}, serr
 		}
 		return ctrl.Result{}, err
 	}
@@ -195,10 +212,23 @@ func (r *AuthReconciler) ensureSource(ctx context.Context, auth *hyperv1.Auth) (
 
 		GroupTeamMap:        auth.Spec.GroupTeamMap,
 		GroupTeamMapRemoval: auth.Spec.GroupTeamMapRemoval,
+
+		CustomURLs:         customURLs(auth.Spec.CustomURLs),
+		IconURL:            auth.Spec.IconURL,
+		RequiredClaimName:  auth.Spec.RequiredClaimName,
+		RequiredClaimValue: auth.Spec.RequiredClaimValue,
+		AdminGroup:         auth.Spec.AdminGroup,
+		RestrictedGroup:    auth.Spec.RestrictedGroup,
+		ExternalIDClaim:    auth.Spec.ExternalIDClaim,
+		SSHPublicKeyClaim:  auth.Spec.SSHPublicKeyClaim,
+		SkipLocalTwoFactor: auth.Spec.SkipLocalTwoFactor,
 	})
 	if err != nil {
 		if errors.Is(err, backend.ErrNotOAuth2) {
 			return id, reasonSourceConflict, err
+		}
+		if errors.Is(err, backend.ErrUnsupported) {
+			return id, reasonUnsupported, err
 		}
 		return id, reasonSyncFailed, err
 	}
@@ -209,6 +239,20 @@ func (r *AuthReconciler) ensureSource(ctx context.Context, auth *hyperv1.Auth) (
 		r.restart(ctx, auth.Name)
 	}
 	return id, "", nil
+}
+
+// customURLs copies the spec's custom URLs, nil meaning the defaults.
+func customURLs(c *hyperv1.AuthCustomURLs) backend.CustomURLs {
+	if c == nil {
+		return backend.CustomURLs{}
+	}
+	return backend.CustomURLs{
+		AuthURL:    c.AuthURL,
+		TokenURL:   c.TokenURL,
+		ProfileURL: c.ProfileURL,
+		EmailURL:   c.EmailURL,
+		Tenant:     c.Tenant,
+	}
 }
 
 func (r *AuthReconciler) deleteSource(ctx context.Context, auth *hyperv1.Auth) error {

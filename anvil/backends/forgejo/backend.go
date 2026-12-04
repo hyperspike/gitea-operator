@@ -50,6 +50,12 @@ If this is the intended configuration file complete the [database] section`, set
 }
 
 func (backend) EnsureOAuth2Source(ctx context.Context, src anvil.OAuth2Source) (int64, anvil.SourceChange, error) {
+	// Checked before the lookup: oauth2SourceMatches ignores settings
+	// Forgejo doesn't have, so an existing source would look in sync and
+	// the setting would be silently dropped.
+	if err := checkSupported(src); err != nil {
+		return 0, anvil.SourceChange{}, err
+	}
 	existing, has, err := getSourceByName(ctx, src.Name)
 	if err != nil {
 		return 0, anvil.SourceChange{}, fmt.Errorf("unable to look up login source %q: %w", src.Name, err)
@@ -126,8 +132,17 @@ func registeredSettings(cfg *oauth2.Source) anvil.OAuth2Source {
 		ClientID:         cfg.ClientID,
 		ClientSecret:     cfg.ClientSecret,
 		AutoDiscoveryURL: cfg.OpenIDConnectAutoDiscoveryURL,
+		CustomURLs:       customURLs(cfg.CustomURLMapping),
 		Scopes:           cfg.Scopes,
 	}
+}
+
+// checkSupported rejects settings Forgejo's OAuth2 source doesn't have.
+func checkSupported(src anvil.OAuth2Source) error {
+	if src.ExternalIDClaim != "" {
+		return fmt.Errorf("%w: externalIDClaim is Gitea only", anvil.ErrUnsupported)
+	}
+	return nil
 }
 
 // applyOAuth2Source sets the fields an Auth manages, keeping the rest.
@@ -144,6 +159,14 @@ func applyOAuth2Source(cfg *oauth2.Source, src anvil.OAuth2Source) error {
 	cfg.Scopes = slices.Clone(src.Scopes)
 	cfg.OpenIDConnectAutoDiscoveryURL = src.AutoDiscoveryURL
 	cfg.GroupClaimName = src.GroupClaimName
+	cfg.CustomURLMapping = customURLMapping(src.CustomURLs)
+	cfg.IconURL = src.IconURL
+	cfg.RequiredClaimName = src.RequiredClaimName
+	cfg.RequiredClaimValue = src.RequiredClaimValue
+	cfg.AdminGroup = src.AdminGroup
+	cfg.RestrictedGroup = src.RestrictedGroup
+	cfg.SkipLocalTwoFA = src.SkipLocalTwoFactor
+	cfg.AttributeSSHPublicKey = src.SSHPublicKeyClaim
 	return nil
 }
 
@@ -155,5 +178,42 @@ func oauth2SourceMatches(cfg *oauth2.Source, src anvil.OAuth2Source) bool {
 		cfg.OpenIDConnectAutoDiscoveryURL == src.AutoDiscoveryURL &&
 		cfg.GroupClaimName == src.GroupClaimName &&
 		anvil.GroupTeamMapEqual(cfg.GroupTeamMap, src.GroupTeamMap) &&
-		cfg.GroupTeamMapRemoval == src.GroupTeamMapRemoval
+		cfg.GroupTeamMapRemoval == src.GroupTeamMapRemoval &&
+		customURLs(cfg.CustomURLMapping) == src.CustomURLs &&
+		cfg.IconURL == src.IconURL &&
+		cfg.RequiredClaimName == src.RequiredClaimName &&
+		cfg.RequiredClaimValue == src.RequiredClaimValue &&
+		cfg.AdminGroup == src.AdminGroup &&
+		cfg.RestrictedGroup == src.RestrictedGroup &&
+		cfg.SkipLocalTwoFA == src.SkipLocalTwoFactor &&
+		cfg.AttributeSSHPublicKey == src.SSHPublicKeyClaim
+}
+
+// customURLs reads the forge's stored custom URLs, nil meaning none.
+func customURLs(m *oauth2.CustomURLMapping) anvil.CustomURLs {
+	if m == nil {
+		return anvil.CustomURLs{}
+	}
+	return anvil.CustomURLs{
+		AuthURL:    m.AuthURL,
+		TokenURL:   m.TokenURL,
+		ProfileURL: m.ProfileURL,
+		EmailURL:   m.EmailURL,
+		Tenant:     m.Tenant,
+	}
+}
+
+// customURLMapping stores custom URLs the way the forge's admin form does:
+// nil when nothing is overridden.
+func customURLMapping(c anvil.CustomURLs) *oauth2.CustomURLMapping {
+	if c.IsZero() {
+		return nil
+	}
+	return &oauth2.CustomURLMapping{
+		AuthURL:    c.AuthURL,
+		TokenURL:   c.TokenURL,
+		ProfileURL: c.ProfileURL,
+		EmailURL:   c.EmailURL,
+		Tenant:     c.Tenant,
+	}
 }

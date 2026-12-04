@@ -53,13 +53,22 @@ spec:
           spec:
             description: spec is the desired state of the Auth.
             properties:
+              adminGroup:
+                description: |-
+                  adminGroup makes members of this group site administrators, and
+                  removes the role from those who leave it, at each sign-in.
+                  Needs groupClaimName.
+                type: string
               autoDiscoveryURL:
                 description: |-
                   autoDiscoveryURL is the provider's OpenID discovery URL, e.g.
-                  https://oidc.example.com/.well-known/openid-configuration.
+                  https://oidc.example.com/.well-known/openid-configuration. Required
+                  for openidConnect and aws-cognito, unused by the other providers. A
+                  change restarts the forge.
                 type: string
               clientID:
-                description: clientID is the Secret key holding the OIDC client ID.
+                description: clientID is the Secret key holding the OAuth2 client
+                  ID.
                 properties:
                   key:
                     description: The key of the secret to select from.  Must be a
@@ -82,7 +91,7 @@ spec:
                 type: object
                 x-kubernetes-map-type: atomic
               clientSecret:
-                description: clientSecret is the Secret key holding the OIDC client
+                description: clientSecret is the Secret key holding the OAuth2 client
                   secret.
                 properties:
                   key:
@@ -105,9 +114,51 @@ spec:
                 - key
                 type: object
                 x-kubernetes-map-type: atomic
+              customURLs:
+                description: |-
+                  customURLs override the endpoints of a built-in provider: GitHub
+                  Enterprise Server, a self-managed GitLab, another Gitea, Nextcloud or
+                  Mastodon, or the Entra ID tenant for azureadv2. Each provider uses
+                  only the URLs it supports. A change restarts the forge.
+                properties:
+                  authURL:
+                    description: |-
+                      authURL is the authorization endpoint, or for mastodon the
+                      instance's URL. Used by github, gitlab, gitea, nextcloud and mastodon.
+                    type: string
+                  emailURL:
+                    description: |-
+                      emailURL is the endpoint that returns the user's email addresses.
+                      Used by github.
+                    type: string
+                  profileURL:
+                    description: |-
+                      profileURL is the endpoint that returns the signed-in user. Used by
+                      github, gitlab, gitea and nextcloud.
+                    type: string
+                  tenant:
+                    description: |-
+                      tenant is the Entra ID tenant ID or domain for azureadv2. Without it
+                      azureadv2 accepts accounts from any tenant.
+                    type: string
+                  tokenURL:
+                    description: |-
+                      tokenURL is the token endpoint. Used by github, gitlab, gitea and
+                      nextcloud.
+                    type: string
+                type: object
+              externalIDClaim:
+                description: |-
+                  externalIDClaim is the claim that identifies the user at the
+                  provider, instead of sub, e.g. oid for Entra ID. Gitea only: Forgejo
+                  reports the Auth as Unsupported when it's set. A change restarts the
+                  forge.
+                type: string
               groupClaimName:
-                description: groupClaimName is the ID token claim that lists the user's
-                  groups.
+                description: |-
+                  groupClaimName is the ID token or userinfo claim that lists the
+                  user's groups, for groupTeamMap, adminGroup and restrictedGroup, which
+                  all need it.
                 type: string
               groupTeamMap:
                 additionalProperties:
@@ -119,7 +170,8 @@ spec:
                 description: |-
                   groupTeamMap adds users to Gitea teams from their identity provider
                   groups when they sign in: group -> Gitea org name -> team names, for
-                  example {"platform-eng": {"hyperspike": ["platform"]}}. Teams it maps
+                  example {"platform-eng": {"hyperspike": ["platform"]}}. Needs
+                  groupClaimName. Teams it maps
                   are left to group sync: an Org team on the same instance without an
                   explicit memberPolicy defaults to Ignore.
                 type: object
@@ -128,6 +180,11 @@ spec:
                   groupTeamMapRemoval also removes users from mapped teams when they are
                   no longer in the group.
                 type: boolean
+              iconURL:
+                description: |-
+                  iconURL is the image shown on the sign-in button instead of the
+                  provider's icon.
+                type: string
               instance:
                 description: instance is the Gitea to add the login source to.
                 properties:
@@ -234,26 +291,66 @@ spec:
                     == 0) && !has(self.namespace))'
               provider:
                 description: |-
-                  provider is the forge's OAuth2 provider name, e.g. openidConnect. An
-                  Auth with an empty provider is ignored.
+                  provider is the forge's OAuth2 provider name: openidConnect for any
+                  OpenID Connect provider, or a built-in one such as github, gitlab,
+                  gitea, azureadv2, bitbucket, discord or gplus. An Auth with an empty
+                  provider is ignored.
+                type: string
+              requiredClaimName:
+                description: |-
+                  requiredClaimName is a claim the user's ID token or profile must
+                  carry to sign in, e.g. hd for a Google Workspace domain.
+                type: string
+              requiredClaimValue:
+                description: |-
+                  requiredClaimValue is the value requiredClaimName must have, when
+                  set. A claim that's a list must contain it.
+                type: string
+              restrictedGroup:
+                description: |-
+                  restrictedGroup makes members of this group restricted users, who
+                  see only the orgs and repos they're explicitly added to, at each
+                  sign-in. Needs groupClaimName.
                 type: string
               scopes:
                 description: |-
                   scopes requested from the provider, e.g. openid, email, profile and
-                  the scope that adds the group claim. A change restarts the forge.
+                  the scope that adds the group claim, on top of the provider's
+                  defaults. A change restarts the forge.
                 items:
                   type: string
                 type: array
                 x-kubernetes-list-type: atomic
+              skipLocalTwoFactor:
+                description: |-
+                  skipLocalTwoFactor skips the forge's own second-factor prompt for
+                  users signing in through this source, leaving MFA to the provider.
+                type: boolean
+              sshPublicKeyClaim:
+                description: |-
+                  sshPublicKeyClaim is a claim holding a list of the user's SSH public
+                  keys. At each sign-in the user's keys from this source are replaced
+                  with the claim's, so people can push over SSH without adding keys.
+                type: string
             required:
-            - autoDiscoveryURL
             - clientID
             - clientSecret
-            - groupClaimName
             - instance
             - provider
-            - scopes
             type: object
+            x-kubernetes-validations:
+            - message: requiredClaimValue needs requiredClaimName
+              rule: '!has(self.requiredClaimValue) || size(self.requiredClaimValue)
+                == 0 || (has(self.requiredClaimName) && size(self.requiredClaimName)
+                > 0)'
+            - message: adminGroup, restrictedGroup and groupTeamMap need groupClaimName
+              rule: ((!has(self.adminGroup) || size(self.adminGroup) == 0) && (!has(self.restrictedGroup)
+                || size(self.restrictedGroup) == 0) && (!has(self.groupTeamMap) ||
+                size(self.groupTeamMap) == 0)) || (has(self.groupClaimName) && size(self.groupClaimName)
+                > 0)
+            - message: an OpenID Connect provider needs autoDiscoveryURL
+              rule: '!(self.provider in [''openidConnect'', ''aws-cognito'']) || (has(self.autoDiscoveryURL)
+                && size(self.autoDiscoveryURL) > 0)'
           status:
             description: status is the observed state of the Auth.
             properties:

@@ -82,6 +82,7 @@ Written by anvil in the instance's pod.
 | `Ready` | `Synced` | The login source exists and matches. |
 | | `SecretError` | The client ID or secret can't be read. |
 | | `SourceConflict` | A login source with this name exists and isn't OAuth2. |
+| | `Unsupported` | The spec sets something this forge doesn't have, such as `externalIDClaim` on Forgejo. |
 | | `DatabaseError`, `SyncFailed`, `DeleteFailed` | Writing to the forge's database failed. |
 | `RestartPending` | `ProviderChanged` | Provider settings changed; the forge is restarting to load them. Removed once it has. |
 
