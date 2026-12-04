@@ -129,6 +129,10 @@ type GiteaReconciler struct {
 	// OIDCIssuer is the cluster's service account token issuer, for Gitea
 	// using IRSA.
 	OIDCIssuer string
+	// WebhookAllowedHost is the operator's runner webhook host, which
+	// Gitea's webhook allowlist ("external" by default) has to admit for
+	// in-cluster deliveries. Empty when the webhook is disabled.
+	WebhookAllowedHost string
 	// Clock tells the time for key rotation. Nil means the real clock.
 	Clock clock.PassiveClock
 
@@ -367,6 +371,9 @@ func (r *GiteaReconciler) reconcileGitea(ctx context.Context, gitea *hyperv1.Git
 		return ctrl.Result{}, err
 	}
 	maps.Copy(inlineConfig, mailer)
+	if r.WebhookAllowedHost != "" {
+		inlineConfig["webhook"] = "ALLOWED_HOST_LIST=external," + r.WebhookAllowedHost
+	}
 	// spec.indexer and the user's own settings go last, over the
 	// operator's defaults.
 	ok, err := r.userConfig(ctx, gitea, inlineConfig)

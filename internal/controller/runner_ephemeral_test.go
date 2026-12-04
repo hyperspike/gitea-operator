@@ -126,6 +126,7 @@ type fakeForge struct {
 	queued   []map[string]any
 	running  []map[string]any
 	runners  []forgeRunner
+	hooks    []map[string]any
 	created  []string
 	deleted  []string
 	requests []string
@@ -179,6 +180,14 @@ func newFakeForge(version string) *fakeForge {
 			name, _ := body["name"].(string)
 			f.created = append(f.created, name)
 			write(http.StatusCreated, map[string]any{"id": 100 + len(f.created), "uuid": "uuid-" + name, runnerTokenKey: "tok-" + name})
+		case strings.HasSuffix(p, "/hooks") && r.Method == http.MethodGet:
+			write(http.StatusOK, f.hooks)
+		case strings.HasSuffix(p, "/hooks") && r.Method == http.MethodPost:
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			body["id"] = 500 + len(f.hooks)
+			f.hooks = append(f.hooks, body)
+			write(http.StatusCreated, body)
 		case r.Method == http.MethodDelete:
 			f.deleted = append(f.deleted, p[strings.LastIndex(p, "/")+1:])
 			w.WriteHeader(http.StatusNoContent)

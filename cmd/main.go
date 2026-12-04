@@ -83,6 +83,7 @@ func main() {
 	var enableHTTP2 bool
 	var watchNamespaces string
 	var eksClusterName, eksClusterRegion, issuer string
+	var runnerWebhookAddr, runnerWebhookURL string
 	flag.StringVar(&eksClusterName, "eks-cluster-name", os.Getenv("EKS_CLUSTER_NAME"),
 		"The EKS cluster the operator runs in, for Gitea object storage using EKS Pod Identity.")
 	flag.StringVar(&eksClusterRegion, "eks-cluster-region", os.Getenv("EKS_CLUSTER_REGION"),
@@ -125,6 +126,13 @@ func main() {
 			"Empty (the default) serves a self-signed certificate generated in memory.")
 	flag.StringVar(&metricsCertName, "metrics-cert-name", "tls.crt", "The certificate file in --metrics-cert-path.")
 	flag.StringVar(&metricsCertKey, "metrics-cert-key", "tls.key", "The key file in --metrics-cert-path.")
+	flag.StringVar(&runnerWebhookURL, "runner-webhook-url", os.Getenv("RUNNER_WEBHOOK_URL"),
+		"The URL forges reach the operator's runner webhook at, such as "+
+			"http://gitea-operator-runner-webhook.gitea-operator-system.svc:9444. "+
+			"Set, Ephemeral org Runners get an org webhook that starts their pods as soon as a job is queued; managed Giteas "+
+			"allow webhooks to its host. Empty, they only poll the queue.")
+	flag.StringVar(&runnerWebhookAddr, "runner-webhook-bind-address", ":9444",
+		"The address the runner webhook listens on, when --runner-webhook-url is set.")
 	flag.BoolVar(&enableHTTP2, "enable-http2", false,
 		"If set, HTTP/2 will be enabled for the metrics and webhook servers")
 	// Production logging (JSON, info level) unless --zap-devel and the other
@@ -232,15 +240,29 @@ func main() {
 		os.Exit(1)
 	}
 
+	var webhookHost string
+	if runnerWebhookURL != "" {
+		if webhookHost, err = controller.WebhookHost(runnerWebhookURL); err != nil {
+			setupLog.Error(err, "invalid --runner-webhook-url")
+			os.Exit(1)
+		}
+		if err := mgr.Add(&controller.RunnerWebhookServer{
+			Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Addr: runnerWebhookAddr,
+		}); err != nil {
+			setupLog.Error(err, "unable to add the runner webhook server")
+			os.Exit(1)
+		}
+	}
 	if err = (&controller.GiteaReconciler{
-		Client:            mgr.GetClient(),
-		Scheme:            mgr.GetScheme(),
-		Recorder:          mgr.GetEventRecorder("gitea-controller"),
-		OpenShift:         openShift,
-		OperatorNamespace: operatorNamespace(),
-		EKSClusterName:    eksClusterName,
-		EKSClusterRegion:  eksClusterRegion,
-		OIDCIssuer:        issuer,
+		Client:             mgr.GetClient(),
+		Scheme:             mgr.GetScheme(),
+		Recorder:           mgr.GetEventRecorder("gitea-controller"),
+		OpenShift:          openShift,
+		OperatorNamespace:  operatorNamespace(),
+		EKSClusterName:     eksClusterName,
+		EKSClusterRegion:   eksClusterRegion,
+		OIDCIssuer:         issuer,
+		WebhookAllowedHost: webhookHost,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "Gitea")
 		os.Exit(1)
@@ -269,9 +291,10 @@ func main() {
 		os.Exit(1)
 	}
 	if err = (&controller.RunnerReconciler{
-		Client:   mgr.GetClient(),
-		Scheme:   mgr.GetScheme(),
-		Recorder: mgr.GetEventRecorder("gitea-runner-controller"),
+		Client:     mgr.GetClient(),
+		Scheme:     mgr.GetScheme(),
+		Recorder:   mgr.GetEventRecorder("gitea-runner-controller"),
+		WebhookURL: runnerWebhookURL,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "Runner")
 		os.Exit(1)

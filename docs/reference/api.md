@@ -1152,6 +1152,23 @@ _Appears in:_
 | `idleTimeoutMinutes` _integer_ | idleTimeoutMinutes is how long a runner pod may wait without a job<br />before the operator removes it, when the queue no longer needs it,<br />and how long it may take to start before the operator replaces it.<br />Defaults to 5. |  | Maximum: 1440 <br />Minimum: 1 <br />Optional: \{\} <br /> |
 
 
+#### RunnerBackend
+
+_Underlying type:_ _string_
+
+RunnerBackend is where a Runner's jobs run.
+
+
+
+_Appears in:_
+- [RunnerSpec](#runnerspec)
+
+| Field | Description |
+| --- | --- |
+| `Docker` | RunnerBackendDocker runs jobs in a Docker daemon in the runner pod.<br /> |
+| `Kubernetes` | RunnerBackendKubernetes runs each job as a pod.<br /> |
+
+
 #### RunnerCacheConfig
 
 
@@ -1243,7 +1260,8 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `mode` _[RunnerMode](#runnermode)_ | mode is how runners are run. Persistent, the default, keeps replicas<br />long-lived runners in a StatefulSet, each with its own volume.<br />Ephemeral starts a pod for each queued job that one of the Runner's<br />labels matches, which runs that one job and exits: the operator polls<br />the forge's job queue, and replicas and storage aren't used. It needs<br />Gitea 1.26.2+ or Forgejo 15+, and on Forgejo isn't rootless. |  | Enum: [Persistent Ephemeral] <br />Optional: \{\} <br /> |
 | `autoscaling` _[RunnerAutoscaling](#runnerautoscaling)_ | autoscaling tunes Ephemeral runners. |  | Optional: \{\} <br /> |
-| `replicas` _integer_ | replicas is the number of runners. Defaults to 1. Not read with mode<br />Ephemeral. | 1 | Minimum: 0 <br />Optional: \{\} <br /> |
+| `backend` _[RunnerBackend](#runnerbackend)_ | backend is where jobs run. Docker, the default, runs them in<br />containers of a Docker daemon in the runner pod, which needs<br />privileges (see rootless). Kubernetes runs each job as a pod in the<br />Runner's namespace, from labels such as<br />"ubuntu-latest:kubernetes://docker.gitea.com/runner-images:ubuntu-latest":<br />the runner pod is unprivileged and the operator grants its<br />ServiceAccount pods, pods/exec, pods/log and Secrets there. Jobs then<br />can't use Docker actions or docker:// steps. It needs Kubernetes<br />1.30+, and isn't supported by Ephemeral runners on Forgejo, which run<br />forgejo-runner. |  | Enum: [Docker Kubernetes] <br />Optional: \{\} <br /> |
+| `replicas` _integer_ | replicas is the number of runners. Defaults to 1. Not read with mode<br />Ephemeral. It can be scaled through the scale subresource, by<br />kubectl scale or a HorizontalPodAutoscaler; a scaled-down runner<br />finishes its jobs first, but the StatefulSet stops its highest<br />ordinals, busy or not. | 1 | Minimum: 0 <br />Optional: \{\} <br /> |
 | `rootless` _boolean_ | rootless runs the Docker daemon as UID 1000 inside a user namespace<br />(the gitea-runner "dind-rootless" image) instead of as root in a separate<br />privileged sidecar, so a job that escapes its container lands as an<br />unprivileged user. On its own the pod is still privileged, which<br />rootless Docker needs to set up its namespaces; see userNamespaces. | false | Optional: \{\} <br /> |
 | `userNamespaces` _boolean_ | userNamespaces runs the runner pod in its own user namespace<br />(hostUsers: false) and drops privileged mode: the pod gets an unmasked<br />/proc, unconfined seccomp and AppArmor profiles, the SETUID and SETGID<br />capabilities, and /dev/net/tun from the node. Requires rootless, and<br />nodes that support user namespaces (Kubernetes 1.33+, a Linux 6.3+<br />kernel and containerd 2.0+ or CRI-O 1.25+). |  | Optional: \{\} <br /> |
 | `storage` _[RunnerStorageSpec](#runnerstoragespec)_ | storage sets the size of each runner's volume. |  | Optional: \{\} <br /> |
@@ -1274,6 +1292,9 @@ _Appears in:_
 | `queuedJobs` _integer_ | queuedJobs is, for an Ephemeral Runner, the number of the forge's<br />queued jobs assigned to it: each queued job goes to the Runner with<br />the fewest labels that match it. |  | Optional: \{\} <br /> |
 | `activeRunners` _integer_ | activeRunners is, for an Ephemeral Runner, the number of its runner<br />pods running a job. |  | Optional: \{\} <br /> |
 | `idleRunners` _integer_ | idleRunners is, for an Ephemeral Runner, the number of its runner<br />pods starting or waiting for a job. |  | Optional: \{\} <br /> |
+| `replicas` _integer_ | replicas is the number of runner pods: the StatefulSet's, or an<br />Ephemeral Runner's live pods. It backs the scale subresource. |  | Optional: \{\} <br /> |
+| `selector` _string_ | selector selects the runner pods, for the scale subresource and so<br />for HorizontalPodAutoscalers. |  | MaxLength: 1024 <br />Optional: \{\} <br /> |
+| `webhookID` _integer_ | webhookID is the id of the org webhook the operator created so the<br />forge tells it when a job is queued, for an Ephemeral Runner of an<br />org when the operator's runner webhook is enabled. |  | Optional: \{\} <br /> |
 | `provisioned` _boolean_ | provisioned is true once the runner StatefulSet has been created.<br />It is deprecated in favour of the Ready condition: it is still set,<br />and will be removed in a later release. |  | Optional: \{\} <br /> |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#condition-v1-meta) array_ | conditions report the runner's state. "Ready" is True once its<br />registration token, ServiceAccount and StatefulSet, or for an<br />Ephemeral Runner its runner pods, are in place,<br />and False, with a reason, while it waits for its Gitea instance or<br />the last attempt failed. An Ephemeral Runner is not Ready, with reason<br />RunnerPodsNotStarting, after its pods didn't start within<br />idleTimeoutMinutes, until a pod starts. For an Ephemeral Runner, "JobsUnmatched" is<br />True while queued jobs in its org or instance match no Ephemeral<br />Runner's labels there. |  | Optional: \{\} <br /> |
 

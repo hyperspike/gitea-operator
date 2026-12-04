@@ -1,0 +1,19 @@
+# Forges deliver job events for Ephemeral Runners here, when the manager
+# runs with --runner-webhook-url. Deliveries are signed per Runner.
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    control-plane: controller-manager
+    app.kubernetes.io/name: gitea-operator
+    app.kubernetes.io/managed-by: kustomize
+  name: runner-webhook
+  namespace: system
+spec:
+  ports:
+  - name: runner-webhook
+    port: 9444
+    protocol: TCP
+    targetPort: runner-webhook
+  selector:
+    control-plane: controller-manager

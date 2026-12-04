@@ -63,6 +63,13 @@ rules:
   - watch
 - apiGroups:
   - ""
+  resources:
+  - pods/exec
+  verbs:
+  - create
+  - get
+- apiGroups:
+  - ""
   - events.k8s.io
   resources:
   - events

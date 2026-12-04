@@ -40,6 +40,7 @@ import (
 	hyperv1 "hyperspike.io/gitea-operator/api/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -48,6 +49,10 @@ type RunnerReconciler struct {
 	client.Client
 	Recorder events.EventRecorder
 	Scheme   *runtime.Scheme
+	// WebhookURL is the base URL forges deliver job events for Ephemeral
+	// Runners to, the operator's RunnerWebhookServer; empty disables
+	// webhooks, and Runners only poll.
+	WebhookURL string
 }
 
 // +kubebuilder:rbac:groups=hyperspike.io,resources=runners,verbs=get;list;watch;create;update;patch;delete
@@ -102,9 +107,13 @@ func (r *RunnerReconciler) reconcileRunner(ctx context.Context, runner *hyperv1.
 	if err := r.deleteEphemeralPods(ctx, runner); err != nil {
 		return ctrl.Result{}, err
 	}
+	if runner.Status.WebhookID != 0 {
+		r.reconcileRunnerWebhook(ctx, runner, m, forgeInfo{})
+	}
 	err = r.upsertRunner(ctx, runner, m, t)
 	if err == nil {
 		runner.Status.Provisioned = true
+		err = r.scaleStatus(ctx, runner)
 	}
 	markReadyCondition(runner, &runner.Status.Conditions, err, metav1.ConditionTrue, reasonSynced,
 		fmt.Sprintf("the runner is registered with %s and its StatefulSet is in place", m.scope))
@@ -128,6 +137,7 @@ func (r *RunnerReconciler) reconcileRemoteRunner(ctx context.Context, runner *hy
 	err = r.upsertRunner(ctx, runner, nil, t)
 	if err == nil {
 		runner.Status.Provisioned = true
+		err = r.scaleStatus(ctx, runner)
 	}
 	markReadyCondition(runner, &runner.Status.Conditions, err, metav1.ConditionTrue, reasonSynced,
 		"the runner's StatefulSet is in place, registering with "+t.url)
@@ -155,6 +165,9 @@ func (r *RunnerReconciler) upsertRunner(ctx context.Context, runner *hyperv1.Run
 	}
 	if err := r.upsertRunnerSubID(ctx, runner); err != nil {
 		return fmt.Errorf("subordinate ID ConfigMap: %w", err)
+	}
+	if err := r.upsertRunnerJobRBAC(ctx, runner); err != nil {
+		return err
 	}
 	if err := r.upsertRunnerConfig(ctx, runner, false); err != nil {
 		return fmt.Errorf("config ConfigMap: %w", err)
@@ -336,6 +349,18 @@ func (r *RunnerReconciler) upsertRunnerSecret(ctx context.Context, runner *hyper
 	return nil
 }
 
+// scaleStatus records the StatefulSet's replicas and the pods' selector,
+// which the scale subresource reads.
+func (r *RunnerReconciler) scaleStatus(ctx context.Context, runner *hyperv1.Runner) error {
+	sts := &appsv1.StatefulSet{}
+	if err := r.Get(ctx, types.NamespacedName{Name: runner.Name, Namespace: runner.Namespace}, sts); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	runner.Status.Replicas = sts.Status.Replicas
+	runner.Status.Selector = metav1.FormatLabelSelector(sts.Spec.Selector)
+	return nil
+}
+
 // runnersRegistering reports whether new runners are about to register:
 // the StatefulSet doesn't exist yet or has fewer replicas than the spec.
 func (r *RunnerReconciler) runnersRegistering(ctx context.Context, runner *hyperv1.Runner) (bool, error) {
@@ -411,9 +436,12 @@ func runnerStatefulSet(runner *hyperv1.Runner, t runnerTarget) *appsv1.StatefulS
 	}
 
 	var pod corev1.PodSpec
-	if runner.Spec.Rootless {
+	switch {
+	case kubernetesBackend(runner):
+		pod = kubernetesRunnerPod(common)
+	case runner.Spec.Rootless:
 		pod = rootlessRunnerPod(runner, common)
-	} else {
+	default:
 		pod = dindRunnerPod(common)
 	}
 	pod.ServiceAccountName = runner.Name
@@ -532,7 +560,7 @@ func dindRunnerPod(common []corev1.EnvVar) corev1.PodSpec {
 					},
 					{
 						Name:      dataVolume,
-						MountPath: "/data",
+						MountPath: runnerDataDir,
 					},
 				},
 			},
@@ -573,7 +601,7 @@ func rootlessRunnerPod(runner *hyperv1.Runner, common []corev1.EnvVar) corev1.Po
 				VolumeMounts: []corev1.VolumeMount{
 					{
 						Name:      dataVolume,
-						MountPath: "/data",
+						MountPath: runnerDataDir,
 					},
 					{
 						Name:      "docker-data",
@@ -716,6 +744,10 @@ func (r *RunnerReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&corev1.ServiceAccount{}).
 		Owns(&corev1.Secret{}).
 		Owns(&corev1.ConfigMap{}).
+		Owns(&rbacv1.Role{}).
+		// Only Ephemeral Runners' pods are cached (cache.go).
+		Owns(&corev1.Pod{}).
+		Owns(&rbacv1.RoleBinding{}).
 		Watches(&hyperv1.Org{}, runnersForOrg(mgr.GetClient()), readinessChanged).
 		Watches(&hyperv1.Gitea{}, runnersOnGitea(mgr.GetClient()), readinessChanged)
 	b, err := watchSecretRefs(mgr, b, &hyperv1.Runner{}, &hyperv1.RunnerList{}, runnerSecretRefs)

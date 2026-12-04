@@ -198,6 +198,36 @@ offline, except on Forgejo after switching back: only an Ephemeral
 `Runner` reads Forgejo's runner list, so remove those in the forge's
 settings.
 
+### Starting pods on job events
+
+Polling means a job can wait up to `pollIntervalSeconds` for its pod to be
+created. When the operator runs with `--runner-webhook-url`, each Ephemeral
+`Runner` of an org gets an org webhook of its own, signed with a secret in
+the Secret `<runner>-webhook`, and the forge tells the operator as soon as a
+job is queued (Gitea's `workflow_job`, Forgejo's `workflow_job_waiting`).
+The operator then reads the queue at once; the poll still runs, so a missed
+delivery only costs time. Instance-wide `Runner`s keep polling: neither
+forge sends job events to system webhooks.
+
+The manager listens on `--runner-webhook-bind-address` (`:9444`), behind the
+`gitea-operator-runner-webhook` Service; the install and the chart include
+it, and its NetworkPolicy admits any source, since deliveries are checked
+against their `Runner`'s secret. Set the URL forges reach it at:
+
+```yaml
+args:
+- --runner-webhook-url=http://gitea-operator-runner-webhook.gitea-operator-system.svc:9444
+```
+
+Gitea and Forgejo only deliver to private addresses they allow. The
+operator adds the URL's host to the `[webhook] ALLOWED_HOST_LIST` of the
+Giteas it deploys (rolling them once when it is first set); a forge outside
+the cluster needs the operator reachable from it, and its own allowlist
+set. A failure to create the webhook is a `WebhookFailed` event, and the
+Runner keeps polling. `status.webhookID` is the org webhook's id; it is
+removed with the `Runner`, when it stops being Ephemeral, and when the
+operator runs without the URL.
+
 ## Stopping runners
 
 A runner pod stops when `replicas` is scaled down, when a change rolls the
@@ -227,11 +257,87 @@ still have Kubernetes' default 30-second grace period and act_runner's
 new template, and that roll cancels the jobs they are running. Upgrade
 when the runners are idle, or expect those jobs to need a re-run.
 
+## Scaling persistent runners
+
+A Persistent `Runner` has the scale subresource, so `kubectl scale
+runner/<name> --replicas=5`, a HorizontalPodAutoscaler or a KEDA
+`ScaledObject` can set `replicas`; `status.replicas` and `status.selector`
+report the StatefulSet's pods. That scales on whatever metric you give
+it, not on the job queue, and a StatefulSet removes its highest-numbered
+pods first, idle or not: those finish their jobs before stopping
+([Stopping runners](#stopping-runners)), so a scale-down can wait on a busy
+pod while others sit idle. To follow the queue, use
+[Ephemeral runners](#ephemeral-runners); don't let an autoscaler own the
+replicas of a `Runner` you also scale by hand.
+
+KEDA (2.18+) has a `forgejo-runner` scaler, for clusters that already run
+KEDA and prefer it to Ephemeral runners on Forgejo. It starts a Job per
+matching job in the queue, counting running jobs as well as waiting ones,
+and each Job's pod runs `forgejo-runner one-job` as one runner registered
+beforehand (`forgejo-runner register`), whose `.runner` file every pod
+shares; the scaler reads the queue with a user's access token. A sketch of
+KEDA's example, with the Docker daemon as a native sidecar so it outlives
+the runner:
+
+```yaml
+apiVersion: keda.sh/v1alpha1
+kind: ScaledJob
+metadata:
+  name: forgejo-runner
+  namespace: ci
+spec:
+  minReplicaCount: 0
+  maxReplicaCount: 10
+  jobTargetRef:
+    template:
+      spec:
+        restartPolicy: Never
+        initContainers:
+        - name: daemon
+          image: docker:29.10.1-dind
+          restartPolicy: Always
+          securityContext: {privileged: true}
+          env: [{name: DOCKER_TLS_CERTDIR, value: /certs}]
+          startupProbe: {tcpSocket: {port: 2376}, periodSeconds: 2, failureThreshold: 150}
+          volumeMounts: [{name: certs, mountPath: /certs}]
+        containers:
+        - name: runner
+          image: data.forgejo.org/forgejo/runner:13.3.0
+          command: [sh, -c, "cp /registration/.runner /data/.runner && exec forgejo-runner -c /registration/config.yaml one-job"]
+          env:
+          - {name: DOCKER_HOST, value: tcp://localhost:2376}
+          - {name: DOCKER_TLS_VERIFY, value: "1"}
+          - {name: DOCKER_CERT_PATH, value: /certs/client}
+          volumeMounts:
+          - {name: certs, mountPath: /certs}
+          - {name: data, mountPath: /data}
+          - {name: registration, mountPath: /registration}   # .runner and config.yaml
+        volumes:
+        - {name: certs, emptyDir: {}}
+        - {name: data, emptyDir: {}}
+        - {name: registration, secret: {secretName: forgejo-runner-registration}}
+  triggers:
+  - type: forgejo-runner
+    metadata:
+      name: burst                    # the registered runner
+      address: https://git.example.com
+      org: platform                  # or owner and repo, or global: "true"
+      labels: ubuntu-latest
+    authenticationRef:
+      name: forgejo-runner-creds     # a TriggerAuthentication with parameter token
+```
+
+`.runner` holds the runner's credentials, so keep it in a Secret. Check the
+scaler's current parameters in
+[KEDA's documentation](https://keda.sh/docs/latest/scalers/forgejo/); the
+operator doesn't manage any of this.
+
 ## Isolation
 
-Jobs run in Docker containers, which needs privileges. Pick the strongest
-option your nodes support, and give runners a namespace of their own whose
-Pod Security level allows them:
+Jobs run in Docker containers, which needs privileges, unless the
+[Kubernetes backend](#kubernetes-backend) runs them as pods. Pick the
+strongest option your nodes support, and give runners a namespace of their
+own whose Pod Security level allows them:
 
 | Mode | Docker daemon | Pod |
 |------|---------------|-----|
@@ -245,6 +351,33 @@ container then lands as an unprivileged user on the node.
 
 Treat runners as able to run whatever the org's repositories push. Don't
 share a runner between orgs with different trust levels.
+
+### Kubernetes backend
+
+`backend: Kubernetes` runs no Docker daemon: gitea-runner starts each job
+as a pod in the `Runner`'s namespace, through the API server, and the
+runner pod itself is unprivileged (UID 1000, read-only root filesystem, no
+capabilities). Labels name the job image with `kubernetes://`:
+
+```yaml
+spec:
+  backend: Kubernetes
+  labels:
+  - ubuntu-latest:kubernetes://docker.gitea.com/runner-images:ubuntu-latest
+```
+
+The operator grants the runners' ServiceAccount the Role `<runner>-jobs` in
+that namespace: pods (create, get, list, delete), `pods/exec` (create,
+get), `pods/log` (get) and Secrets (create, delete), which it holds itself
+to grant. Job pods are only as privileged as the namespace's Pod Security
+level and the job images allow, so the namespace's level, not the
+runner's, is the boundary. Jobs can't use Docker actions or `docker://`
+steps, and a job container's `options`, `volumes` and `credentials` fail
+the job; see gitea-runner's
+[Kubernetes backend](https://gitea.com/gitea/runner/src/branch/main/docs/kubernetes.md).
+It needs Kubernetes 1.30+, works with Persistent and, on Gitea, Ephemeral
+runners, and isn't available to Ephemeral runners on Forgejo
+(`KubernetesBackendUnsupported`), which run forgejo-runner.
 
 ## Deleting
 

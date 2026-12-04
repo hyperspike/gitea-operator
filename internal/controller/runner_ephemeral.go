@@ -207,7 +207,8 @@ type runnerPodState struct {
 // each queued job assigned to the Runner, up to maxRunners, keeps minIdle
 // pods waiting on Gitea, removes pods that finished or sat idle past
 // idleTimeout, and the registrations their pods left. It polls, since a
-// forge's queue can't be watched.
+// forge's queue can't be watched; the pods are watched, so one that
+// finishes is removed at once.
 func (r *RunnerReconciler) reconcileEphemeral(ctx context.Context, runner *hyperv1.Runner,
 	m *managedRunner, t runnerTarget) (ctrl.Result, error) {
 	settings := runnerAutoscaling(runner)
@@ -235,12 +236,17 @@ func (r *RunnerReconciler) reconcileEphemeral(ctx context.Context, runner *hyper
 	case f.forgejo && runner.Spec.Rootless:
 		// Changing the spec reconciles the Runner again.
 		return notReady("RootlessUnsupported", "Ephemeral runners on Forgejo run forgejo-runner, which has no rootless image", 0)
+	case f.forgejo && kubernetesBackend(runner):
+		return notReady("KubernetesBackendUnsupported",
+			"Ephemeral runners on Forgejo run forgejo-runner, which has no Kubernetes backend", 0)
 	}
 
 	if err := r.upsertEphemeralObjects(ctx, runner, m, f); err != nil {
 		return fail(err)
 	}
-	q, err := readQueue(m.h, m.scope, f)
+	r.reconcileRunnerWebhook(ctx, runner, m, f)
+	queuedAt, _ := time.Parse(time.RFC3339Nano, runner.Annotations[runnerJobQueuedAnnotation])
+	q, err := readQueue(m.h, m.scope, f, queuedAt)
 	if err != nil {
 		return fail(fmt.Errorf("reading the job queue of %s: %w", m.scope, err))
 	}
@@ -278,6 +284,8 @@ func (r *RunnerReconciler) reconcileEphemeral(ctx context.Context, runner *hyper
 			pending = pending || s.pod.Status.Phase == corev1.PodPending
 		}
 	}
+	runner.Status.Replicas = int32(active + idle) // #nosec G115 -- bounded by maxRunners
+	runner.Status.Selector = metav1.FormatLabelSelector(&metav1.LabelSelector{MatchLabels: ephemeralPodSelector(runner)})
 	runner.Status.QueuedJobs = int32(len(mine)) // #nosec G115 -- bounded by the forge's queue
 	runner.Status.ActiveRunners = int32(active) // #nosec G115 -- bounded by maxRunners
 	runner.Status.IdleRunners = int32(idle)     // #nosec G115 -- bounded by maxRunners
@@ -310,6 +318,9 @@ func (r *RunnerReconciler) upsertEphemeralObjects(ctx context.Context, runner *h
 	}
 	if err := r.upsertRunnerSubID(ctx, runner); err != nil {
 		return fmt.Errorf("subordinate ID ConfigMap: %w", err)
+	}
+	if err := r.upsertRunnerJobRBAC(ctx, runner); err != nil {
+		return err
 	}
 	if err := r.upsertRunnerConfig(ctx, runner, f.forgejo); err != nil {
 		return fmt.Errorf("config ConfigMap: %w", err)

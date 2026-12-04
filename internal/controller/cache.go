@@ -23,6 +23,7 @@ import (
 	"slices"
 
 	corev1 "k8s.io/api/core/v1"
+	klabels "k8s.io/apimachinery/pkg/labels"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -46,6 +47,13 @@ func CacheOptions(opts cache.Options) cache.Options {
 	}
 	opts.ByObject[&corev1.Secret{}] = cache.ByObject{Transform: stripSecret}
 	opts.ByObject[&corev1.ConfigMap{}] = cache.ByObject{Transform: stripConfigMap}
+	// The only Pods watched are Ephemeral Runners' runner pods, so a
+	// finished one is removed at once; the label keeps the informer from
+	// caching every pod in the cluster. A watch on other pods needs this
+	// widened.
+	opts.ByObject[&corev1.Pod{}] = cache.ByObject{
+		Label: klabels.SelectorFromSet(klabels.Set{runnerModeLabel: runnerModeValue}),
+	}
 	return opts
 }
 
