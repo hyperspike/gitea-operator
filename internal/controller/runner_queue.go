@@ -121,13 +121,14 @@ var (
 )
 
 // readQueue returns the scope's queue, from a cache shared by the Runners
-// polling it.
-func readQueue(h *hyperspikeClient.Client, scope runnerScope, f forgeInfo) (*forgeQueue, error) {
+// polling it, unless the cached copy is older than notBefore: a job the
+// forge reported queued since.
+func readQueue(h *hyperspikeClient.Client, scope runnerScope, f forgeInfo, notBefore time.Time) (*forgeQueue, error) {
 	key := scope.key(h.URL())
 	queueCacheMu.Lock()
 	c, ok := queueCache[key]
 	queueCacheMu.Unlock()
-	if ok && time.Since(c.at) < queueCacheTTL {
+	if ok && time.Since(c.at) < queueCacheTTL && !c.at.Before(notBefore) {
 		return c.q, c.err
 	}
 	var q *forgeQueue

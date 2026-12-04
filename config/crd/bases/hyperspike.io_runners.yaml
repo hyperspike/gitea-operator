@@ -113,6 +113,22 @@ spec:
                     minimum: 5
                     type: integer
                 type: object
+              backend:
+                description: |-
+                  backend is where jobs run. Docker, the default, runs them in
+                  containers of a Docker daemon in the runner pod, which needs
+                  privileges (see rootless). Kubernetes runs each job as a pod in the
+                  Runner's namespace, from labels such as
+                  "ubuntu-latest:kubernetes://docker.gitea.com/runner-images:ubuntu-latest":
+                  the runner pod is unprivileged and the operator grants its
+                  ServiceAccount pods, pods/exec, pods/log and Secrets there. Jobs then
+                  can't use Docker actions or docker:// steps. It needs Kubernetes
+                  1.30+, and isn't supported by Ephemeral runners on Forgejo, which run
+                  forgejo-runner.
+                enum:
+                - Docker
+                - Kubernetes
+                type: string
               config:
                 description: config sets gitea-runner's config.yaml. A change rolls
                   the runner pods.
@@ -468,7 +484,10 @@ spec:
                 default: 1
                 description: |-
                   replicas is the number of runners. Defaults to 1. Not read with mode
-                  Ephemeral.
+                  Ephemeral. It can be scaled through the scale subresource, by
+                  kubectl scale or a HorizontalPodAutoscaler; a scaled-down runner
+                  finishes its jobs first, but the StatefulSet stops its highest
+                  ordinals, busy or not.
                 format: int32
                 minimum: 0
                 type: integer
@@ -580,6 +599,13 @@ spec:
                 && size(self.labels) > 0)'
             - message: autoscaling needs mode Ephemeral
               rule: '!has(self.autoscaling) || (has(self.mode) && self.mode == ''Ephemeral'')'
+            - message: the Kubernetes backend runs no Docker daemon, rootless or not
+              rule: '!has(self.backend) || self.backend != ''Kubernetes'' || !self.rootless'
+            - message: the Kubernetes backend needs labels of the form name:kubernetes://image
+                (or name:host)
+              rule: '!has(self.backend) || self.backend != ''Kubernetes'' || (has(self.labels)
+                && size(self.labels) > 0 && self.labels.all(l, l.contains('':kubernetes://'')
+                || l.endsWith('':host'')))'
           status:
             description: status is the observed state of the Runner.
             properties:
@@ -677,6 +703,18 @@ spec:
                   the fewest labels that match it.
                 format: int32
                 type: integer
+              replicas:
+                description: |-
+                  replicas is the number of runner pods: the StatefulSet's, or an
+                  Ephemeral Runner's live pods. It backs the scale subresource.
+                format: int32
+                type: integer
+              selector:
+                description: |-
+                  selector selects the runner pods, for the scale subresource and so
+                  for HorizontalPodAutoscalers.
+                maxLength: 1024
+                type: string
               tls:
                 description: tls is true when the runners connect to their forge over
                   TLS.
@@ -685,9 +723,20 @@ spec:
                 description: url the runners connect to their forge at.
                 maxLength: 2048
                 type: string
+              webhookID:
+                description: |-
+                  webhookID is the id of the org webhook the operator created so the
+                  forge tells it when a job is queued, for an Ephemeral Runner of an
+                  org when the operator's runner webhook is enabled.
+                format: int64
+                type: integer
             type: object
         type: object
     served: true
     storage: true
     subresources:
+      scale:
+        labelSelectorPath: .status.selector
+        specReplicasPath: .spec.replicas
+        statusReplicasPath: .status.replicas
       status: {}

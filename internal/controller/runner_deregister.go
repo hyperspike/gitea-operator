@@ -128,6 +128,10 @@ func (r *RunnerReconciler) removeRegistrations(ctx context.Context, runner *hype
 		log.FromContext(ctx).Info("can't reach the runner's forge; leaving its registrations", "error", err)
 		return
 	}
+	if err := r.deleteRunnerWebhook(ctx, runner, m); err != nil {
+		r.Recorder.Eventf(runner, nil, corev1.EventTypeWarning, "WebhookNotRemoved", "Delete",
+			"remove the webhook %d from org %s: %v", runner.Status.WebhookID, m.scope.org, err)
+	}
 	if ephemeral(runner) {
 		// The pods go with the Runner and finish their jobs, after which
 		// the forge removes their runners; the offline ones go now, with

@@ -1,0 +1,22 @@
+# Forges, in the cluster or outside it, deliver job events for Ephemeral
+# Runners to the runner webhook port, when the manager runs with
+# --runner-webhook-url. Each delivery is checked against its Runner's
+# signing secret, so the port is open to any source.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  labels:
+    app.kubernetes.io/name: gitea-operator
+    app.kubernetes.io/managed-by: kustomize
+  name: allow-runner-webhook-traffic
+  namespace: system
+spec:
+  podSelector:
+    matchLabels:
+      control-plane: controller-manager
+  policyTypes:
+  - Ingress
+  ingress:
+  - ports:
+    - port: 9444
+      protocol: TCP

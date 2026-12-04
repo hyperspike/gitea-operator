@@ -43,7 +43,10 @@ import (
 )
 
 const (
-	verbGet = "get"
+	verbGet    = "get"
+	verbCreate = "create"
+	verbList   = "list"
+	verbDelete = "delete"
 
 	woodpeckerAgentFinalizer = "woodpeckeragent.hyperspike.io/finalizer"
 	// woodpeckerAgentOwnerLabel marks the pipeline Role and RoleBinding,
@@ -269,9 +272,9 @@ func pipelineNamespace(agent *hyperv1.WoodpeckerAgent) string {
 // the pipeline namespace, as in Woodpecker's Helm chart.
 func woodpeckerPipelineRules() []rbacv1.PolicyRule {
 	return []rbacv1.PolicyRule{
-		{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"create", "delete", verbGet, "list", "watch"}},
+		{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{verbCreate, verbDelete, verbGet, verbList, "watch"}},
 		{APIGroups: []string{""}, Resources: []string{"pods/log"}, Verbs: []string{verbGet}},
-		{APIGroups: []string{""}, Resources: []string{"persistentvolumeclaims", "services", "secrets"}, Verbs: []string{"create", "delete"}},
+		{APIGroups: []string{""}, Resources: []string{"persistentvolumeclaims", "services", "secrets"}, Verbs: []string{verbCreate, verbDelete}},
 	}
 }
 

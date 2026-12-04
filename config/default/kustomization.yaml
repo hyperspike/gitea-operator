@@ -12,8 +12,9 @@ resources:
 - ../rbac
 - ../manager
 # [NETWORK-POLICY] Lets only namespaces labelled metrics=enabled reach the
-# manager, and only on the metrics port. Label the namespace your scraper runs
-# in before enabling it, or scrapes from it stop.
+# manager's metrics port, and anything reach its runner webhook port. Label
+# the namespace your scraper runs in before enabling it, or scrapes from it
+# stop.
 #- ../network-policy
 # [PROMETHEUS] A ServiceMonitor for the manager's metrics. Needs the
 # Prometheus operator; bind the metrics-reader ClusterRole to Prometheus.
