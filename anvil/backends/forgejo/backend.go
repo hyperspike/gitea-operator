@@ -50,6 +50,12 @@ If this is the intended configuration file complete the [database] section`, set
 }
 
 func (backend) EnsureOAuth2Source(ctx context.Context, src anvil.OAuth2Source) (int64, anvil.SourceChange, error) {
+	// Checked before the lookup: oauth2SourceMatches ignores settings
+	// Forgejo doesn't have, so an existing source would look in sync and
+	// the setting would be silently dropped.
+	if err := checkSupported(src); err != nil {
+		return 0, anvil.SourceChange{}, err
+	}
 	existing, has, err := getSourceByName(ctx, src.Name)
 	if err != nil {
 		return 0, anvil.SourceChange{}, fmt.Errorf("unable to look up login source %q: %w", src.Name, err)
@@ -131,11 +137,16 @@ func registeredSettings(cfg *oauth2.Source) anvil.OAuth2Source {
 	}
 }
 
-// applyOAuth2Source sets the fields an Auth manages, keeping the rest.
-func applyOAuth2Source(cfg *oauth2.Source, src anvil.OAuth2Source) error {
+// checkSupported rejects settings Forgejo's OAuth2 source doesn't have.
+func checkSupported(src anvil.OAuth2Source) error {
 	if src.ExternalIDClaim != "" {
 		return fmt.Errorf("%w: externalIDClaim is Gitea only", anvil.ErrUnsupported)
 	}
+	return nil
+}
+
+// applyOAuth2Source sets the fields an Auth manages, keeping the rest.
+func applyOAuth2Source(cfg *oauth2.Source, src anvil.OAuth2Source) error {
 	groupTeamMap, err := anvil.EncodeGroupTeamMap(src.GroupTeamMap)
 	if err != nil {
 		return err

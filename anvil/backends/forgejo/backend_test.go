@@ -101,10 +101,12 @@ func TestCustomURLMappingEmpty(t *testing.T) {
 	}
 }
 
-func TestApplyOAuth2SourceExternalIDClaim(t *testing.T) {
-	cfg := &oauth2.Source{}
-	err := applyOAuth2Source(cfg, anvil.OAuth2Source{Provider: "openidConnect", ExternalIDClaim: "oid"})
+func TestCheckSupportedExternalIDClaim(t *testing.T) {
+	err := checkSupported(anvil.OAuth2Source{Provider: "openidConnect", ExternalIDClaim: "oid"})
 	if !errors.Is(err, anvil.ErrUnsupported) {
-		t.Fatalf("applyOAuth2Source = %v, want ErrUnsupported", err)
+		t.Fatalf("checkSupported = %v, want ErrUnsupported", err)
+	}
+	if err := checkSupported(anvil.OAuth2Source{Provider: "openidConnect"}); err != nil {
+		t.Fatalf("checkSupported without externalIDClaim = %v", err)
 	}
 }

@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -71,6 +72,10 @@ type Restarter interface {
 }
 
 const authFinalizer = "auth.hyperspike.io/finalizer"
+
+// sourceConflictRetry is how often an Auth blocked by a login source of
+// another type checks whether that source is gone.
+const sourceConflictRetry = 5 * time.Minute
 
 // Condition type and reasons reported on Auth.status.
 const (
@@ -147,8 +152,19 @@ func (r *AuthReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 	id, reason, err := r.ensureSource(ctx, &auth)
 	if err != nil {
 		logger.Error(err, "Failed to sync source", "name", auth.Name, "reason", reason)
-		if serr := r.setReady(ctx, &auth, 0, metav1.ConditionFalse, reason, err.Error()); serr != nil {
+		serr := r.setReady(ctx, &auth, 0, metav1.ConditionFalse, reason, err.Error())
+		if serr != nil {
 			logger.Error(serr, "Failed to update status", "name", auth.Name)
+		}
+		switch reason {
+		case reasonUnsupported:
+			// Only a change to the spec can fix it, and that triggers a
+			// reconcile; retrying would just repeat the error.
+			return ctrl.Result{}, serr
+		case reasonSourceConflict:
+			// Fixed by deleting the other source in the forge, which nothing
+			// watches, so check again now and then rather than backing off.
+			return ctrl.Result{RequeueAfter: sourceConflictRetry}, serr
 		}
 		return ctrl.Result{}, err
 	}

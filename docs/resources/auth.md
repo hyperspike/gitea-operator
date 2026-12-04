@@ -77,7 +77,7 @@ Anything that publishes an OpenID discovery document works through
 | `scopes` | Scopes requested at sign-in, on top of the provider's defaults. `openidConnect` adds `openid` if it's missing, so leaving it out requests only `openid`: list `email` and `profile` too. |
 | `iconURL` | An image for the sign-in button, instead of the provider's icon. |
 | `requiredClaimName`, `requiredClaimValue` | Refuse sign-in unless the token carries this claim, with this value when one is given (a list claim must contain it). E.g. `hd: example.com` for a [Google Workspace domain](sso/google.md). |
-| `groupClaimName` | The ID token or userinfo claim listing the user's groups. Leave it out to turn off group sync. |
+| `groupClaimName` | The ID token or userinfo claim listing the user's groups. Required by `adminGroup`, `restrictedGroup` and `groupTeamMap`; leave all four out to turn off group sync. |
 | `adminGroup` | Members of this group are made site administrators at each sign-in, and lose the role when they leave it. |
 | `restrictedGroup` | Members of this group are made [restricted users](#admin-and-restricted-users) at each sign-in. |
 | `groupTeamMap` | Provider group → forge org → teams. Orgs and teams must already exist (create them with an [`Org`](orgs.md)); missing ones are skipped with a warning in the forge's log. |
@@ -87,7 +87,10 @@ Anything that publishes an OpenID discovery document works through
 | `skipLocalTwoFactor` | Don't ask for the forge's own second factor after signing in through this source. See [Two-factor authentication](#two-factor-authentication). |
 
 The `Auth` rejects an `openidConnect` provider without `autoDiscoveryURL`,
-and `requiredClaimValue` without `requiredClaimName`.
+`requiredClaimValue` without `requiredClaimName`, and `adminGroup`,
+`restrictedGroup` or `groupTeamMap` without `groupClaimName`. Without the
+claim the forge would see no groups at all, and `adminGroup` would take the
+admin role from everyone who signs in through the source.
 
 ### Group claims
 
@@ -235,7 +238,7 @@ with the provider's password alone.
 | Symptom | Likely cause |
 |---------|--------------|
 | `Ready` False, `SecretError` | The client Secret or one of its keys is missing from the `Auth`'s namespace. |
-| `Ready` False, `SourceConflict` | A non-OAuth2 login source (made by hand) already has this name. Rename the `Auth` or delete the other source. |
+| `Ready` False, `SourceConflict` | A non-OAuth2 login source (made by hand) already has this name. Rename the `Auth` or delete the other source; the `Auth` checks again every five minutes. |
 | `RestartPending` stays True | The forge pod hasn't come back; check the pod and its events. |
 | No sign-in button | The `Auth` is in another namespace, names another instance, or has an empty `provider`. |
 | `Ready` False, `Unsupported` | The `Auth` sets something this forge doesn't have, such as `externalIDClaim` on Forgejo. |

@@ -134,9 +134,11 @@ type Backend interface {
 	ResetAdmin(ctx context.Context, a Admin) error
 	// EnsureOAuth2Source creates an active OAuth2 login source named
 	// src.Name, or updates the existing one when the fields it manages
-	// differ. Fields it doesn't manage (e.g. SSH key or full name claims
-	// set in the web UI) are kept. It returns the source's ID and what changed. A source with
-	// that name that isn't OAuth2 is an error.
+	// differ. Fields it doesn't manage (e.g. Gitea's full name claim or
+	// Forgejo's quota groups, set in the web UI) are kept. It returns the
+	// source's ID and what changed. A source with that name that isn't
+	// OAuth2 is an error, and so is a setting this forge doesn't have
+	// (ErrUnsupported), whether or not the source exists yet.
 	EnsureOAuth2Source(ctx context.Context, src OAuth2Source) (id int64, change SourceChange, err error)
 	// DeleteOAuth2Source deletes the login source with the given name. A
 	// missing source is not an error. NeedsRestart is set when the deleted

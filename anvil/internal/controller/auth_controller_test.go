@@ -449,8 +449,9 @@ var _ = Describe("Auth Controller", func() {
 		fb.sources[testAuthName] = &fakeSource{id: 7, oauth: false}
 		r, c := newReconciler(fb, newSecret(), newAuth(testAuthName, testInstance))
 
-		_, err := r.Reconcile(ctx, reqFor(testAuthName))
-		Expect(err).To(HaveOccurred())
+		res, err := r.Reconcile(ctx, reqFor(testAuthName))
+		Expect(err).NotTo(HaveOccurred(), "a conflict is rechecked on a timer, not retried with backoff")
+		Expect(res.RequeueAfter).To(Equal(sourceConflictRetry))
 		cond := readyCondition(getAuth(ctx, c))
 		Expect(cond.Reason).To(Equal(reasonSourceConflict))
 
@@ -523,8 +524,9 @@ var _ = Describe("Auth Controller", func() {
 		fb.ensureErr = fmt.Errorf("%w: externalIDClaim is Gitea only", backend.ErrUnsupported)
 		r, c := newReconciler(fb, newSecret(), newAuth(testAuthName, testInstance))
 
-		_, err := r.Reconcile(ctx, reqFor(testAuthName))
-		Expect(err).To(MatchError(backend.ErrUnsupported))
+		res, err := r.Reconcile(ctx, reqFor(testAuthName))
+		Expect(err).NotTo(HaveOccurred(), "only a spec change can fix it, so it isn't retried")
+		Expect(res.RequeueAfter).To(BeZero())
 		cond := readyCondition(getAuth(ctx, c))
 		Expect(cond).NotTo(BeNil())
 		Expect(cond.Status).To(Equal(metav1.ConditionFalse))

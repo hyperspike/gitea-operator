@@ -23,7 +23,8 @@ import (
 
 // AuthSpec is an OAuth2 or OpenID Connect login source and its
 // group-to-team mapping.
-// +kubebuilder:validation:XValidation:rule="!has(self.requiredClaimValue) || has(self.requiredClaimName)",message="requiredClaimValue needs requiredClaimName"
+// +kubebuilder:validation:XValidation:rule="!has(self.requiredClaimValue) || size(self.requiredClaimValue) == 0 || (has(self.requiredClaimName) && size(self.requiredClaimName) > 0)",message="requiredClaimValue needs requiredClaimName"
+// +kubebuilder:validation:XValidation:rule="((!has(self.adminGroup) || size(self.adminGroup) == 0) && (!has(self.restrictedGroup) || size(self.restrictedGroup) == 0) && (!has(self.groupTeamMap) || size(self.groupTeamMap) == 0)) || (has(self.groupClaimName) && size(self.groupClaimName) > 0)",message="adminGroup, restrictedGroup and groupTeamMap need groupClaimName"
 // +kubebuilder:validation:XValidation:rule="!(self.provider in ['openidConnect', 'aws-cognito']) || (has(self.autoDiscoveryURL) && size(self.autoDiscoveryURL) > 0)",message="an OpenID Connect provider needs autoDiscoveryURL"
 type AuthSpec struct {
 	// provider is the forge's OAuth2 provider name: openidConnect for any
@@ -76,7 +77,8 @@ type AuthSpec struct {
 	RequiredClaimValue string `json:"requiredClaimValue,omitempty"`
 
 	// groupClaimName is the ID token or userinfo claim that lists the
-	// user's groups, for groupTeamMap, adminGroup and restrictedGroup.
+	// user's groups, for groupTeamMap, adminGroup and restrictedGroup, which
+	// all need it.
 	// +optional
 	GroupClaimName string `json:"groupClaimName,omitempty"`
 
@@ -93,7 +95,8 @@ type AuthSpec struct {
 
 	// groupTeamMap adds users to Gitea teams from their identity provider
 	// groups when they sign in: group -> Gitea org name -> team names, for
-	// example {"platform-eng": {"hyperspike": ["platform"]}}. Teams it maps
+	// example {"platform-eng": {"hyperspike": ["platform"]}}. Needs
+	// groupClaimName. Teams it maps
 	// are left to group sync: an Org team on the same instance without an
 	// explicit memberPolicy defaults to Ignore.
 	// +optional
