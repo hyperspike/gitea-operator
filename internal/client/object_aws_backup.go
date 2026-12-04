@@ -83,6 +83,9 @@ func (a *AWSObjectClient) putPolicy(who Principal, rolePolicy, userPolicy, doc s
 		})
 		return err
 	}
+	if err := a.boundUser(who.User); err != nil {
+		return err
+	}
 	existing, err := a.localPolicy(userPolicy)
 	if err != nil {
 		return err

@@ -1,0 +1,35 @@
+# The forge-operator's custom role. docs/object-storage/gcp.md shows it, the
+# Terraform module in terraform/gcp creates it, and the chart's Config
+# Connector resources render it.
+title: Forge Operator
+description: Creates, rotates the HMAC keys of and deletes Gitea's buckets, keys and service accounts.
+stage: GA
+includedPermissions:
+# Buckets, and the objects in them when a bucket or backup is deleted.
+- storage.buckets.create
+- storage.buckets.delete
+- storage.buckets.get
+- storage.buckets.list
+- storage.buckets.getIamPolicy
+- storage.buckets.setIamPolicy
+- storage.objects.list
+- storage.objects.delete
+# Gitea's HMAC keys.
+- storage.hmacKeys.create
+- storage.hmacKeys.delete
+- storage.hmacKeys.get
+- storage.hmacKeys.list
+- storage.hmacKeys.update
+# Reading the Cloud Storage service agent, to grant it the bucket's key.
+- resourcemanager.projects.get
+# Gitea's service accounts.
+- iam.serviceAccounts.create
+- iam.serviceAccounts.delete
+- iam.serviceAccounts.list
+# Bucket keys.
+- cloudkms.keyRings.create
+- cloudkms.cryptoKeys.create
+- cloudkms.cryptoKeys.getIamPolicy
+- cloudkms.cryptoKeys.setIamPolicy
+- cloudkms.cryptoKeyVersions.list
+- cloudkms.cryptoKeyVersions.destroy

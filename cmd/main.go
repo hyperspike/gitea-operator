@@ -88,6 +88,9 @@ func main() {
 		"The EKS cluster the operator runs in, for Gitea object storage using EKS Pod Identity.")
 	flag.StringVar(&eksClusterRegion, "eks-cluster-region", os.Getenv("EKS_CLUSTER_REGION"),
 		"The region of --eks-cluster-name. Empty means the bucket's region.")
+	flag.StringVar(&hclient.AWS.PermissionsBoundary, "aws-permissions-boundary", os.Getenv("AWS_PERMISSIONS_BOUNDARY"),
+		"The ARN of a managed policy to set as the permissions boundary of the IAM users and roles the "+
+			"operator creates for Gitea object storage of type s3.")
 	flag.StringVar(&issuer, "oidc-issuer", os.Getenv("OIDC_ISSUER"),
 		"The cluster's service account token issuer, for Gitea object storage using IRSA. "+
 			"Empty (the default) reads it from the API server.")

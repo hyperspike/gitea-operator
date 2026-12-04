@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 
@@ -72,6 +74,9 @@ type Recorder struct {
 	keyRings  map[string]*resource // key ring resource name
 	keys      map[string]*resource // crypto key resource name
 	bucketIAM map[string]map[string]bool
+	// awsActions are the IAM actions the AWS calls served need, such as
+	// "s3:CreateBucket".
+	awsActions map[string]bool
 }
 
 // NewRecorder starts the fake cloud APIs. Close it when done.
@@ -88,6 +93,8 @@ func NewRecorder() *Recorder {
 		keyRings:  map[string]*resource{},
 		keys:      map[string]*resource{},
 		bucketIAM: map[string]map[string]bool{},
+
+		awsActions: map[string]bool{},
 
 		azureAccounts:    map[string]*azureAccountState{},
 		azureVaultKeys:   map[string]*resource{},
@@ -127,6 +134,46 @@ func (r *Recorder) Types() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.plan.types()
+}
+
+// AWSActions lists, sorted, the IAM actions the AWS calls served so far
+// need, so a test can check the operator's documented policy allows them.
+func (r *Recorder) AWSActions() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Sorted(maps.Keys(r.awsActions))
+}
+
+// AWSGrants returns the IAM policy documents the operator gave the users and
+// roles it made, which their permissions boundary must cover.
+func (r *Recorder) AWSGrants() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var docs []string
+	for _, res := range r.plan.resources {
+		switch res.typ {
+		case "aws_iam_policy", "aws_iam_role_policy", "aws_iam_user_policy":
+			if doc, ok := res.values["policy"].(string); ok {
+				docs = append(docs, doc)
+			}
+		}
+	}
+	return docs
+}
+
+// Boundaries maps each IAM user and role recorded, as "user NAME" or
+// "role NAME", to the ARN of its permissions boundary, "" when it has none.
+func (r *Recorder) Boundaries() map[string]string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := map[string]string{}
+	for kind, entities := range map[string]map[string]*resource{iamUser: r.users, "role": r.roles} {
+		for name, res := range entities {
+			pb, _ := res.values["permissions_boundary"].(string)
+			out[kind+" "+name] = pb
+		}
+	}
+	return out
 }
 
 // nextKey numbers the access keys handed out, so a rotated key differs from

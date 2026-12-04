@@ -14,7 +14,7 @@ For each Gitea the operator creates:
   hash when that's too long), that blocks public access, keeps versions,
   denies plain HTTP, and is encrypted with SSE-KMS;
 - a KMS key with yearly rotation and the alias `alias/forge-operator/<bucket>`,
-  unless `kmsKey` is set;
+  tagged `forge-operator/bucket`, unless `kmsKey` is set;
 - with `credentials: accessKey`, an IAM user `forge-operator-<name>-<namespace>`
   with a managed policy of the same name for that bucket and key only, and an
   access key that rotates weekly;
@@ -25,27 +25,121 @@ For each Gitea the operator creates:
 - with `spec.backup`, a backup bucket `forge-operator-backup-...` and a
   `-backup` policy that lets Gitea write to it but not delete from it.
 
-## The operator's identity
+## Setting up
 
-Give the operator's ServiceAccount (`forge-operator-controller-manager` in
-the namespace you installed it in) a role through IRSA or EKS Pod Identity,
-and set the annotation for IRSA through the chart:
+Pick one way to create the operator's identity:
+
+| | What it creates | |
+|---|---|---|
+| [Terraform](#with-terraform) | the role, policy and boundary, and the Pod Identity association or IRSA trust | `terraform/aws`, outside the cluster |
+| [The chart, with ACK](#with-the-chart-and-ack) | the same, as ACK resources in the operator's release | needs the ACK IAM controller, and the EKS one for Pod Identity |
+| [By hand](#by-hand) | from the policies below | |
+
+Each sets the operator's flags too: `--aws-permissions-boundary`, and
+`--eks-cluster-name` and `--eks-cluster-region` when Gitea may use Pod
+Identity.
+
+### With Terraform
+
+```hcl
+module "forge_operator" {
+  # Pin ref to the release of the operator you install.
+  source = "github.com/hyperspike/forge-operator//terraform/aws?ref=main"
+
+  cluster_name = "my-eks"           # Pod Identity, for the operator and for Gitea
+  # identity          = "irsa"      # or IRSA, with the cluster's OIDC provider:
+  # oidc_provider_arn = aws_iam_openid_connect_provider.eks.arn
+}
+
+resource "helm_release" "forge_operator" {
+  name             = "forge-operator"
+  namespace        = "forge-operator-system"
+  create_namespace = true
+  repository       = "oci://ghcr.io/hyperspike/charts"
+  chart            = "forge-operator"
+  values           = [yamlencode(module.forge_operator.helm_values)]
+}
+```
+
+Pod Identity needs the `eks-pod-identity-agent` add-on. The module's
+variables are in [`terraform/aws/variables.tf`](../../terraform/aws/variables.tf):
+`namespace` and `service_account` follow the release, and
+`role_permissions_boundary` puts a boundary of your organisation's on the
+operator's own role.
+
+### With the chart and ACK
+
+With [AWS Controllers for Kubernetes](https://aws-controllers-k8s.github.io/community/)
+running in the cluster, the chart creates the identity itself:
+
+```yaml
+# values.yaml
+cloud:
+  aws:
+    ack:
+      enabled: true
+      accountID: "111122223333"   # quoted: account IDs can start with 0
+      clusterName: my-eks
+      clusterRegion: us-east-2
+      identity: podIdentity        # or irsa, with oidcProvider set
+```
+
+It renders the boundary and the operator's policy as `iam.services.k8s.aws`
+`Policy` resources, the role as a `Role`, and with `podIdentity` an
+`eks.services.k8s.aws` `PodIdentityAssociation`, which needs the ACK EKS
+controller. With `irsa` it annotates the operator's ServiceAccount with the
+role instead. The ACK controllers need permission to create IAM roles and
+policies, which is more than the operator gets: run them where only cluster
+administrators can create their resources.
+
+### By hand
+
+Create the boundary and the operator's policy from the documents
+[below](#the-operators-policy), replacing `${partition}` (`aws`),
+`${account_id}`, `${boundary_arn}`, and `${eks_region}` and `${cluster_name}`
+with the cluster's, or dropping the two `PodIdentity` statements if Gitea
+won't use Pod Identity. Attach the policy to a role named outside
+`forge-operator-*`, and give it to the operator's ServiceAccount
+(`forge-operator-controller-manager` in the namespace you installed it in)
+through EKS Pod Identity, or IRSA with the chart's annotation:
 
 ```yaml
 serviceAccount:
   annotations:
     eks.amazonaws.com/role-arn: arn:aws:iam::111122223333:role/forge-operator
+manager:
+  args:
+  - --aws-permissions-boundary=arn:aws:iam::111122223333:policy/ForgeOperatorBoundary
 ```
 
 ## The operator's policy
 
-Everything the operator creates is named `forge-operator-*`, so most
-statements can be limited to those names. Giteas whose storage was created
-before the project was renamed from gitea-operator keep their
-`gitea-operator-*` names, so the policy allows both; drop the
-`gitea-operator` entries if you never ran a release from before the rename. Replace `111122223333` with your
-account ID, and `CLUSTER` and `REGION` with the EKS cluster's, or drop the
-`EKS` statement if you don't use `podIdentity`.
+The operator creates IAM users and roles, so without care its policy would
+let it create a role with any permissions and hand it to a pod. Three things
+stop that:
+
+- **Names.** Everything the operator creates is named `forge-operator-*`,
+  and the policy only reaches those names. Name the operator's own role and
+  the boundary outside that prefix, or it could change them.
+- **A permissions boundary.** With `--aws-permissions-boundary`, every IAM
+  user and role the operator creates gets the boundary policy, which allows
+  only object access to `forge-operator-*` buckets and their keys through S3.
+  The operator's policy only lets it create users and roles with that
+  boundary, attach policies to them, or change them, so whatever it grants,
+  Gitea can't reach past the boundary. It can't change or remove the
+  boundary either.
+- **Conditions.** Users may only be given `forge-operator-*` policies; roles
+  may only be passed to EKS Pod Identity; keys may only be created tagged
+  `forge-operator/bucket`, and only keys with that tag rotated, aliased or
+  deleted.
+
+Giteas whose storage was created before the project was renamed from
+gitea-operator keep their `gitea-operator-*` names, so the policies allow
+both prefixes. The test `TestAWSOperatorPolicy` runs every AWS call the
+operator makes against these documents.
+
+The operator's policy,
+[`terraform/aws/policies/operator.json`](../../terraform/aws/policies/operator.json):
 
 ```json
 {
@@ -69,31 +163,72 @@ account ID, and `CLUSTER` and `REGION` with the EKS cluster's, or drop the
         "s3:PutBucketTagging"
       ],
       "Resource": [
-        "arn:aws:s3:::forge-operator-*", "arn:aws:s3:::forge-operator-*/*",
-        "arn:aws:s3:::gitea-operator-*", "arn:aws:s3:::gitea-operator-*/*"
+        "arn:${partition}:s3:::forge-operator-*",
+        "arn:${partition}:s3:::forge-operator-*/*",
+        "arn:${partition}:s3:::gitea-operator-*",
+        "arn:${partition}:s3:::gitea-operator-*/*"
       ]
     },
     {
-      "Sid": "ListBuckets",
+      "Sid": "List",
       "Effect": "Allow",
-      "Action": ["s3:ListAllMyBuckets", "iam:ListUsers", "iam:ListPolicies"],
+      "Action": [
+        "s3:ListAllMyBuckets",
+        "iam:ListUsers",
+        "iam:ListPolicies"
+      ],
       "Resource": "*"
+    },
+    {
+      "Sid": "BoundedUsers",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreateUser",
+        "iam:PutUserPermissionsBoundary"
+      ],
+      "Resource": [
+        "arn:${partition}:iam::${account_id}:user/forge-operator-*",
+        "arn:${partition}:iam::${account_id}:user/gitea-operator-*"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "iam:PermissionsBoundary": "${boundary_arn}"
+        }
+      }
+    },
+    {
+      "Sid": "GrantBoundedUsers",
+      "Effect": "Allow",
+      "Action": "iam:AttachUserPolicy",
+      "Resource": [
+        "arn:${partition}:iam::${account_id}:user/forge-operator-*",
+        "arn:${partition}:iam::${account_id}:user/gitea-operator-*"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "iam:PermissionsBoundary": "${boundary_arn}"
+        },
+        "ArnLike": {
+          "iam:PolicyARN": [
+            "arn:${partition}:iam::${account_id}:policy/forge-operator-*",
+            "arn:${partition}:iam::${account_id}:policy/gitea-operator-*"
+          ]
+        }
+      }
     },
     {
       "Sid": "Users",
       "Effect": "Allow",
       "Action": [
-        "iam:CreateUser",
         "iam:DeleteUser",
         "iam:CreateAccessKey",
         "iam:DeleteAccessKey",
         "iam:ListAccessKeys",
-        "iam:AttachUserPolicy",
         "iam:DetachUserPolicy"
       ],
       "Resource": [
-        "arn:aws:iam::111122223333:user/forge-operator-*",
-        "arn:aws:iam::111122223333:user/gitea-operator-*"
+        "arn:${partition}:iam::${account_id}:user/forge-operator-*",
+        "arn:${partition}:iam::${account_id}:user/gitea-operator-*"
       ]
     },
     {
@@ -108,36 +243,65 @@ account ID, and `CLUSTER` and `REGION` with the EKS cluster's, or drop the
         "iam:ListPolicyVersions"
       ],
       "Resource": [
-        "arn:aws:iam::111122223333:policy/forge-operator-*",
-        "arn:aws:iam::111122223333:policy/gitea-operator-*"
+        "arn:${partition}:iam::${account_id}:policy/forge-operator-*",
+        "arn:${partition}:iam::${account_id}:policy/gitea-operator-*"
       ]
+    },
+    {
+      "Sid": "BoundedRoles",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreateRole",
+        "iam:PutRolePermissionsBoundary",
+        "iam:PutRolePolicy",
+        "iam:UpdateAssumeRolePolicy"
+      ],
+      "Resource": [
+        "arn:${partition}:iam::${account_id}:role/forge-operator-*",
+        "arn:${partition}:iam::${account_id}:role/gitea-operator-*"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "iam:PermissionsBoundary": "${boundary_arn}"
+        }
+      }
     },
     {
       "Sid": "Roles",
       "Effect": "Allow",
       "Action": [
-        "iam:CreateRole",
-        "iam:TagRole",
         "iam:GetRole",
-        "iam:UpdateAssumeRolePolicy",
-        "iam:PutRolePolicy",
+        "iam:TagRole",
         "iam:DeleteRolePolicy",
-        "iam:DeleteRole",
-        "iam:PassRole"
+        "iam:DeleteRole"
       ],
       "Resource": [
-        "arn:aws:iam::111122223333:role/forge-operator-*",
-        "arn:aws:iam::111122223333:role/gitea-operator-*"
+        "arn:${partition}:iam::${account_id}:role/forge-operator-*",
+        "arn:${partition}:iam::${account_id}:role/gitea-operator-*"
       ]
     },
     {
       "Sid": "IRSAIssuer",
       "Effect": "Allow",
       "Action": "iam:GetOpenIDConnectProvider",
-      "Resource": "arn:aws:iam::111122223333:oidc-provider/*"
+      "Resource": "arn:${partition}:iam::${account_id}:oidc-provider/*"
     },
     {
-      "Sid": "EKS",
+      "Sid": "PodIdentityPassRole",
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": [
+        "arn:${partition}:iam::${account_id}:role/forge-operator-*",
+        "arn:${partition}:iam::${account_id}:role/gitea-operator-*"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "iam:PassedToService": "pods.eks.amazonaws.com"
+        }
+      }
+    },
+    {
+      "Sid": "PodIdentity",
       "Effect": "Allow",
       "Action": [
         "eks:CreatePodIdentityAssociation",
@@ -147,32 +311,147 @@ account ID, and `CLUSTER` and `REGION` with the EKS cluster's, or drop the
         "eks:TagResource"
       ],
       "Resource": [
-        "arn:aws:eks:REGION:111122223333:cluster/CLUSTER",
-        "arn:aws:eks:REGION:111122223333:podidentityassociation/CLUSTER/*"
+        "arn:${partition}:eks:${eks_region}:${account_id}:cluster/${cluster_name}",
+        "arn:${partition}:eks:${eks_region}:${account_id}:podidentityassociation/${cluster_name}/*"
       ]
     },
     {
       "Sid": "CreateKeys",
       "Effect": "Allow",
-      "Action": "kms:CreateKey",
-      "Resource": "*"
+      "Action": [
+        "kms:CreateKey",
+        "kms:TagResource"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "ForAnyValue:StringEquals": {
+          "aws:TagKeys": [
+            "forge-operator/bucket",
+            "gitea-operator/bucket"
+          ]
+        }
+      }
     },
     {
-      "Sid": "Keys",
+      "Sid": "DescribeKeys",
+      "Effect": "Allow",
+      "Action": "kms:DescribeKey",
+      "Resource": "arn:${partition}:kms:*:${account_id}:key/*"
+    },
+    {
+      "Sid": "KeyAliases",
       "Effect": "Allow",
       "Action": [
-        "kms:TagResource",
-        "kms:DescribeKey",
-        "kms:EnableKeyRotation",
-        "kms:ScheduleKeyDeletion",
         "kms:CreateAlias",
         "kms:DeleteAlias"
       ],
       "Resource": [
-        "arn:aws:kms:*:111122223333:key/*",
-        "arn:aws:kms:*:111122223333:alias/forge-operator/*",
-        "arn:aws:kms:*:111122223333:alias/gitea-operator/*"
+        "arn:${partition}:kms:*:${account_id}:alias/forge-operator/*",
+        "arn:${partition}:kms:*:${account_id}:alias/gitea-operator/*"
       ]
+    },
+    {
+      "Sid": "BucketKeys",
+      "Effect": "Allow",
+      "Action": [
+        "kms:CreateAlias",
+        "kms:DeleteAlias",
+        "kms:EnableKeyRotation",
+        "kms:ScheduleKeyDeletion"
+      ],
+      "Resource": "arn:${partition}:kms:*:${account_id}:key/*",
+      "Condition": {
+        "Null": {
+          "aws:ResourceTag/forge-operator/bucket": "false"
+        }
+      }
+    },
+    {
+      "Sid": "LegacyBucketKeys",
+      "Effect": "Allow",
+      "Action": [
+        "kms:CreateAlias",
+        "kms:DeleteAlias",
+        "kms:EnableKeyRotation",
+        "kms:ScheduleKeyDeletion"
+      ],
+      "Resource": "arn:${partition}:kms:*:${account_id}:key/*",
+      "Condition": {
+        "Null": {
+          "aws:ResourceTag/gitea-operator/bucket": "false"
+        }
+      }
+    },
+    {
+      "Sid": "KeepTheBoundary",
+      "Effect": "Deny",
+      "Action": [
+        "iam:CreatePolicyVersion",
+        "iam:DeletePolicy",
+        "iam:DeletePolicyVersion",
+        "iam:SetDefaultPolicyVersion"
+      ],
+      "Resource": "${boundary_arn}"
+    },
+    {
+      "Sid": "KeepBoundaries",
+      "Effect": "Deny",
+      "Action": [
+        "iam:DeleteUserPermissionsBoundary",
+        "iam:DeleteRolePermissionsBoundary"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
+```
+
+The boundary,
+[`terraform/aws/policies/boundary.json`](../../terraform/aws/policies/boundary.json):
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "Buckets",
+      "Effect": "Allow",
+      "Action": [
+        "s3:ListBucket",
+        "s3:ListBucketMultipartUploads",
+        "s3:GetBucketLocation"
+      ],
+      "Resource": [
+        "arn:${partition}:s3:::forge-operator-*",
+        "arn:${partition}:s3:::gitea-operator-*"
+      ]
+    },
+    {
+      "Sid": "Objects",
+      "Effect": "Allow",
+      "Action": [
+        "s3:*Object",
+        "s3:AbortMultipartUpload",
+        "s3:ListMultipartUploadParts"
+      ],
+      "Resource": [
+        "arn:${partition}:s3:::forge-operator-*/*",
+        "arn:${partition}:s3:::gitea-operator-*/*"
+      ]
+    },
+    {
+      "Sid": "BucketKeysThroughS3",
+      "Effect": "Allow",
+      "Action": [
+        "kms:Decrypt",
+        "kms:GenerateDataKey"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringLike": {
+          "kms:ViaService": "s3.*.amazonaws.com"
+        }
+      }
     }
   ]
 }
@@ -185,4 +464,30 @@ makes for Gitea is granted it through its policy, so the key's policy must
 allow IAM policies in the account to grant access (the default key policy
 does).
 
-`hack/aws/operator.tf` creates this role for a test EKS cluster.
+What the policy can't narrow: `kms:TagResource` is needed to tag a key as it
+is created, and IAM can't tell that apart from tagging an existing key, so
+the operator could tag another key in the account `forge-operator/bucket`
+and then schedule its deletion. Keys that matter should have key policies
+that don't defer to IAM, or a service control policy denying that tag on
+them.
+
+## Adding the boundary to an existing installation
+
+Users and roles made before `--aws-permissions-boundary` was set have no
+boundary, and the new policy won't let the operator grant them anything
+until they do. Roll it out in two steps:
+
+1. Create the boundary policy, and set `--aws-permissions-boundary` while the
+   operator still has its old policy. The operator puts the boundary on each
+   role at its next reconcile, and on each IAM user the next time it grants
+   it a policy: when its key is recreated or its backups are turned on. To
+   do the users at once:
+
+   ```sh
+   for u in $(aws iam list-users --query 'Users[?starts_with(UserName, `forge-operator-`) || starts_with(UserName, `gitea-operator-`)].UserName' --output text); do
+     aws iam put-user-permissions-boundary --user-name "$u" \
+       --permissions-boundary arn:aws:iam::111122223333:policy/ForgeOperatorBoundary
+   done
+   ```
+
+2. Replace the operator's policy with the one above.

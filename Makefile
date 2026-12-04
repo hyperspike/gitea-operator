@@ -215,6 +215,19 @@ helm-lint: helm ## Lint the Helm chart and render it with every option on.
 	! $(HELM) template test $(HELM_CHART_DIR) --set manager.leaderElection=false >/dev/null 2>&1
 	$(HELM) template test $(HELM_CHART_DIR) --set manager.leaderElection=false --set manager.replicas=1 >/dev/null
 	! $(HELM) template test $(HELM_CHART_DIR) --set metrics.enabled=false --set prometheus.enabled=true | grep -q 'kind: ServiceMonitor'
+	@# The cloud identities: ACK with Pod Identity and with IRSA, Config
+	@# Connector, and Azure Service Operator, whose args reach the manager.
+	$(HELM) template test $(HELM_CHART_DIR) --set cloud.aws.ack.enabled=true --set-string cloud.aws.ack.accountID=011122223333 \
+		--set cloud.aws.ack.clusterName=eks --set cloud.aws.ack.clusterRegion=us-east-2 | grep -q -- '- --aws-permissions-boundary=arn:aws:iam::011122223333:policy/ForgeOperatorBoundary'
+	$(HELM) template test $(HELM_CHART_DIR) --set cloud.aws.ack.enabled=true --set-string cloud.aws.ack.accountID=111122223333 \
+		--set cloud.aws.ack.identity=irsa --set cloud.aws.ack.oidcProvider=oidc.eks.us-east-2.amazonaws.com/id/EXAMPLE | grep -q 'eks.amazonaws.com/role-arn'
+	! $(HELM) template test $(HELM_CHART_DIR) --set cloud.aws.ack.enabled=true --set cloud.aws.ack.accountID=111122223333 >/dev/null 2>&1
+	$(HELM) template test $(HELM_CHART_DIR) --set cloud.gcp.configConnector.enabled=true --set cloud.gcp.configConnector.projectID=example \
+		--set-string cloud.gcp.configConnector.projectNumber=123456789012 | grep -q 'kind: IAMCustomRole'
+	$(HELM) template test $(HELM_CHART_DIR) --set cloud.azure.serviceOperator.enabled=true --set cloud.azure.serviceOperator.subscriptionID=sub \
+		--set cloud.azure.serviceOperator.resourceGroup=rg --set cloud.azure.serviceOperator.location=westeurope \
+		--set cloud.azure.serviceOperator.oidcIssuer=https://issuer.example --set cloud.azure.serviceOperator.encryptionIdentityID=/enc \
+		--set cloud.azure.serviceOperator.keyVaultID=/kv --set 'cloud.azure.serviceOperator.subnets={/subnet}' | grep -q 'name: AZURE_CLIENT_ID'
 
 # CHART_VERSION is the release's chart version: VERSION without its "v".
 CHART_VERSION = $(patsubst v%,%,$(VERSION))

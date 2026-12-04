@@ -1,0 +1,44 @@
+{{- with .Values.cloud.gcp.configConnector }}
+{{- if .enabled }}
+{{- $project := required "cloud.gcp.configConnector.projectID is required" .projectID }}
+{{- $number := required "cloud.gcp.configConnector.projectNumber is required" .projectNumber }}
+{{- if not (kindIs "string" $number) }}
+{{- fail "cloud.gcp.configConnector.projectNumber must be quoted, as a string" }}
+{{- end }}
+{{- $role := $.Files.Get "files/cloud/gcp/role.yaml" | fromYaml }}
+{{- $namespace := .namespace | default $.Release.Namespace }}
+apiVersion: iam.cnrm.cloud.google.com/v1beta1
+kind: IAMCustomRole
+metadata:
+  # Config Connector takes the role's ID from the name unless resourceID is set.
+  name: {{ include "forge-operator.resourceName" (dict "suffix" "operator" "context" $) }}
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "forge-operator.cloudLabels" $ | nindent 4 }}
+  annotations:
+    cnrm.cloud.google.com/project-id: {{ $project }}
+spec:
+  resourceID: {{ .roleID }}
+  title: {{ $role.title | quote }}
+  description: {{ $role.description | quote }}
+  stage: {{ $role.stage }}
+  permissions:
+    {{- toYaml $role.includedPermissions | nindent 4 }}
+---
+# GKE Workload Identity Federation: the operator's Kubernetes ServiceAccount
+# is the principal, with no Google service account to impersonate.
+apiVersion: iam.cnrm.cloud.google.com/v1beta1
+kind: IAMPolicyMember
+metadata:
+  name: {{ include "forge-operator.resourceName" (dict "suffix" "operator" "context" $) }}
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "forge-operator.cloudLabels" $ | nindent 4 }}
+spec:
+  member: principal://iam.googleapis.com/projects/{{ $number }}/locations/global/workloadIdentityPools/{{ $project }}.svc.id.goog/subject/ns/{{ $.Release.Namespace }}/sa/{{ include "forge-operator.serviceAccountName" $ }}
+  role: projects/{{ $project }}/roles/{{ .roleID }}
+  resourceRef:
+    kind: Project
+    external: projects/{{ $project }}
+{{- end }}
+{{- end }}

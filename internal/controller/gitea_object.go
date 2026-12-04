@@ -342,7 +342,7 @@ func (r *ForgeReconciler) upsertObjectRole(ctx context.Context, gitea *hyperv1.F
 	opts := r.roleOpts(gitea)
 	sum := sha256.Sum256([]byte(strings.Join([]string{
 		mode, opts.Name, opts.Bucket, opts.OIDCIssuer, opts.Cluster, opts.ClusterRegion, opts.RoleARN,
-		gitea.Spec.ObjectStorage.KMSKey, hclient.BucketConfigVersion,
+		gitea.Spec.ObjectStorage.KMSKey, hclient.BucketConfigVersion, hclient.AWS.PermissionsBoundary,
 	}, "\x00")))
 	hash := hex.EncodeToString(sum[:])
 

@@ -62,6 +62,81 @@ so the operator's nodes must be in one of `--azure-subnets` or
 
 ## Setting up
 
+The operator needs a resource group, a Key Vault and an encryption identity
+to work in, and an identity of its own with a custom role. Create them one
+of three ways:
+
+| | What it creates | |
+|---|---|---|
+| [Terraform](#with-terraform) | all of it, except the subnets' service endpoints | `terraform/azure`, outside the cluster |
+| [The chart, with Azure Service Operator](#with-the-chart-and-azure-service-operator) | the operator's identity, federated credential, role and role assignments | the resource group, vault and encryption identity must exist |
+| [The Azure CLI](#with-the-azure-cli) | all of it | |
+
+### With Terraform
+
+```hcl
+module "forge_operator" {
+  # Pin ref to the release of the operator you install.
+  source = "github.com/hyperspike/forge-operator//terraform/azure?ref=main"
+
+  location        = "westeurope"
+  key_vault_name  = "gitea-keys-abc123"   # unique across Azure
+  oidc_issuer_url = azurerm_kubernetes_cluster.aks.oidc_issuer_url
+  subnet_ids      = [azurerm_subnet.nodes.id]
+}
+
+resource "helm_release" "forge_operator" {
+  name             = "forge-operator"
+  namespace        = "forge-operator-system"
+  create_namespace = true
+  repository       = "oci://ghcr.io/hyperspike/charts"
+  chart            = "forge-operator"
+  values           = [yamlencode(module.forge_operator.helm_values)]
+}
+```
+
+`helm_values` carries the operator's flags, the workload identity pod label
+and the ServiceAccount's client ID annotation. Enable the `Microsoft.Storage`
+service endpoint on the subnets
+[as below](#letting-the-cluster-reach-the-storage-accounts); the module
+leaves the subnets alone. Its variables are in
+[`terraform/azure/variables.tf`](../../terraform/azure/variables.tf).
+
+### With the chart and Azure Service Operator
+
+With [Azure Service Operator v2](https://azure.github.io/azure-service-operator/)
+running in the cluster, and the resource group, Key Vault and encryption
+identity [made as below](#a-resource-group-key-vault-and-encryption-identity),
+the chart creates the operator's identity and its role:
+
+```yaml
+# values.yaml
+cloud:
+  azure:
+    serviceOperator:
+      enabled: true
+      subscriptionID: 00000000-0000-0000-0000-000000000000
+      resourceGroup: gitea-storage
+      location: westeurope
+      oidcIssuer: https://westeurope.oic.prod-aks.azure.com/TENANT/ISSUER/
+      keyVaultID: /subscriptions/.../providers/Microsoft.KeyVault/vaults/gitea-keys-abc123
+      encryptionIdentityID: /subscriptions/.../userAssignedIdentities/gitea-storage-encryption
+      subnets:
+      - /subscriptions/.../subnets/nodes
+```
+
+It renders a `UserAssignedIdentity` and `FederatedIdentityCredential`, the
+custom `RoleDefinition`, and a `RoleAssignment` for each scope, and passes
+the operator its flags. Azure Service Operator writes the identity's client
+ID to the `<release>-azure-identity` ConfigMap, which the manager reads as
+`AZURE_CLIENT_ID`, so its pod starts once the identity exists. Azure Service
+Operator's own identity needs to create role definitions and assignments
+(`User Access Administrator`, or a role with
+`Microsoft.Authorization/roleDefinitions/write` and
+`roleAssignments/write`) at those scopes.
+
+### With the Azure CLI
+
 These steps use the Azure CLI; set the variables for your cluster.
 
 ```sh
@@ -73,7 +148,7 @@ NS=forge-operator-system  # the operator's namespace
 SA=forge-operator-controller-manager
 ```
 
-### A resource group, Key Vault and encryption identity
+#### A resource group, Key Vault and encryption identity
 
 The Key Vault needs Azure RBAC and purge protection, which customer-managed
 keys for Storage require. The encryption identity is the user-assigned
@@ -97,7 +172,7 @@ A `kmsKey` you supply (`https://VAULT.vault.azure.net/keys/NAME`, with a
 version to pin one) must be in a vault that grants the encryption identity
 the same role.
 
-### Letting the cluster reach the storage accounts
+#### Letting the cluster reach the storage accounts
 
 Storage accounts deny every network by default. Enable the
 `Microsoft.Storage` service endpoint on the subnet of the nodes Gitea (and,
@@ -112,7 +187,7 @@ az network vnet subnet update --ids $SUBNET --service-endpoints Microsoft.Storag
 A cluster on the AKS-managed virtual network has no `vnetSubnetId`; find the
 subnet in the node resource group's virtual network instead.
 
-### The operator's identity
+#### The operator's identity
 
 The operator authenticates with `DefaultAzureCredential`, which uses AKS
 workload identity when the pod has it. Create an identity for the operator
@@ -127,33 +202,14 @@ az identity federated-credential create -n forge-operator -g $RG --identity-name
   --issuer $ISSUER --subject system:serviceaccount:$NS:$SA --audiences api://AzureADTokenExchange
 ```
 
-### The operator's role
+#### Creating the operator's role
 
-A custom role on the resource group covers the storage accounts:
+The [custom role below](#the-operators-role) covers the storage accounts.
+Create it with the subscription as its assignable scope:
 
 ```sh
-cat > forge-operator-role.json <<EOF
-{
-  "Name": "Forge Operator",
-  "Description": "Creates, rotates the keys of and deletes Gitea's storage accounts.",
-  "Actions": [
-    "Microsoft.Storage/storageAccounts/read",
-    "Microsoft.Storage/storageAccounts/write",
-    "Microsoft.Storage/storageAccounts/delete",
-    "Microsoft.Storage/storageAccounts/listKeys/action",
-    "Microsoft.Storage/storageAccounts/regeneratekey/action",
-    "Microsoft.Storage/storageAccounts/blobServices/read",
-    "Microsoft.Storage/storageAccounts/blobServices/write",
-    "Microsoft.Storage/storageAccounts/blobServices/containers/read",
-    "Microsoft.Storage/storageAccounts/blobServices/containers/write",
-    "Microsoft.Storage/storageAccounts/managementPolicies/read",
-    "Microsoft.Storage/storageAccounts/managementPolicies/write",
-    "Microsoft.ManagedIdentity/userAssignedIdentities/assign/action",
-    "Microsoft.Network/virtualNetworks/subnets/joinViaServiceEndpoint/action"
-  ],
-  "AssignableScopes": ["/subscriptions/$SUB"]
-}
-EOF
+jq --arg sub "/subscriptions/$SUB" '. + {AssignableScopes: [$sub]}' \
+  terraform/azure/policies/role.json > forge-operator-role.json
 az role definition create --role-definition @forge-operator-role.json
 ```
 
@@ -173,7 +229,7 @@ az role assignment create --assignee-object-id $OP_PRINCIPAL --assignee-principa
 
 The vault role isn't needed if every Gitea sets `kmsKey`.
 
-### Installing the operator
+#### Installing the operator
 
 Label the pod and annotate the ServiceAccount for workload identity, and pass
 the Azure settings as flags (or the environment variables named in
@@ -211,3 +267,40 @@ Gitea the blob endpoint `https://ACCOUNT.blob.core.windows.net/`.
 `spec.objectStorage.endpoint` replaces only that last one; backup accounts
 are then reached on its domain too, for the operator's access policies,
 anvil's backups and restores.
+
+## The operator's role
+
+[`terraform/azure/policies/role.json`](../../terraform/azure/policies/role.json),
+which the Terraform module and the chart create:
+
+```json
+{
+  "Name": "Forge Operator",
+  "Description": "Creates, rotates the keys of and deletes Gitea's storage accounts.",
+  "Actions": [
+    "Microsoft.Storage/storageAccounts/read",
+    "Microsoft.Storage/storageAccounts/write",
+    "Microsoft.Storage/storageAccounts/delete",
+    "Microsoft.Storage/storageAccounts/listKeys/action",
+    "Microsoft.Storage/storageAccounts/regeneratekey/action",
+    "Microsoft.Storage/storageAccounts/blobServices/read",
+    "Microsoft.Storage/storageAccounts/blobServices/write",
+    "Microsoft.Storage/storageAccounts/blobServices/containers/read",
+    "Microsoft.Storage/storageAccounts/blobServices/containers/write",
+    "Microsoft.Storage/storageAccounts/managementPolicies/read",
+    "Microsoft.Storage/storageAccounts/managementPolicies/write",
+    "Microsoft.ManagedIdentity/userAssignedIdentities/assign/action",
+    "Microsoft.Network/virtualNetworks/subnets/joinViaServiceEndpoint/action"
+  ],
+  "NotActions": [],
+  "DataActions": [],
+  "NotDataActions": []
+}
+```
+
+It has no data actions: the operator reaches blobs only through account keys
+and SAS tokens it gets with `listKeys/action`. It is assigned only where each
+action applies, so `assign/action` reaches the encryption identity and no
+other, and `joinViaServiceEndpoint/action` only the subnets given. Storage
+accounts in the resource group are the operator's to change and delete, so
+give it a resource group of its own.

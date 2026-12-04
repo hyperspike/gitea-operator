@@ -40,13 +40,21 @@ See `README.md` for the user-facing overview.
 - `internal/crds/` — applies the embedded CRDs when the manager starts.
 - `hack/` — local and cloud cluster scripts (`minikube.sh`, `quickstart.sh`,
   `aws/`, `gcp/` OpenTofu).
+- `terraform/` — modules (`aws`, `gcp`, `azure`) that create the operator's
+  least-privilege cloud identity. Their `policies/` hold the one copy of the
+  operator's AWS policy and boundary and its GCP and Azure roles: the docs
+  in `docs/object-storage/` embed them verbatim (`TestCloudPolicyDocs`), and
+  `make helm-chart` copies them to `dist/chart/files/cloud` for the chart's
+  `cloud.*` ACK, Config Connector and Azure Service Operator templates.
 - `internal/cloudscan/` — fake AWS IAM/KMS/S3, GCP Storage/IAM/KMS and Azure
   Storage/Key Vault APIs
   that record what the operator creates as a Terraform plan. `TestCloudScan`
   drives `upsertObject` and `deleteObject` for each Gitea in
   `internal/controller/testdata/cloudscan/`; `make cloudscan` scans the plans
   with trivy. A new cloud call in `internal/client/object_*.go` fails that
-  test until the recorder maps it.
+  test until the recorder maps it; a new AWS call also fails
+  `TestAWSOperatorPolicy` until `terraform/aws/policies/operator.json`
+  allows it, and a new grant to Gitea until `boundary.json` covers it.
 - `test/integration/` — integration suite behind the `integration` build tag:
   the User/Org/Repo reconcilers against Gitea and Forgejo containers, and the
   object storage clients against Moto (S3, minio), an in-process fake GCP

@@ -40,6 +40,7 @@ spec:
         {{- end }}
       labels:
         {{- include "forge-operator.selectorLabels" . | nindent 8 }}
+        {{- with include "forge-operator.cloudPodLabels" . }}{{ . | trim | nindent 8 }}{{ end }}
         {{- with .Values.manager.pod }}
         {{- with .labels }}
         {{- with omit . "control-plane" "app.kubernetes.io/name" "app.kubernetes.io/instance" }}
@@ -85,8 +86,13 @@ spec:
         {{- range .Values.manager.args }}
         - {{ tpl . $ }}
         {{- end }}
+        {{- with include "forge-operator.cloudArgs" . }}{{ . | trim | nindent 8 }}{{ end }}
         {{- if and .Values.certManager.enabled .Values.metrics.enabled .Values.metrics.secure }}
         - --metrics-cert-path=/tmp/k8s-metrics-server/metrics-certs
+        {{- end }}
+        {{- with include "forge-operator.cloudEnv" . }}
+        env:
+          {{- . | trim | nindent 10 }}
         {{- end }}
         command:
         - /manager
