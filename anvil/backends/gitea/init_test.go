@@ -19,10 +19,13 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"gitea.dev/modules/setting"
+
+	anvil "hyperspike.io/forge-operator/anvil/internal/backend"
 )
 
 // TestApplyConfig checks that the settings anvil's env-to-ini builds land in
@@ -68,5 +71,69 @@ func TestApplyConfig(t *testing.T) {
 		if name, value, _ := strings.Cut(s, "="); value == "" {
 			t.Errorf("NewSecrets: %s is empty", name)
 		}
+	}
+}
+
+// TestApplyConfigDropsRemovedSettings checks that a setting removed from the
+// Forge's config leaves app.ini on the next start, while the secrets the
+// first start generated stay as they were.
+func TestApplyConfigDropsRemovedSettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.ini")
+	b := backend{}
+	secrets, err := b.NewSecrets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := []string{"GITEA____APP_NAME=Forge", "GITEA__SERVER__DOMAIN=forge.example.com"}
+	removed := []string{"GITEA____RUN_MODE=dev", "GITEA__MAILER__ENABLED=true", "GITEA__SERVER__OFFLINE_MODE=true"}
+	if err := b.ApplyConfig(path, slices.Concat(secrets, a, removed)); err != nil {
+		t.Fatal(err)
+	}
+	first, err := setting.NewConfigProviderFromFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[anvil.IniKey]string{}
+	for _, k := range anvil.GeneratedSecrets {
+		want[k] = first.Section(k.Section).Key(k.Key).String()
+		if want[k] == "" {
+			t.Fatalf("[%s] %s wasn't written", k.Section, k.Key)
+		}
+	}
+
+	if err := b.ApplyConfig(path, a); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := setting.NewConfigProviderFromFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range want {
+		if got := cfg.Section(k.Section).Key(k.Key).String(); got != v {
+			t.Errorf("[%s] %s = %q, want the generated %q", k.Section, k.Key, got, v)
+		}
+	}
+	for _, tc := range []struct{ section, key, want string }{
+		{"", "APP_NAME", "Forge"},
+		{"server", "DOMAIN", "forge.example.com"},
+	} {
+		if got := cfg.Section(tc.section).Key(tc.key).String(); got != tc.want {
+			t.Errorf("[%s] %s = %q, want %q", tc.section, tc.key, got, tc.want)
+		}
+	}
+	for _, tc := range []struct{ section, key string }{
+		{"", "RUN_MODE"},
+		{"mailer", "ENABLED"},
+		{"server", "OFFLINE_MODE"},
+	} {
+		if cfg.Section(tc.section).HasKey(tc.key) {
+			t.Errorf("[%s] %s is still in app.ini after it was removed from the config", tc.section, tc.key)
+		}
+	}
+	// Section above adds the section it's asked for, so read the file.
+	if ini, err := os.ReadFile(path); err != nil {
+		t.Fatal(err)
+	} else if strings.Contains(string(ini), "[mailer]") {
+		t.Error("[mailer] is still in app.ini after all its settings were removed")
 	}
 }

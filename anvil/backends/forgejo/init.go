@@ -19,6 +19,8 @@ package main
 import (
 	"forgejo.org/modules/generate"
 	"forgejo.org/modules/setting"
+
+	anvil "hyperspike.io/forge-operator/anvil/internal/backend"
 )
 
 func (backend) NewSecrets() ([]string, error) {
@@ -38,9 +40,20 @@ func (backend) NewSecrets() ([]string, error) {
 }
 
 func (backend) ApplyConfig(path string, settings []string) error {
-	cfg, err := setting.NewConfigProviderFromFile(path)
+	old, err := setting.NewConfigProviderFromFile(path)
 	if err != nil {
 		return err
+	}
+	// Start from an empty file so that settings dropped from the Forge's
+	// config don't linger, and keep only what the forge generated.
+	cfg, err := setting.NewConfigProviderFromFile("")
+	if err != nil {
+		return err
+	}
+	for _, k := range anvil.GeneratedSecrets {
+		if sec := old.Section(k.Section); sec.HasKey(k.Key) {
+			cfg.Section(k.Section).Key(k.Key).SetValue(sec.Key(k.Key).String())
+		}
 	}
 	setting.EnvironmentToConfig(cfg, settings)
 	return cfg.SaveTo(path)

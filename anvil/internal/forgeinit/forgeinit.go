@@ -28,6 +28,8 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+
+	"hyperspike.io/forge-operator/anvil/internal/backend"
 )
 
 // Dirs are the paths InitDirs prepares.
@@ -130,7 +132,9 @@ func Settings(exists bool, secrets []string, environ []string, dirs ...string) (
 	}
 	keep := func(kv string) bool {
 		name, _, _ := strings.Cut(kv, "=")
-		return !exists || !slices.Contains(secretNames, strings.ToUpper(name))
+		return !exists || !slices.ContainsFunc(backend.GeneratedSecrets, func(k backend.IniKey) bool {
+			return k.Setting() == strings.ToUpper(name)
+		})
 	}
 	for _, kv := range inline {
 		if keep(kv) {
@@ -144,14 +148,6 @@ func Settings(exists bool, secrets []string, environ []string, dirs ...string) (
 		}
 	}
 	return out, nil
-}
-
-// secretNames are the settings NewSecrets generates.
-var secretNames = []string{
-	"GITEA__SECURITY__INTERNAL_TOKEN",
-	"GITEA__SECURITY__SECRET_KEY",
-	"GITEA__OAUTH2__JWT_SECRET",
-	"GITEA__SERVER__LFS_JWT_SECRET",
 }
 
 const (

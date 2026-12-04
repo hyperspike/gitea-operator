@@ -20,20 +20,17 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"hyperspike.io/forge-operator/anvil/internal/backend"
 )
 
 // carriedSecrets are the app.ini settings a restore takes from the backup:
 // the forge generates them once, and encrypts or signs with them what the
 // database and data directory hold (2FA secrets, mirror and webhook
 // credentials, tokens). The rest of app.ini is the new instance's: its
-// database, object storage and URLs. The operator's init script keeps these
-// four in an existing app.ini, so they survive later restarts.
-var carriedSecrets = [][2]string{
-	{"security", "SECRET_KEY"},
-	{"security", "INTERNAL_TOKEN"},
-	{"oauth2", "JWT_SECRET"},
-	{"server", "LFS_JWT_SECRET"},
-}
+// database, object storage and URLs. env-to-ini keeps these in an existing
+// app.ini, so they survive later restarts.
+var carriedSecrets = backend.GeneratedSecrets
 
 // mergeConfig sets the carried secrets in the app.ini at path to their values
 // in old, an app.ini from a backup.
@@ -69,14 +66,14 @@ func MergeSecrets(current, old string) string {
 		if !ok {
 			continue
 		}
-		lines = setINI(lines, s[0], s[1], value)
+		lines = setINI(lines, s.Section, s.Key, value)
 	}
 	return strings.Join(lines, "\n")
 }
 
 // iniValues reads the carried secrets from an app.ini.
-func iniValues(ini string) map[[2]string]string {
-	out := map[[2]string]string{}
+func iniValues(ini string) map[backend.IniKey]string {
+	out := map[backend.IniKey]string{}
 	section := ""
 	for _, line := range strings.Split(ini, "\n") {
 		if name, ok := iniSection(line); ok {
@@ -88,7 +85,7 @@ func iniValues(ini string) map[[2]string]string {
 			continue
 		}
 		for _, s := range carriedSecrets {
-			if s[0] == section && s[1] == key {
+			if s.Section == section && s.Key == key {
 				out[s] = value
 			}
 		}
