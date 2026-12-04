@@ -93,8 +93,8 @@ func hasPrefixed(list []string, prefix string) bool {
 // cloudScanEnv is a Gitea from testdata/cloudscan with a reconciler whose
 // object storage clients talk to a Recorder.
 type cloudScanEnv struct {
-	gitea *hyperv1.Gitea
-	r     *GiteaReconciler
+	gitea *hyperv1.Forge
+	r     *ForgeReconciler
 	rec   *cloudscan.Recorder
 	clock *clocktesting.FakeClock
 }
@@ -105,7 +105,7 @@ func newCloudScanEnv(t *testing.T, fixture string) *cloudScanEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gitea := &hyperv1.Gitea{}
+	gitea := &hyperv1.Forge{}
 	if err := yaml.UnmarshalStrict(raw, gitea); err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func newCloudScanEnv(t *testing.T, fixture string) *cloudScanEnv {
 		rec:   rec,
 		clock: clocktesting.NewFakeClock(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)),
 	}
-	env.r = &GiteaReconciler{
+	env.r = &ForgeReconciler{
 		Client:          fake.NewClientBuilder().WithScheme(scheme).WithObjects(gitea).WithStatusSubresource(gitea).Build(),
 		Scheme:          scheme,
 		Recorder:        events.NewFakeRecorder(100),

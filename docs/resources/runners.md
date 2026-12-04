@@ -8,7 +8,7 @@ it too. They register in one of three places:
 | `spec` | Registered to | Token |
 |--------|---------------|-------|
 | `org` | an `Org`, for its repositories | minted by the operator |
-| `instance` | a whole `Gitea`, or an [external instance](external.md) through `connection`, for every repository on it | minted by the operator |
+| `instance` | a whole `Forge`, or an [external instance](external.md) through `connection`, for every repository on it | minted by the operator |
 | `remote` | any forge, such as a Gitea in another cluster | one you mint there |
 
 Set exactly one.

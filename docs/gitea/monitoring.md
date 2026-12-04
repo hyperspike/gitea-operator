@@ -41,8 +41,8 @@ which in-cluster clients reach the port at all.
 Each kind's `Ready` condition is the quickest signal:
 
 ```sh
-kubectl get gitea,users,orgs,repoes,runners,auths -A
-kubectl get gitea -A -o wide        # adds the reason
+kubectl get forge,users,orgs,repoes,runners,auths -A
+kubectl get forge -A -o wide        # adds the reason
 ```
 
 [kube-state-metrics](https://github.com/kubernetes/kube-state-metrics) can
@@ -54,7 +54,7 @@ config, for example:
 kind: CustomResourceStateMetrics
 spec:
   resources:
-  - groupVersionKind: {group: hyperspike.io, version: v1, kind: Gitea}
+  - groupVersionKind: {group: hyperspike.io, version: v1, kind: Forge}
     metrics:
     - name: gitea_condition
       help: Gitea instance conditions
@@ -70,7 +70,7 @@ spec:
 
 An alert on `gitea_condition{type="Ready"} == 0` for more than a few minutes
 catches an instance that's down or stuck. Backups can be watched the same
-way through `Backup` `status.phase`, or the `Gitea`'s
+way through `Backup` `status.phase`, or the `Forge`'s
 `status.backup.lastSuccessfulTime`.
 
 ## The operator's metrics

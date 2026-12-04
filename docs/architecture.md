@@ -48,12 +48,12 @@ Gitea's: `ghcr.io/hyperspike/anvil:<version>` for Gitea and
 
 ## What a Gitea creates
 
-For a `Gitea` named `<name>`, in its namespace:
+For a `Forge` named `<name>`, in its namespace:
 
 | Object | Name | When |
 |--------|------|------|
 | StatefulSet (one replica) | `<name>` | always |
-| PersistentVolumeClaim | `data-<name>-0` | always; kept when the `Gitea` is deleted, unless `storage.whenDeleted: Delete` |
+| PersistentVolumeClaim | `data-<name>-0` | always; kept when the `Forge` is deleted, unless `storage.whenDeleted: Delete` |
 | Service, HTTP (80, or 443 with TLS) and SSH (22) | `<name>` | always |
 | ServiceAccount | `<name>` | always |
 | Secret: admin username, password, API token and user ID | `<name>-admin` | always |
@@ -75,7 +75,7 @@ For a `Gitea` named `<name>`, in its namespace:
 | ServiceMonitors and metrics Services, and the Secret with the `/metrics` token | `<name>`, `<name>-db`, `<name>-metrics`, `<name>-db-metrics`, `<name>-metrics-token` | `prometheus: true` |
 | NetworkPolicies | `<name>`, … | `networkPolicy.enabled` |
 
-Everything in the cluster is owned by the `Gitea`, so Kubernetes deletes it
+Everything in the cluster is owned by the `Forge`, so Kubernetes deletes it
 with the instance, except the data volume claim unless
 `spec.storage.whenDeleted` is `Delete`. Cloud buckets, keys and
 identities are deleted by the operator through a finalizer; backup buckets
@@ -101,15 +101,15 @@ password Secret it names doesn't exist, and a Secret per access token. A
   its configuration and of the Secrets it reads values from, so a change to
   either rolls the StatefulSet. Credentials the operator only passes through
   (SMTP passwords, `configFrom` values, the search URL) are watched, so
-  editing the Secret applies without touching the `Gitea`.
+  editing the Secret applies without touching the `Forge`.
 - **Watches, not polling.** Controllers watch what they wait on: a `Repo`
-  waiting for its `Org`, an `Org` waiting for its `Gitea`, Secrets a spec
+  waiting for its `Org`, an `Org` waiting for its `Forge`, Secrets a spec
   references. The one thing polled is the forge's API answering after a
   start.
 - **Deleting deletes.** `User`, `Org`, `Repo` and `MigrateRepo` carry a
   finalizer that deletes the account, org or repository in the forge. If the
   forge refuses (a user who still owns repositories, say), the finalizer
-  stays and a Warning event says why. If the `Gitea` itself is gone, the
+  stays and a Warning event says why. If the `Forge` itself is gone, the
   finalizer is released without calling the forge.
 
 ## Status
@@ -121,7 +121,7 @@ reconcile, and events are emitted on transitions, so `kubectl describe`
 shows what changed rather than every pass. See
 [status conditions](reference/conditions.md) for each condition and reason.
 
-`status.ready` on `Gitea` and `status.provisioned` on the other kinds are
+`status.ready` on `Forge` and `status.provisioned` on the other kinds are
 deprecated in favour of `Ready`, and will be removed.
 
 ## The manager's cache

@@ -38,8 +38,8 @@ var _ = Describe("Postgres pod RBAC", func() {
 	const name = "pg-rbac-test"
 	key := types.NamespacedName{Name: name, Namespace: DEFAULT}
 	var (
-		r     *GiteaReconciler
-		gitea *hyperspikeiov1.Gitea
+		r     *ForgeReconciler
+		gitea *hyperspikeiov1.Forge
 	)
 	legacyCRB := func(namespace string) *rbacv1.ClusterRoleBinding {
 		return &rbacv1.ClusterRoleBinding{
@@ -59,16 +59,16 @@ var _ = Describe("Postgres pod RBAC", func() {
 	pgKey := types.NamespacedName{Name: name + "-" + name, Namespace: DEFAULT}
 
 	BeforeEach(func() {
-		r = &GiteaReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(20)}
+		r = &ForgeReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(20)}
 		newGitea(ctx, name)
-		gitea = &hyperspikeiov1.Gitea{}
+		gitea = &hyperspikeiov1.Forge{}
 		Expect(k8sClient.Get(ctx, key, gitea)).To(Succeed())
 	})
 	AfterEach(func() {
 		cleanup(ctx, &zalandov1.Postgresql{ObjectMeta: metav1.ObjectMeta{Name: pgKey.Name, Namespace: DEFAULT}})
 		cleanup(ctx, &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: name + "-" + postgresPod, Namespace: DEFAULT}})
 		cleanup(ctx, &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: name}})
-		cleanup(ctx, &hyperspikeiov1.Gitea{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT}})
+		cleanup(ctx, &hyperspikeiov1.Forge{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT}})
 	})
 
 	It("binds postgres-pod in the Gitea's namespace, owned by the Gitea", func() {
@@ -159,9 +159,9 @@ var _ = Describe("Postgres pod RBAC", func() {
 	})
 
 	It("rejects resources the zalando provider can't take", func() {
-		g := &hyperspikeiov1.Gitea{
+		g := &hyperspikeiov1.Forge{
 			ObjectMeta: metav1.ObjectMeta{Name: "pg-res-invalid", Namespace: DEFAULT},
-			Spec: hyperspikeiov1.GiteaSpec{Postgres: hyperspikeiov1.PostgresSpec{
+			Spec: hyperspikeiov1.ForgeSpec{Postgres: hyperspikeiov1.PostgresSpec{
 				Resources: &corev1.ResourceRequirements{
 					Limits: corev1.ResourceList{corev1.ResourceEphemeralStorage: resource.MustParse("10Gi")},
 				},

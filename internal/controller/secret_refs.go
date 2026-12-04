@@ -57,7 +57,7 @@ func secretNames(refs ...*corev1.SecretKeySelector) []string {
 // copied for the BackendTLSPolicy (cert-manager writes it, so it isn't owned
 // by the Gitea).
 func giteaSecretRefs(obj client.Object) []string {
-	gitea, ok := obj.(*hyperv1.Gitea)
+	gitea, ok := obj.(*hyperv1.Forge)
 	if !ok {
 		return nil
 	}

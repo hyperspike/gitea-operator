@@ -82,7 +82,7 @@ func imageVersion(img string) (v forgeVersion, ok bool) {
 
 // markForgeVersion records whether spec.image is a supported release, and
 // warns once when it becomes one that isn't.
-func (r *GiteaReconciler) markForgeVersion(gitea *hyperv1.Gitea) {
+func (r *ForgeReconciler) markForgeVersion(gitea *hyperv1.Forge) {
 	forge, minimum := "Gitea", minGiteaVersion
 	if isForgejo(gitea.Spec.Image) {
 		forge, minimum = "Forgejo", minForgejoVersion

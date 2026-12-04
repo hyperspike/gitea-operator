@@ -36,21 +36,21 @@ var _ = Describe("Ingress certificate", func() {
 	const name = "ingress-cert-test"
 	certKey := types.NamespacedName{Name: name + "-ingress-tls", Namespace: DEFAULT}
 	var (
-		r     *GiteaReconciler
-		gitea *hyperspikeiov1.Gitea
+		r     *ForgeReconciler
+		gitea *hyperspikeiov1.Forge
 	)
 
 	BeforeEach(func() {
-		r = &GiteaReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(20)}
+		r = &ForgeReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(20)}
 		newGitea(ctx, name)
-		gitea = &hyperspikeiov1.Gitea{}
+		gitea = &hyperspikeiov1.Forge{}
 		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: name, Namespace: DEFAULT}, gitea)).To(Succeed())
 		gitea.Spec.Ingress.Host = "forge.example.org"
 		gitea.Spec.CertIssuer = "acme-issuer"
 	})
 	AfterEach(func() {
 		cleanup(ctx, &certv1.Certificate{ObjectMeta: metav1.ObjectMeta{Name: certKey.Name, Namespace: DEFAULT}})
-		cleanup(ctx, &hyperspikeiov1.Gitea{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT}})
+		cleanup(ctx, &hyperspikeiov1.Forge{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT}})
 	})
 
 	It("issues the Secret the Ingress serves, from spec.certIssuer by default", func() {
@@ -88,7 +88,7 @@ var _ = Describe("Ingress certificate", func() {
 
 var _ = Describe("status.host", func() {
 	It("reports the Gateway's or the Ingress's host", func() {
-		g := &hyperspikeiov1.Gitea{}
+		g := &hyperspikeiov1.Forge{}
 		Expect(statusHost(g)).To(BeEmpty())
 		g.Spec.Ingress.Host = "forge.example.org"
 		Expect(statusHost(g)).To(Equal("forge.example.org"))

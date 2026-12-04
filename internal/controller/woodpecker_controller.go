@@ -139,7 +139,7 @@ func (r *WoodpeckerReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 // woodpeckerForge is the Gitea a Woodpecker builds, and its org, if any.
 type woodpeckerForge struct {
 	h   *hclient.Client
-	git *hyperv1.Gitea
+	git *hyperv1.Forge
 	org string
 }
 
@@ -266,7 +266,7 @@ func woodpeckerOwner(wp *hyperv1.Woodpecker) string {
 // the Secret <name>-db in the Woodpecker's namespace. ready is false, with
 // the Ready condition saying why, until CloudNativePG has applied both.
 func (r *WoodpeckerReconciler) upsertWoodpeckerDatabase(ctx context.Context, wp *hyperv1.Woodpecker,
-	git *hyperv1.Gitea) (bool, error) {
+	git *hyperv1.Forge) (bool, error) {
 	pgName, objName := woodpeckerDBName(wp)
 	wp.Status.Database = pgName
 	ns := git.Namespace
@@ -679,7 +679,7 @@ func woodpeckerIngress(wp *hyperv1.Woodpecker) (*netv1.Ingress, error) {
 
 // upsertWoodpeckerIngress keeps the Ingress and its Certificate, or deletes
 // the ones the operator made when the spec drops them.
-func (r *WoodpeckerReconciler) upsertWoodpeckerIngress(ctx context.Context, wp *hyperv1.Woodpecker, git *hyperv1.Gitea) error {
+func (r *WoodpeckerReconciler) upsertWoodpeckerIngress(ctx context.Context, wp *hyperv1.Woodpecker, git *hyperv1.Forge) error {
 	cert := &certv1.Certificate{ObjectMeta: metav1.ObjectMeta{Name: woodpeckerIngressCertName(wp), Namespace: wp.Namespace}}
 	ing := &netv1.Ingress{ObjectMeta: metav1.ObjectMeta{Name: wp.Name, Namespace: wp.Namespace}}
 	if wp.Spec.Ingress == nil {
@@ -789,7 +789,7 @@ func (r *WoodpeckerReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&corev1.Secret{}).
 		Owns(&corev1.ConfigMap{}).
 		Owns(&netv1.Ingress{}).
-		Watches(&hyperv1.Gitea{}, woodpeckersOnGitea(mgr.GetClient()), readinessChanged).
+		Watches(&hyperv1.Forge{}, woodpeckersOnGitea(mgr.GetClient()), readinessChanged).
 		Watches(&hyperv1.Org{}, woodpeckersForOrg(mgr.GetClient()), readinessChanged)
 	mapper := mgr.GetRESTMapper()
 	// The gRPC route and certificate are watched when their CRDs were

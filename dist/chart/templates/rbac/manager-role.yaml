@@ -18,11 +18,17 @@ rules:
   - ""
   resources:
   - configmaps
+  - persistentvolumeclaims
+  - pods
+  - secrets
+  - serviceaccounts
+  - services
   verbs:
   - create
   - delete
   - get
   - list
+  - patch
   - update
   - watch
 - apiGroups:
@@ -48,22 +54,6 @@ rules:
 - apiGroups:
   - ""
   resources:
-  - persistentvolumeclaims
-  - pods
-  - secrets
-  - serviceaccounts
-  - services
-  verbs:
-  - create
-  - delete
-  - get
-  - list
-  - patch
-  - update
-  - watch
-- apiGroups:
-  - ""
-  resources:
   - pods/exec
   verbs:
   - create
@@ -85,6 +75,7 @@ rules:
   - delete
   - get
   - list
+  - patch
   - watch
 - apiGroups:
   - apiextensions.k8s.io
@@ -97,6 +88,7 @@ rules:
   resourceNames:
   - auths.hyperspike.io
   - backups.hyperspike.io
+  - forges.hyperspike.io
   - gitea.hyperspike.io
   - migraterepoes.hyperspike.io
   - orgs.hyperspike.io
@@ -114,12 +106,23 @@ rules:
   - apps
   resources:
   - deployments
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - update
+  - watch
+- apiGroups:
+  - apps
+  resources:
   - statefulsets
   verbs:
   - create
   - delete
   - get
   - list
+  - patch
   - update
   - watch
 - apiGroups:
@@ -147,10 +150,21 @@ rules:
   - gateway.networking.k8s.io
   resources:
   - backendtlspolicies
-  - grpcroutes
   - httproutes
   - referencegrants
   - tcproutes
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - gateway.networking.k8s.io
+  resources:
+  - grpcroutes
   verbs:
   - create
   - delete
@@ -163,7 +177,7 @@ rules:
   resources:
   - auths
   - backups
-  - gitea
+  - forges
   - migraterepoes
   - orgs
   - repoes
@@ -185,6 +199,7 @@ rules:
   resources:
   - auths/finalizers
   - backups/finalizers
+  - forges/finalizers
   - gitea/finalizers
   - migraterepoes/finalizers
   - orgs/finalizers
@@ -200,6 +215,7 @@ rules:
   resources:
   - auths/status
   - backups/status
+  - forges/status
   - gitea/status
   - migraterepoes/status
   - orgs/status
@@ -212,6 +228,16 @@ rules:
   - get
   - patch
   - update
+- apiGroups:
+  - hyperspike.io
+  resources:
+  - gitea
+  verbs:
+  - get
+  - list
+  - patch
+  - update
+  - watch
 - apiGroups:
   - monitoring.coreos.com
   resources:
@@ -228,16 +254,6 @@ rules:
   - networking.k8s.io
   resources:
   - ingresses
-  verbs:
-  - create
-  - delete
-  - get
-  - list
-  - update
-  - watch
-- apiGroups:
-  - networking.k8s.io
-  resources:
   - networkpolicies
   verbs:
   - create
@@ -268,6 +284,7 @@ rules:
   - delete
   - get
   - list
+  - patch
   - watch
 - apiGroups:
   - postgresql.cnpg.io
@@ -301,5 +318,6 @@ rules:
   - delete
   - get
   - list
+  - patch
   - update
   - watch

@@ -62,7 +62,7 @@ const (
 
 // initContainers returns the forge pod's init containers. Rootless pods
 // replace their security contexts (applyRestricted).
-func initContainers(gitea *hyperv1.Gitea) []corev1.Container {
+func initContainers(gitea *hyperv1.Forge) []corev1.Container {
 	// anvil's image runs as a user of its own; the init containers act as
 	// the git user the forge runs as.
 	asGit := &corev1.SecurityContext{
@@ -131,7 +131,7 @@ var staleInitChecked sync.Map
 
 // deleteStaleInitSecrets deletes the init script Secrets an earlier version
 // of the operator created for this Gitea, once per Gitea and process.
-func (r *GiteaReconciler) deleteStaleInitSecrets(ctx context.Context, gitea *hyperv1.Gitea) error {
+func (r *ForgeReconciler) deleteStaleInitSecrets(ctx context.Context, gitea *hyperv1.Forge) error {
 	if _, done := staleInitChecked.Load(gitea.UID); done {
 		return nil
 	}
@@ -142,7 +142,7 @@ func (r *GiteaReconciler) deleteStaleInitSecrets(ctx context.Context, gitea *hyp
 	return nil
 }
 
-func (r *GiteaReconciler) deleteInitSecrets(ctx context.Context, gitea *hyperv1.Gitea) error {
+func (r *ForgeReconciler) deleteInitSecrets(ctx context.Context, gitea *hyperv1.Forge) error {
 	for _, suffix := range staleInitSecrets {
 		s := &corev1.Secret{}
 		err := r.Get(ctx, types.NamespacedName{Name: gitea.Name + suffix, Namespace: gitea.Namespace}, s)

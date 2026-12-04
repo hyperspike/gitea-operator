@@ -57,11 +57,11 @@ const (
 )
 
 // backupBucketName returns the name of the Gitea's backup bucket. It ends in
-// the Gitea's UID, so a Gitea deleted and created again gets a new bucket
+// the instance's UID, so a Gitea deleted and created again gets a new bucket
 // rather than finding the old instance's backups writable, and so the name is
 // unique to this instance across the provider's global bucket namespace.
-func backupBucketName(gitea *hyperv1.Gitea) string {
-	uid := strings.ReplaceAll(string(gitea.UID), "-", "")
+func backupBucketName(gitea *hyperv1.Forge) string {
+	uid := strings.ReplaceAll(string(instanceUID(gitea)), "-", "")
 	if len(uid) > 12 {
 		uid = uid[:12]
 	}
@@ -75,7 +75,7 @@ func backupBucketName(gitea *hyperv1.Gitea) string {
 // backupPrincipal is who Gitea reaches object storage as, for the backup
 // grant. A role the user supplied (spec.objectStorage.roleArn) isn't the
 // operator's to change, so it has no principal: the user grants it.
-func backupPrincipal(gitea *hyperv1.Gitea) (hclient.Principal, bool) {
+func backupPrincipal(gitea *hyperv1.Forge) (hclient.Principal, bool) {
 	switch objectCredentials(gitea) {
 	case credentialsAccessKey:
 		return hclient.Principal{User: objectUserName(gitea)}, true
@@ -90,7 +90,7 @@ func backupPrincipal(gitea *hyperv1.Gitea) (hclient.Principal, bool) {
 // upsertBackupStorage creates the backup bucket and lets Gitea write to it
 // while spec.backup is set, and revokes that when it's unset. The bucket and
 // the backups in it are kept either way.
-func (r *GiteaReconciler) upsertBackupStorage(ctx context.Context, gitea *hyperv1.Gitea, c hclient.ObjectClient, buckets []string) error {
+func (r *ForgeReconciler) upsertBackupStorage(ctx context.Context, gitea *hyperv1.Forge, c hclient.ObjectClient, buckets []string) error {
 	logger := log.FromContext(ctx)
 	ba, ok := c.(hclient.BackupAccess)
 	if !ok {
@@ -166,7 +166,7 @@ func (r *GiteaReconciler) upsertBackupStorage(ctx context.Context, gitea *hyperv
 }
 
 // setBackupBucket records the backup bucket in status.backup.
-func setBackupBucket(gitea *hyperv1.Gitea, bucket string) {
+func setBackupBucket(gitea *hyperv1.Forge, bucket string) {
 	if gitea.Status.Backup == nil {
 		gitea.Status.Backup = &hyperv1.GiteaBackupStatus{}
 	}
@@ -175,7 +175,7 @@ func setBackupBucket(gitea *hyperv1.Gitea, bucket string) {
 
 // revokeBackupStorage removes Gitea's access to its backup bucket before its
 // object storage identity is deleted. The bucket and its backups are kept.
-func (r *GiteaReconciler) revokeBackupStorage(ctx context.Context, gitea *hyperv1.Gitea, c hclient.ObjectClient) error {
+func (r *ForgeReconciler) revokeBackupStorage(ctx context.Context, gitea *hyperv1.Forge, c hclient.ObjectClient) error {
 	ba, ok := c.(hclient.BackupAccess)
 	if !ok {
 		return nil
@@ -199,7 +199,7 @@ func (r *GiteaReconciler) revokeBackupStorage(ctx context.Context, gitea *hyperv
 // scheduleBackups creates the Backup due on spec.backup.schedule, deletes
 // scheduled Backups past spec.backup.keep, and reports the latest completed
 // Backup. It returns how long until the next scheduled run, or zero.
-func (r *GiteaReconciler) scheduleBackups(ctx context.Context, gitea *hyperv1.Gitea) (time.Duration, error) {
+func (r *ForgeReconciler) scheduleBackups(ctx context.Context, gitea *hyperv1.Forge) (time.Duration, error) {
 	if gitea.Spec.Backup == nil || gitea.Status.Backup == nil || gitea.Status.Backup.Bucket == "" {
 		return 0, nil
 	}
@@ -256,7 +256,7 @@ func latestRun(sched cron.Schedule, last, now time.Time) time.Time {
 	return due
 }
 
-func (r *GiteaReconciler) createScheduledBackup(ctx context.Context, gitea *hyperv1.Gitea, due time.Time) error {
+func (r *ForgeReconciler) createScheduledBackup(ctx context.Context, gitea *hyperv1.Forge, due time.Time) error {
 	backup := &hyperv1.Backup{
 		ObjectMeta: metav1.ObjectMeta{
 			// Named for the run, so a retried reconcile finds it rather
@@ -281,7 +281,7 @@ func (r *GiteaReconciler) createScheduledBackup(ctx context.Context, gitea *hype
 }
 
 // instanceBackups lists the Backups of gitea, newest first.
-func (r *GiteaReconciler) instanceBackups(ctx context.Context, gitea *hyperv1.Gitea) ([]hyperv1.Backup, error) {
+func (r *ForgeReconciler) instanceBackups(ctx context.Context, gitea *hyperv1.Forge) ([]hyperv1.Backup, error) {
 	list := &hyperv1.BackupList{}
 	if err := r.List(ctx, list, client.InNamespace(gitea.Namespace)); err != nil {
 		return nil, err
@@ -307,7 +307,7 @@ func (r *GiteaReconciler) instanceBackups(ctx context.Context, gitea *hyperv1.Gi
 // keep-th newest completed scheduled one. Deleting a Backup deletes its
 // files. Backups still pending or running, and Backups created by hand, are
 // left alone.
-func (r *GiteaReconciler) pruneBackups(ctx context.Context, gitea *hyperv1.Gitea, backups []hyperv1.Backup) error {
+func (r *ForgeReconciler) pruneBackups(ctx context.Context, gitea *hyperv1.Forge, backups []hyperv1.Backup) error {
 	keep := int(gitea.Spec.Backup.Keep)
 	if keep < 1 {
 		keep = 7

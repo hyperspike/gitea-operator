@@ -37,13 +37,13 @@ var _ = Describe("upsertSecret", func() {
 
 	AfterEach(func() {
 		cleanup(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: DEFAULT}})
-		cleanup(ctx, &hyperspikeiov1.Gitea{ObjectMeta: metav1.ObjectMeta{Name: giteaName, Namespace: DEFAULT}})
+		cleanup(ctx, &hyperspikeiov1.Forge{ObjectMeta: metav1.ObjectMeta{Name: giteaName, Namespace: DEFAULT}})
 	})
 
 	It("keeps other tools' labels and annotations, and makes the data exact", func() {
 		newGitea(ctx, giteaName)
 		gitea := mustGetGitea(ctx, types.NamespacedName{Name: giteaName, Namespace: DEFAULT})
-		r := &GiteaReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(10)}
+		r := &ForgeReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(10)}
 
 		Expect(r.upsertSecret(ctx, gitea, key.Name, map[string]string{"a": "1", "b": "2"}, false)).To(Succeed())
 		s := &corev1.Secret{}
@@ -64,7 +64,7 @@ var _ = Describe("upsertSecret", func() {
 	It("leaves a once Secret's data alone", func() {
 		newGitea(ctx, giteaName)
 		gitea := mustGetGitea(ctx, types.NamespacedName{Name: giteaName, Namespace: DEFAULT})
-		r := &GiteaReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(10)}
+		r := &ForgeReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(10)}
 
 		Expect(r.upsertSecret(ctx, gitea, key.Name, map[string]string{PASSWORD: "first"}, true)).To(Succeed())
 		Expect(r.upsertSecret(ctx, gitea, key.Name, map[string]string{PASSWORD: "second"}, true)).To(Succeed())
@@ -75,12 +75,12 @@ var _ = Describe("upsertSecret", func() {
 })
 
 var _ = Describe("readinessChanged", func() {
-	update := func(old, new *hyperspikeiov1.Gitea) bool {
+	update := func(old, new *hyperspikeiov1.Forge) bool {
 		return readinessPredicate.Update(event.UpdateEvent{ObjectOld: old, ObjectNew: new})
 	}
 
 	It("passes a Gitea becoming ready and a spec change, and drops other status updates", func() {
-		notReady := &hyperspikeiov1.Gitea{ObjectMeta: metav1.ObjectMeta{Generation: 1}}
+		notReady := &hyperspikeiov1.Forge{ObjectMeta: metav1.ObjectMeta{Generation: 1}}
 		ready := notReady.DeepCopy()
 		ready.Status.Ready = true
 		Expect(update(notReady, ready)).To(BeTrue())

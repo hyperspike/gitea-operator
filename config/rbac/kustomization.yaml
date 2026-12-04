@@ -32,6 +32,8 @@ resources:
 - org_viewer_role.yaml
 - user_editor_role.yaml
 - user_viewer_role.yaml
+- forge_editor_role.yaml
+- forge_viewer_role.yaml
 - gitea_editor_role.yaml
 - gitea_viewer_role.yaml
 

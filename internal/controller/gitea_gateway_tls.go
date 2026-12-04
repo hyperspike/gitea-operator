@@ -43,31 +43,31 @@ const caCertKey = "ca.crt"
 
 // gatewayCertName names the Certificate, and the Secret it writes, for the
 // Gateway listener.
-func gatewayCertName(gitea *hyperv1.Gitea) string {
+func gatewayCertName(gitea *hyperv1.Forge) string {
 	return gitea.Name + "-gateway-tls"
 }
 
 // gatewayCAName names the ConfigMap holding the CA that signed Gitea's
 // in-cluster certificate, for the BackendTLSPolicy.
-func gatewayCAName(gitea *hyperv1.Gitea) string {
+func gatewayCAName(gitea *hyperv1.Forge) string {
 	return gitea.Name + "-gateway-ca"
 }
 
 // backendTLSHostname is the name the Gateway verifies Gitea's certificate
 // against: the certificate's common name, also one of its DNS names.
-func backendTLSHostname(gitea *hyperv1.Gitea) string {
+func backendTLSHostname(gitea *hyperv1.Forge) string {
 	return gitea.Name + "." + gitea.Namespace + ".svc"
 }
 
 // giteaGatewayCertificateSpec is the desired spec of the listener's
 // Certificate.
-func giteaGatewayCertificateSpec(gitea *hyperv1.Gitea) certv1.CertificateSpec {
+func giteaGatewayCertificateSpec(gitea *hyperv1.Forge) certv1.CertificateSpec {
 	return publicCertificateSpec(gitea, gitea.Spec.Gateway.Certificate, gitea.Spec.Gateway.Host, gatewayCertName(gitea))
 }
 
 // publicCertificateSpec is the spec of a Certificate for host from the
 // issuer c names, defaulting to spec.certIssuer, written to secret.
-func publicCertificateSpec(gitea *hyperv1.Gitea, c *hyperv1.CertificateIssuerSpec, host, secret string) certv1.CertificateSpec {
+func publicCertificateSpec(gitea *hyperv1.Forge, c *hyperv1.CertificateIssuerSpec, host, secret string) certv1.CertificateSpec {
 	issuer, kind := c.Issuer, c.IssuerKind
 	if issuer == "" {
 		issuer = gitea.Spec.CertIssuer
@@ -88,7 +88,7 @@ func publicCertificateSpec(gitea *hyperv1.Gitea, c *hyperv1.CertificateIssuerSpe
 // giteaReferenceGrantSpec lets the parentRefs' Gateways outside Gitea's
 // namespace read the listener certificate's Secret. ok is false when every
 // Gateway is in Gitea's namespace and no grant is needed.
-func giteaReferenceGrantSpec(gitea *hyperv1.Gitea) (spec gwv1.ReferenceGrantSpec, ok bool) {
+func giteaReferenceGrantSpec(gitea *hyperv1.Forge) (spec gwv1.ReferenceGrantSpec, ok bool) {
 	return secretReferenceGrantSpec(gitea.Spec.Gateway.ParentRefs, gitea.Namespace, gatewayCertName(gitea))
 }
 
@@ -117,7 +117,7 @@ func secretReferenceGrantSpec(parentRefs []gwv1.ParentReference, namespace, secr
 // giteaBackendTLSPolicySpec is the desired spec of the BackendTLSPolicy that
 // makes the Gateway speak TLS to Gitea's http port and verify its
 // certificate.
-func giteaBackendTLSPolicySpec(gitea *hyperv1.Gitea) gwv1.BackendTLSPolicySpec {
+func giteaBackendTLSPolicySpec(gitea *hyperv1.Forge) gwv1.BackendTLSPolicySpec {
 	section := gwv1.SectionName("http")
 	return gwv1.BackendTLSPolicySpec{
 		TargetRefs: []gwv1.LocalPolicyTargetReferenceWithSectionName{{
@@ -146,7 +146,7 @@ func newReferenceGrant(gv schema.GroupVersion, key types.NamespacedName) client.
 
 // upsertOwned creates or updates obj, owned by the Gitea, with mutate
 // setting its spec, and records an event when it changed.
-func (r *GiteaReconciler) upsertOwned(ctx context.Context, gitea *hyperv1.Gitea, obj client.Object,
+func (r *ForgeReconciler) upsertOwned(ctx context.Context, gitea *hyperv1.Forge, obj client.Object,
 	kind string, annotations map[string]string, mutate func()) error {
 	op, err := controllerutil.CreateOrUpdate(ctx, r.Client, obj, func() error {
 		l := obj.GetLabels()
@@ -172,7 +172,7 @@ func (r *GiteaReconciler) upsertOwned(ctx context.Context, gitea *hyperv1.Gitea,
 // deleteControlled deletes obj when this Gitea controls it. An object of a
 // kind the cluster doesn't serve, or one the operator didn't create, is left
 // alone.
-func (r *GiteaReconciler) deleteControlled(ctx context.Context, gitea *hyperv1.Gitea, obj client.Object, kind string) error {
+func (r *ForgeReconciler) deleteControlled(ctx context.Context, gitea *hyperv1.Forge, obj client.Object, kind string) error {
 	err := r.Get(ctx, client.ObjectKeyFromObject(obj), obj)
 	if apierrors.IsNotFound(err) || meta.IsNoMatchError(err) {
 		return nil
@@ -194,7 +194,7 @@ func (r *GiteaReconciler) deleteControlled(ctx context.Context, gitea *hyperv1.G
 // reconcileGatewayCertificate requests the listener's Certificate and the
 // ReferenceGrant that lets other namespaces' Gateways read it, or deletes
 // them when spec.gateway.certificate is unset.
-func (r *GiteaReconciler) reconcileGatewayCertificate(ctx context.Context, gitea *hyperv1.Gitea,
+func (r *ForgeReconciler) reconcileGatewayCertificate(ctx context.Context, gitea *hyperv1.Forge,
 	api gatewayAPI, ready *gatewayReadiness) error {
 	key := types.NamespacedName{Name: gatewayCertName(gitea), Namespace: gitea.Namespace}
 	cert := &certv1.Certificate{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace}}
@@ -256,7 +256,7 @@ func certificateReady(cert *certv1.Certificate) bool {
 // makes the Gateway connect to Gitea over TLS and verify its certificate
 // against the CA in a ConfigMap copied from Gitea's certificate Secret.
 // Without spec.tls (or spec.gateway) it deletes both.
-func (r *GiteaReconciler) reconcileBackendTLS(ctx context.Context, gitea *hyperv1.Gitea,
+func (r *ForgeReconciler) reconcileBackendTLS(ctx context.Context, gitea *hyperv1.Forge,
 	api gatewayAPI, ready *gatewayReadiness) error {
 	key := types.NamespacedName{Name: gitea.Name, Namespace: gitea.Namespace}
 	policy := &gwv1.BackendTLSPolicy{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace}}
@@ -308,7 +308,7 @@ func (r *GiteaReconciler) reconcileBackendTLS(ctx context.Context, gitea *hyperv
 
 // giteaCABundle returns the ca.crt of Gitea's in-cluster certificate, or
 // nothing while cert-manager hasn't issued it.
-func (r *GiteaReconciler) giteaCABundle(ctx context.Context, gitea *hyperv1.Gitea) ([]byte, error) {
+func (r *ForgeReconciler) giteaCABundle(ctx context.Context, gitea *hyperv1.Forge) ([]byte, error) {
 	cert := &certv1.Certificate{}
 	err := r.Get(ctx, types.NamespacedName{Name: gitea.Name, Namespace: gitea.Namespace}, cert)
 	if apierrors.IsNotFound(err) || meta.IsNoMatchError(err) {

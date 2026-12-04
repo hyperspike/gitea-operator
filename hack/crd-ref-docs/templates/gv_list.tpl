@@ -8,7 +8,7 @@
 
 Every field of every custom resource, generated from the Go types the CRDs
 are built from. The [guides](../README.md) explain how the fields fit
-together; on a cluster, `kubectl explain gitea.spec` shows the same text.
+together; on a cluster, `kubectl explain forge.spec` shows the same text.
 
 ## Packages
 {{- range $groupVersions }}

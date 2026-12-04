@@ -90,9 +90,9 @@ FORCE_TRUST_SERVER_CERT=true`))
 		const name = "mailer-test"
 		key := types.NamespacedName{Name: name, Namespace: DEFAULT}
 		var (
-			r        *GiteaReconciler
+			r        *ForgeReconciler
 			recorder *events.FakeRecorder
-			gitea    *hyperspikeiov1.Gitea
+			gitea    *hyperspikeiov1.Forge
 		)
 		ref := func(key string) *corev1.SecretKeySelector {
 			return &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: name + "-smtp"}, Key: key}
@@ -119,14 +119,14 @@ FORCE_TRUST_SERVER_CERT=true`))
 
 		BeforeEach(func() {
 			recorder = events.NewFakeRecorder(10)
-			r = &GiteaReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: recorder}
+			r = &ForgeReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: recorder}
 			newGitea(ctx, name)
-			gitea = &hyperspikeiov1.Gitea{}
+			gitea = &hyperspikeiov1.Forge{}
 		})
 
 		AfterEach(func() {
 			cleanup(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name + "-smtp", Namespace: DEFAULT}})
-			cleanup(ctx, &hyperspikeiov1.Gitea{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT}})
+			cleanup(ctx, &hyperspikeiov1.Forge{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT}})
 		})
 
 		It("is a no-op without spec.smtp", func() {

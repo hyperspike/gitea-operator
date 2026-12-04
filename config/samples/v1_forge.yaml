@@ -1,5 +1,5 @@
 apiVersion: hyperspike.io/v1
-kind: Gitea
+kind: Forge
 metadata:
   labels:
     app.kubernetes.io/name: forge-operator

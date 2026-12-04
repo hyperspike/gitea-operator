@@ -93,7 +93,7 @@ var (
 
 // ownedKey reports why the operator owns section's key for this Gitea, or ""
 // when spec.config may set it. section and key are normalized.
-func ownedKey(gitea *hyperv1.Gitea, section, key string) string {
+func ownedKey(gitea *hyperv1.Forge, section, key string) string {
 	switch {
 	case slices.Contains(ownedSections, section) || strings.HasPrefix(section, ownedSectionPrefix):
 		return fmt.Sprintf("the operator owns [%s]", section)
@@ -132,7 +132,7 @@ type configSetting struct {
 
 // userSettings collects spec.config and spec.configFrom, normalized and
 // checked. Errors the user has to fix wrap errUserInput.
-func (r *GiteaReconciler) userSettings(ctx context.Context, gitea *hyperv1.Gitea) ([]configSetting, error) {
+func (r *ForgeReconciler) userSettings(ctx context.Context, gitea *hyperv1.Forge) ([]configSetting, error) {
 	var out []configSetting
 	for _, c := range gitea.Spec.Config {
 		for _, key := range slices.Sorted(maps.Keys(c.Settings)) {
@@ -211,7 +211,7 @@ func indexerSvc(spec *hyperv1.IndexerSpec, url string) string {
 
 // indexerConfig returns the [indexer] section, reading the search service's
 // URL from its Secret when the backends need one.
-func (r *GiteaReconciler) indexerConfig(ctx context.Context, gitea *hyperv1.Gitea) (string, error) {
+func (r *ForgeReconciler) indexerConfig(ctx context.Context, gitea *hyperv1.Forge) (string, error) {
 	spec := gitea.Spec.Indexer
 	var url string
 	if spec != nil && spec.URL != nil {
@@ -258,7 +258,7 @@ func mergeSettings(sections map[string]string, settings []configSetting) {
 // records the ConfigReady condition. It returns false, leaving sections
 // alone, when the user has to fix something first; the caller then leaves
 // the running pod as it is. Other errors are returned.
-func (r *GiteaReconciler) userConfig(ctx context.Context, gitea *hyperv1.Gitea, sections map[string]string) (bool, error) {
+func (r *ForgeReconciler) userConfig(ctx context.Context, gitea *hyperv1.Forge, sections map[string]string) (bool, error) {
 	indexer, err := r.indexerConfig(ctx, gitea)
 	var settings []configSetting
 	if err == nil {
@@ -309,7 +309,7 @@ func appliedMessage(spec *hyperv1.IndexerSpec, settings int) string {
 // taken from sections, not the old config; anything else in the old config
 // was the user's, or an operator default with the value it still has. It
 // returns false when there's no inline config yet.
-func (r *GiteaReconciler) heldUserConfig(ctx context.Context, gitea *hyperv1.Gitea, sections map[string]string) (bool, error) {
+func (r *ForgeReconciler) heldUserConfig(ctx context.Context, gitea *hyperv1.Forge, sections map[string]string) (bool, error) {
 	old := &corev1.Secret{}
 	err := r.Get(ctx, types.NamespacedName{Name: gitea.Name + "-inline-config", Namespace: gitea.Namespace}, old)
 	if apierrors.IsNotFound(err) {

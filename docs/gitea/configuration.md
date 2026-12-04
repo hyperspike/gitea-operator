@@ -2,7 +2,7 @@
 
 The operator writes the parts of Gitea's `app.ini` it manages (database,
 storage, server addresses, secrets, cache, sessions, queues, mail, search)
-from the `Gitea` spec. Everything else can be set through `spec.config` and
+from the `Forge` spec. Everything else can be set through `spec.config` and
 `spec.configFrom`. Every change rolls the Gitea pod.
 
 ## The forge image
@@ -56,7 +56,7 @@ spec:
 
 ### Keys the operator owns
 
-These are rejected when the `Gitea` is applied, with a message naming the
+These are rejected when the `Forge` is applied, with a message naming the
 field to use instead:
 
 | Section | Keys |
@@ -79,7 +79,7 @@ Without `spec.smtp`, `[mailer]` is yours to configure through `config` and
 ### When a setting can't be applied
 
 Until every Secret and key that `configFrom` references exists, the pod keeps
-the settings it runs with, and the `Gitea` reports `ConfigReady` False with
+the settings it runs with, and the `Forge` reports `ConfigReady` False with
 reason `ConfigInvalid` and the missing reference. A reference marked
 `optional` is skipped while missing instead. The referenced Secrets are
 watched: creating or changing one applies it, rolling the pod.

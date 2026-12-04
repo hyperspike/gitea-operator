@@ -52,7 +52,7 @@ func TestImageVersion(t *testing.T) {
 
 func TestMarkForgeVersion(t *testing.T) {
 	rec := events.NewFakeRecorder(10)
-	r := &GiteaReconciler{Recorder: rec}
+	r := &ForgeReconciler{Recorder: rec}
 	// Each case starts from the condition the one before left, as on
 	// successive reconciles of one Gitea whose image changes.
 	var prev []metav1.Condition
@@ -71,7 +71,7 @@ func TestMarkForgeVersion(t *testing.T) {
 		{"gitea/gitea:latest", metav1.ConditionUnknown, 0},
 		{"codeberg.org/forgejo/forgejo:9.0.0", metav1.ConditionFalse, 1},
 	} {
-		gitea := &hyperv1.Gitea{Spec: hyperv1.GiteaSpec{Image: tc.image}}
+		gitea := &hyperv1.Forge{Spec: hyperv1.ForgeSpec{Image: tc.image}}
 		if c := meta.FindStatusCondition(prev, conditionForgeVersionSupported); c != nil {
 			gitea.Status.Conditions = []metav1.Condition{*c}
 		}

@@ -42,7 +42,7 @@ const (
 	tokenRenewedKey       = "renewed"
 )
 
-func backupTokenSecret(gitea *hyperv1.Gitea) string { return gitea.Name + "-backup-token" }
+func backupTokenSecret(gitea *hyperv1.Forge) string { return gitea.Name + "-backup-token" }
 
 // upsertBackupTokens keeps the tokens of a client that hands Gitea tokens
 // for its backup buckets (hclient.BackupTokens, on Azure) in the
@@ -52,7 +52,7 @@ func backupTokenSecret(gitea *hyperv1.Gitea) string { return gitea.Name + "-back
 // hclient.AzureTokenRenewal, which extends the tokens bound to them; Gitea's
 // weekly key rotation reconciles it often enough. Revoking a grant revokes
 // its token, and the Secret goes once there's nothing left in it.
-func (r *GiteaReconciler) upsertBackupTokens(ctx context.Context, gitea *hyperv1.Gitea, c hclient.ObjectClient) error {
+func (r *ForgeReconciler) upsertBackupTokens(ctx context.Context, gitea *hyperv1.Forge, c hclient.ObjectClient) error {
 	bt, ok := c.(hclient.BackupTokens)
 	if !ok {
 		return nil
@@ -126,7 +126,7 @@ func (r *GiteaReconciler) upsertBackupTokens(ctx context.Context, gitea *hyperv1
 // the URL of the bucket's container, which anvil's token is used at, on the
 // domain of the Gitea's own blob endpoint, and otherwise the Gitea's object
 // storage endpoint.
-func backupEndpoint(gitea *hyperv1.Gitea, bucket string) string {
+func backupEndpoint(gitea *hyperv1.Forge, bucket string) string {
 	if objectStorageType(gitea) == Azure {
 		return hclient.Azure.ContainerURL(bucket, gitea.Spec.ObjectStorage.Endpoint)
 	}

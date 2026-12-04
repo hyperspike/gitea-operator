@@ -40,7 +40,7 @@ import (
 const managedAnnotationsKey = "hyperspike.io/managed-annotations"
 
 // sshDomain is the hostname Gitea advertises in SSH clone URLs.
-func sshDomain(gitea *hyperv1.Gitea, fallback string) string {
+func sshDomain(gitea *hyperv1.Forge, fallback string) string {
 	if gitea.Spec.SSHHostname != "" {
 		return gitea.Spec.SSHHostname
 	}
@@ -48,7 +48,7 @@ func sshDomain(gitea *hyperv1.Gitea, fallback string) string {
 }
 
 // giteaServicePorts are the ports of the in-cluster Gitea Service.
-func giteaServicePorts(gitea *hyperv1.Gitea) []corev1.ServicePort {
+func giteaServicePorts(gitea *hyperv1.Forge) []corev1.ServicePort {
 	http := corev1.ServicePort{Name: "http", Port: 80, TargetPort: intstr.FromString("http")}
 	if gitea.Spec.TLS {
 		http.Port = 443
@@ -73,7 +73,7 @@ func portsMatch(have, want []corev1.ServicePort) bool {
 	return true
 }
 
-func (r *GiteaReconciler) upsertGiteaSvc(ctx context.Context, gitea *hyperv1.Gitea) error {
+func (r *ForgeReconciler) upsertGiteaSvc(ctx context.Context, gitea *hyperv1.Forge) error {
 	logger := log.FromContext(ctx)
 	want := giteaServicePorts(gitea)
 
@@ -120,13 +120,13 @@ func (r *GiteaReconciler) upsertGiteaSvc(ctx context.Context, gitea *hyperv1.Git
 	return nil
 }
 
-func sshServiceName(gitea *hyperv1.Gitea) string {
+func sshServiceName(gitea *hyperv1.Forge) string {
 	return gitea.Name + "-ssh"
 }
 
 // upsertSSHService creates, updates or removes the LoadBalancer Service that
 // exposes SSH outside the cluster, according to spec.externalSSH.
-func (r *GiteaReconciler) upsertSSHService(ctx context.Context, gitea *hyperv1.Gitea) error {
+func (r *ForgeReconciler) upsertSSHService(ctx context.Context, gitea *hyperv1.Forge) error {
 	svc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: sshServiceName(gitea), Namespace: gitea.Namespace}}
 
 	if !gitea.Spec.ExternalSSH {
@@ -165,7 +165,7 @@ func (r *GiteaReconciler) upsertSSHService(ctx context.Context, gitea *hyperv1.G
 
 // mutateSSHService brings svc in line with spec.sshService. svc may be a new
 // object or the live Service.
-func mutateSSHService(gitea *hyperv1.Gitea, svc *corev1.Service) {
+func mutateSSHService(gitea *hyperv1.Forge, svc *corev1.Service) {
 	spec := gitea.Spec.SSHService
 	if spec == nil {
 		spec = &hyperv1.SSHServiceSpec{}
@@ -232,7 +232,7 @@ func applyManagedAnnotations(obj metav1.Object, want map[string]string) {
 
 // applyScheduling copies the scheduling settings from the Gitea spec onto a
 // pod spec.
-func applyScheduling(gitea *hyperv1.Gitea, pod *corev1.PodSpec) {
+func applyScheduling(gitea *hyperv1.Forge, pod *corev1.PodSpec) {
 	pod.NodeSelector = gitea.Spec.NodeSelector
 	pod.Tolerations = gitea.Spec.Tolerations
 	pod.Affinity = gitea.Spec.Affinity

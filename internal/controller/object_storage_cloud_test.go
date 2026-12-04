@@ -95,25 +95,25 @@ func startFakeGCP() fakeCloud {
 // against the in-memory fakes in test/fakes.
 var _ = Describe("Gitea object storage against fake clouds", func() {
 	ctx := context.Background()
-	var r *GiteaReconciler
+	var r *ForgeReconciler
 
 	BeforeEach(func() {
-		r = &GiteaReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(20)}
+		r = &ForgeReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(20)}
 		unsetEnv("AWS_REGION")
 	})
 
-	newGitea := func(name, host string, spec hyperspikeiov1.ObjectSpec) *hyperspikeiov1.Gitea {
+	newGitea := func(name, host string, spec hyperspikeiov1.ObjectSpec) *hyperspikeiov1.Forge {
 		GinkgoHelper()
-		g := &hyperspikeiov1.Gitea{
+		g := &hyperspikeiov1.Forge{
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT},
-			Spec: hyperspikeiov1.GiteaSpec{
+			Spec: hyperspikeiov1.ForgeSpec{
 				Ingress:       hyperspikeiov1.IngressSpec{Host: host},
 				ObjectStorage: &spec,
 			},
 		}
 		Expect(k8sClient.Create(ctx, g)).To(Succeed())
 		DeferCleanup(func() {
-			fetched := &hyperspikeiov1.Gitea{}
+			fetched := &hyperspikeiov1.Forge{}
 			if k8sClient.Get(ctx, client.ObjectKeyFromObject(g), fetched) == nil {
 				controllerutil.RemoveFinalizer(fetched, objectFinalizer)
 				_ = k8sClient.Update(ctx, fetched)
@@ -124,7 +124,7 @@ var _ = Describe("Gitea object storage against fake clouds", func() {
 		return g
 	}
 
-	stored := func(g *hyperspikeiov1.Gitea) string {
+	stored := func(g *hyperspikeiov1.Forge) string {
 		GinkgoHelper()
 		s := &corev1.Secret{}
 		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: g.Name + "-object", Namespace: g.Namespace}, s)).To(Succeed())

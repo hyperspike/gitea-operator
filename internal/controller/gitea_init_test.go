@@ -32,10 +32,10 @@ import (
 )
 
 var _ = Describe("init containers", func() {
-	gitea := func(image string) *hyperv1.Gitea {
-		return &hyperv1.Gitea{
+	gitea := func(image string) *hyperv1.Forge {
+		return &hyperv1.Forge{
 			ObjectMeta: metav1.ObjectMeta{Name: "forge", Namespace: "default"},
-			Spec:       hyperv1.GiteaSpec{Image: image},
+			Spec:       hyperv1.ForgeSpec{Image: image},
 		}
 	}
 
@@ -98,13 +98,13 @@ var _ = Describe("deleteStaleInitSecrets", func() {
 	AfterEach(func() {
 		cleanup(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: initKey.Name, Namespace: DEFAULT}})
 		cleanup(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: configKey.Name, Namespace: DEFAULT}})
-		cleanup(ctx, &hyperv1.Gitea{ObjectMeta: metav1.ObjectMeta{Name: giteaName, Namespace: DEFAULT}})
+		cleanup(ctx, &hyperv1.Forge{ObjectMeta: metav1.ObjectMeta{Name: giteaName, Namespace: DEFAULT}})
 	})
 
 	It("deletes the script Secrets the Gitea controls and leaves others alone", func() {
 		newGitea(ctx, giteaName)
 		gitea := mustGetGitea(ctx, types.NamespacedName{Name: giteaName, Namespace: DEFAULT})
-		r := &GiteaReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(10)}
+		r := &ForgeReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(10)}
 		Expect(r.upsertSecret(ctx, gitea, initKey.Name, map[string]string{"init_directory_structure.sh": "#!/bin/bash"}, false)).To(Succeed())
 		Expect(k8sClient.Create(ctx, &corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{Name: configKey.Name, Namespace: DEFAULT},

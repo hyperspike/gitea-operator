@@ -15,7 +15,7 @@ Kubernetes resources.
   release bundle, its prerequisites, the manager's flags, upgrading and
   uninstalling.
 - [How it works](architecture.md): the operator, the anvil sidecar, what a
-  `Gitea` creates, and how status is reported.
+  `Forge` creates, and how status is reported.
 
 ## Running an instance
 
@@ -30,7 +30,7 @@ Kubernetes resources.
 | [Backup and restore](gitea/backup-restore.md) | Scheduled and on-demand backups, restoring into a new instance |
 | [Monitoring](gitea/monitoring.md) | ServiceMonitors for Gitea, Postgres and Valkey, and the operator's own metrics |
 | [Forgejo](gitea/forgejo.md) | Running Forgejo, and where it differs from Gitea |
-| [Upgrading](gitea/upgrading.md) | Upgrading the forge and the operator |
+| [Upgrading](gitea/upgrading.md) | Upgrading the forge and the operator, and moving from `Gitea` to `Forge` |
 
 ## Managing what's inside
 

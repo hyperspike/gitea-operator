@@ -39,6 +39,7 @@ var (
 
 func addKnownTypes(scheme *runtime.Scheme) error {
 	scheme.AddKnownTypes(SchemeGroupVersion,
+		&Forge{}, &ForgeList{},
 		&Gitea{}, &GiteaList{},
 		&Auth{}, &AuthList{},
 		&Backup{}, &BackupList{},

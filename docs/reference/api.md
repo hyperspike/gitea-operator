@@ -5,7 +5,7 @@
 
 Every field of every custom resource, generated from the Go types the CRDs
 are built from. The [guides](../README.md) explain how the fields fit
-together; on a cluster, `kubectl explain gitea.spec` shows the same text.
+together; on a cluster, `kubectl explain forge.spec` shows the same text.
 
 ## Packages
 - [hyperspike.io/v1](#hyperspikeiov1)
@@ -20,6 +20,7 @@ in them, and Woodpecker CI servers and agents for them.
 ### Resource Types
 - [Auth](#auth)
 - [Backup](#backup)
+- [Forge](#forge)
 - [Gitea](#gitea)
 - [MigrateRepo](#migraterepo)
 - [Org](#org)
@@ -388,7 +389,7 @@ ConfigFromSource sets one app.ini value from a Secret.
 
 
 _Appears in:_
-- [GiteaSpec](#giteaspec)
+- [ForgeSpec](#forgespec)
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
@@ -406,7 +407,7 @@ ConfigSection holds settings for one app.ini section.
 
 
 _Appears in:_
-- [GiteaSpec](#giteaspec)
+- [ForgeSpec](#forgespec)
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
@@ -433,56 +434,11 @@ _Appears in:_
 | `publicKeySecretRef` _[SecretKeySelector](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#secretkeyselector-v1-core)_ | publicKeySecretRef is the key of a Secret, in the same namespace,<br />holding the public key, such as one written next to its private key. |  | Optional: \{\} <br /> |
 
 
-#### GatewaySSHSpec
+#### Forge
 
 
 
-GatewaySSHSpec configures the TCPRoute that exposes SSH.
-
-
-
-_Appears in:_
-- [GatewaySpec](#gatewayspec)
-
-| Field | Description | Default | Validation |
-| --- | --- | --- | --- |
-| `enabled` _boolean_ | enabled creates the TCPRoute; disabling it deletes it. |  | Required: \{\} <br /> |
-| `sectionName` _string_ | sectionName is the name of the Gateways' TCP listener for SSH. The<br />TCPRoute attaches to that listener on each Gateway in parentRefs.<br />When empty, it attaches to the Gateways as a whole, and their<br />listeners decide whether it binds. |  | Optional: \{\} <br /> |
-| `port` _integer_ | port of the Gateways' SSH listener, advertised in SSH clone URLs.<br />Defaults to 22. |  | Maximum: 65535 <br />Minimum: 1 <br />Optional: \{\} <br /> |
-
-
-#### GatewaySpec
-
-
-
-GatewaySpec routes external traffic to Gitea through Gateway API Gateways
-that already exist; the operator creates the routes, not the Gateways. TLS
-terminates on the Gateway's listener: its certificate is the Gateway
-owner's to provide, or the operator's to request with certificate. With
-spec.tls, Gitea serves HTTPS on its Service, and the operator creates a
-BackendTLSPolicy (Gateway API v1.4+) so the Gateway verifies Gitea's
-certificate against the issuer's CA. The routes' and policy's acceptance
-is reported in the GatewayReady condition.
-
-
-
-_Appears in:_
-- [GiteaSpec](#giteaspec)
-
-| Field | Description | Default | Validation |
-| --- | --- | --- | --- |
-| `parentRefs` _ParentReference array_ | parentRefs are the Gateways, or Gateway listeners (sectionName), the<br />HTTPRoute attaches to. A Gateway in another namespace must allow<br />routes from this one in its listener's allowedRoutes. |  | MaxItems: 32 <br />MinItems: 1 <br />Required: \{\} <br /> |
-| `host` _string_ | host is the external hostname of the instance. It sets the HTTPRoute's<br />hostname and Gitea's ROOT_URL, DOMAIN and (unless sshHostname is set)<br />SSH_DOMAIN. |  | MinLength: 1 <br />Required: \{\} <br /> |
-| `annotations` _object (keys:string, values:string)_ | annotations added to the routes. |  | Optional: \{\} <br /> |
-| `certificate` _[CertificateIssuerSpec](#certificateissuerspec)_ | certificate requests a cert-manager Certificate for host, stored in the<br />Secret <name>-gateway-tls in this namespace. Reference that Secret from<br />the Gateways' HTTPS listener (certificateRefs); for Gateways in other<br />namespaces the operator creates a ReferenceGrant allowing it. Unset,<br />the listener's certificate is the Gateway owner's to provide. |  | Optional: \{\} <br /> |
-| `ssh` _[GatewaySSHSpec](#gatewaysshspec)_ | ssh exposes git-over-SSH through a TCPRoute, an alternative to<br />externalSSH. It needs the TCPRoute CRD (standard channel from Gateway<br />API v1.5, experimental before) and a TCP listener on the Gateways. |  | Optional: \{\} <br /> |
-
-
-#### Gitea
-
-
-
-Gitea is a Gitea or Forgejo instance (spec.image picks which), with its
+Forge is a Gitea or Forgejo instance (spec.image picks which), with its
 database, cache, configuration, ingress or Gateway routes, TLS, object
 storage and backups.
 
@@ -493,105 +449,22 @@ storage and backups.
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `apiVersion` _string_ | `hyperspike.io/v1` | | |
-| `kind` _string_ | `Gitea` | | |
+| `kind` _string_ | `Forge` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  | Optional: \{\} <br /> |
-| `spec` _[GiteaSpec](#giteaspec)_ | spec is the desired state of the Gitea. |  | Optional: \{\} <br /> |
-| `status` _[GiteaStatus](#giteastatus)_ | status is the observed state of the Gitea. |  | Optional: \{\} <br /> |
+| `spec` _[ForgeSpec](#forgespec)_ | spec is the desired state of the forge. |  | Optional: \{\} <br /> |
+| `status` _[ForgeStatus](#forgestatus)_ | status is the observed state of the forge. |  | Optional: \{\} <br /> |
 
 
-#### GiteaBackupSpec
+#### ForgeSpec
 
 
 
-GiteaBackupSpec configures backups of a Gitea instance. A backup holds what
-"gitea dump" and "forgejo dump" do (the database, app.ini, the data
-directory, repositories, LFS, attachments and packages) plus the avatars
-and Actions logs and artifacts kept in object storage, which the dump
-commands leave out. Logs, indexers, queues, sessions and repository
-archives aren't backed up; Gitea rebuilds them.
-
-Backups go to the bucket forge-operator-backup-<name>-<namespace>-<uid>
-(gitea-operator-backup-... for a Gitea whose storage predates the rename
-to forge-operator), encrypted like the instance's bucket. Gitea can write and read it but not
-delete from it; the operator deletes the files of Backups past keep. The
-bucket and its backups are kept when the Gitea is deleted.
+ForgeSpec is the desired state of a Gitea or Forgejo instance.
 
 
 
 _Appears in:_
-- [GiteaSpec](#giteaspec)
-
-| Field | Description | Default | Validation |
-| --- | --- | --- | --- |
-| `schedule` _string_ | schedule is a cron expression for when to take backups, in UTC unless<br />it starts with CRON_TZ=<zone>, e.g. "0 3 * * *". Empty means backups<br />are only taken when you create a Backup. |  | Optional: \{\} <br /> |
-| `keep` _integer_ | keep is how many scheduled backups to keep, counting completed ones:<br />older scheduled Backups, and their files, are deleted. Backups you<br />create yourself aren't counted or deleted. | 7 | Minimum: 1 <br />Optional: \{\} <br /> |
-| `suspend` _boolean_ | suspend stops scheduling backups, leaving existing ones in place. |  | Optional: \{\} <br /> |
-
-
-#### GiteaBackupStatus
-
-
-
-GiteaBackupStatus reports a Gitea's backups.
-
-
-
-_Appears in:_
-- [GiteaStatus](#giteastatus)
-
-| Field | Description | Default | Validation |
-| --- | --- | --- | --- |
-| `bucket` _string_ | bucket is the bucket backups are written to. |  | Optional: \{\} <br /> |
-| `lastScheduleTime` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | lastScheduleTime is when the schedule last created a Backup. |  | Optional: \{\} <br /> |
-| `lastSuccessfulBackup` _string_ | lastSuccessfulBackup is the most recent Backup that completed. |  | Optional: \{\} <br /> |
-| `lastSuccessfulTime` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | lastSuccessfulTime is when it completed. |  | Optional: \{\} <br /> |
-
-
-#### GiteaConnection
-
-
-
-GiteaConnection is how the operator reaches a forge it doesn't deploy.
-Its Secrets are in the namespace of the resource that holds it.
-
-
-
-_Appears in:_
-- [InstanceType](#instancetype)
-
-| Field | Description | Default | Validation |
-| --- | --- | --- | --- |
-| `url` _string_ | url of the forge's web root, such as https://git.example.com, as the<br />operator reaches it. |  | MaxLength: 2048 <br />MinLength: 1 <br />Pattern: `^https?://` <br />Required: \{\} <br /> |
-| `tokenSecretRef` _[SecretKeySelector](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#secretkeyselector-v1-core)_ | tokenSecretRef is the key of a Secret holding an access token of a<br />site administrator, with the write:admin, write:organization,<br />write:repository and write:user scopes (all, to manage everything the<br />operator can). A change applies on the next reconcile, so it can be<br />rotated in place. |  | Required: \{\} <br /> |
-| `caSecretRef` _[SecretKeySelector](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#secretkeyselector-v1-core)_ | caSecretRef is the key of a Secret holding the PEM CA certificates<br />that signed the forge's certificate, when they aren't publicly<br />trusted. |  | Optional: \{\} <br /> |
-
-
-#### GiteaRestoreSpec
-
-
-
-GiteaRestoreSpec names the backup a new Gitea is restored from.
-
-
-
-_Appears in:_
-- [GiteaSpec](#giteaspec)
-
-| Field | Description | Default | Validation |
-| --- | --- | --- | --- |
-| `backup` _string_ | backup is a completed Backup in this namespace. Restoring into the<br />same forge (Gitea or Forgejo) at the backup's version or newer is<br />supported; the forge migrates the database when it starts. |  | Optional: \{\} <br /> |
-| `source` _[BackupDestination](#backupdestination)_ | source is where a backup's files are, for restoring when its Backup no<br />longer exists, e.g. into a new cluster: a Backup's<br />status.destination. The path is the Backup's name followed by "/". |  | Optional: \{\} <br /> |
-
-
-#### GiteaSpec
-
-
-
-GiteaSpec is the desired state of a Gitea or Forgejo instance.
-
-
-
-_Appears in:_
+- [Forge](#forge)
 - [Gitea](#gitea)
 
 | Field | Description | Default | Validation |
@@ -633,15 +506,16 @@ _Appears in:_
 | `backup` _[GiteaBackupSpec](#giteabackupspec)_ | backup enables backups: the operator creates a backup bucket next to<br />the instance's bucket, lets Gitea write to it, and creates a Backup on<br />schedule. Needs objectStorage of type s3, gcs or azure. |  | Optional: \{\} <br /> |
 
 
-#### GiteaStatus
+#### ForgeStatus
 
 
 
-GiteaStatus is the observed state of a Gitea instance.
+ForgeStatus is the observed state of a Gitea or Forgejo instance.
 
 
 
 _Appears in:_
+- [Forge](#forge)
 - [Gitea](#gitea)
 
 | Field | Description | Default | Validation |
@@ -650,6 +524,161 @@ _Appears in:_
 | `ready` _boolean_ | ready mirrors the Ready condition.<br />It is deprecated in favour of the Ready condition: it is still set,<br />and will be removed in a later release. |  | Required: \{\} <br /> |
 | `backup` _[GiteaBackupStatus](#giteabackupstatus)_ | backup reports the instance's backups. |  | Optional: \{\} <br /> |
 | `host` _string_ | host is the external hostname the instance is served at, from<br />spec.gateway.host or spec.ingress.host. |  | MaxLength: 253 <br />Optional: \{\} <br /> |
+
+
+#### GatewaySSHSpec
+
+
+
+GatewaySSHSpec configures the TCPRoute that exposes SSH.
+
+
+
+_Appears in:_
+- [GatewaySpec](#gatewayspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `enabled` _boolean_ | enabled creates the TCPRoute; disabling it deletes it. |  | Required: \{\} <br /> |
+| `sectionName` _string_ | sectionName is the name of the Gateways' TCP listener for SSH. The<br />TCPRoute attaches to that listener on each Gateway in parentRefs.<br />When empty, it attaches to the Gateways as a whole, and their<br />listeners decide whether it binds. |  | Optional: \{\} <br /> |
+| `port` _integer_ | port of the Gateways' SSH listener, advertised in SSH clone URLs.<br />Defaults to 22. |  | Maximum: 65535 <br />Minimum: 1 <br />Optional: \{\} <br /> |
+
+
+#### GatewaySpec
+
+
+
+GatewaySpec routes external traffic to Gitea through Gateway API Gateways
+that already exist; the operator creates the routes, not the Gateways. TLS
+terminates on the Gateway's listener: its certificate is the Gateway
+owner's to provide, or the operator's to request with certificate. With
+spec.tls, Gitea serves HTTPS on its Service, and the operator creates a
+BackendTLSPolicy (Gateway API v1.4+) so the Gateway verifies Gitea's
+certificate against the issuer's CA. The routes' and policy's acceptance
+is reported in the GatewayReady condition.
+
+
+
+_Appears in:_
+- [ForgeSpec](#forgespec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `parentRefs` _ParentReference array_ | parentRefs are the Gateways, or Gateway listeners (sectionName), the<br />HTTPRoute attaches to. A Gateway in another namespace must allow<br />routes from this one in its listener's allowedRoutes. |  | MaxItems: 32 <br />MinItems: 1 <br />Required: \{\} <br /> |
+| `host` _string_ | host is the external hostname of the instance. It sets the HTTPRoute's<br />hostname and Gitea's ROOT_URL, DOMAIN and (unless sshHostname is set)<br />SSH_DOMAIN. |  | MinLength: 1 <br />Required: \{\} <br /> |
+| `annotations` _object (keys:string, values:string)_ | annotations added to the routes. |  | Optional: \{\} <br /> |
+| `certificate` _[CertificateIssuerSpec](#certificateissuerspec)_ | certificate requests a cert-manager Certificate for host, stored in the<br />Secret <name>-gateway-tls in this namespace. Reference that Secret from<br />the Gateways' HTTPS listener (certificateRefs); for Gateways in other<br />namespaces the operator creates a ReferenceGrant allowing it. Unset,<br />the listener's certificate is the Gateway owner's to provide. |  | Optional: \{\} <br /> |
+| `ssh` _[GatewaySSHSpec](#gatewaysshspec)_ | ssh exposes git-over-SSH through a TCPRoute, an alternative to<br />externalSSH. It needs the TCPRoute CRD (standard channel from Gateway<br />API v1.5, experimental before) and a TCP listener on the Gateways. |  | Optional: \{\} <br /> |
+
+
+#### Gitea
+
+
+
+Gitea is the deprecated name of Forge, kept so existing instances move to
+Forge without downtime. The operator creates a Forge of the same name from
+each Gitea, moves the objects the Gitea owns to it, and copies the Gitea's
+spec to the Forge and the Forge's status back, adding a Migrated
+condition. Once anything other than the operator writes the Forge's spec,
+such as kubectl apply or Argo CD, the Forge is managed directly and the
+Gitea is no longer read. Deleting a Gitea deletes its Forge unless the
+Forge is managed directly.
+
+
+
+
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `apiVersion` _string_ | `hyperspike.io/v1` | | |
+| `kind` _string_ | `Gitea` | | |
+| `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  | Optional: \{\} <br /> |
+| `spec` _[ForgeSpec](#forgespec)_ | spec is copied to the Forge of the same name until the Forge is<br />managed directly. |  | Optional: \{\} <br /> |
+| `status` _[ForgeStatus](#forgestatus)_ | status is the Forge's status, with a Migrated condition. |  | Optional: \{\} <br /> |
+
+
+#### GiteaBackupSpec
+
+
+
+GiteaBackupSpec configures backups of a Gitea instance. A backup holds what
+"gitea dump" and "forgejo dump" do (the database, app.ini, the data
+directory, repositories, LFS, attachments and packages) plus the avatars
+and Actions logs and artifacts kept in object storage, which the dump
+commands leave out. Logs, indexers, queues, sessions and repository
+archives aren't backed up; Gitea rebuilds them.
+
+Backups go to the bucket forge-operator-backup-<name>-<namespace>-<uid>
+(gitea-operator-backup-... for a Gitea whose storage predates the rename
+to forge-operator), encrypted like the instance's bucket. Gitea can write and read it but not
+delete from it; the operator deletes the files of Backups past keep. The
+bucket and its backups are kept when the Gitea is deleted.
+
+
+
+_Appears in:_
+- [ForgeSpec](#forgespec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `schedule` _string_ | schedule is a cron expression for when to take backups, in UTC unless<br />it starts with CRON_TZ=<zone>, e.g. "0 3 * * *". Empty means backups<br />are only taken when you create a Backup. |  | Optional: \{\} <br /> |
+| `keep` _integer_ | keep is how many scheduled backups to keep, counting completed ones:<br />older scheduled Backups, and their files, are deleted. Backups you<br />create yourself aren't counted or deleted. | 7 | Minimum: 1 <br />Optional: \{\} <br /> |
+| `suspend` _boolean_ | suspend stops scheduling backups, leaving existing ones in place. |  | Optional: \{\} <br /> |
+
+
+#### GiteaBackupStatus
+
+
+
+GiteaBackupStatus reports a Gitea's backups.
+
+
+
+_Appears in:_
+- [ForgeStatus](#forgestatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `bucket` _string_ | bucket is the bucket backups are written to. |  | Optional: \{\} <br /> |
+| `lastScheduleTime` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | lastScheduleTime is when the schedule last created a Backup. |  | Optional: \{\} <br /> |
+| `lastSuccessfulBackup` _string_ | lastSuccessfulBackup is the most recent Backup that completed. |  | Optional: \{\} <br /> |
+| `lastSuccessfulTime` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | lastSuccessfulTime is when it completed. |  | Optional: \{\} <br /> |
+
+
+#### GiteaConnection
+
+
+
+GiteaConnection is how the operator reaches a forge it doesn't deploy.
+Its Secrets are in the namespace of the resource that holds it.
+
+
+
+_Appears in:_
+- [InstanceType](#instancetype)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `url` _string_ | url of the forge's web root, such as https://git.example.com, as the<br />operator reaches it. |  | MaxLength: 2048 <br />MinLength: 1 <br />Pattern: `^https?://` <br />Required: \{\} <br /> |
+| `tokenSecretRef` _[SecretKeySelector](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#secretkeyselector-v1-core)_ | tokenSecretRef is the key of a Secret holding an access token of a<br />site administrator, with the write:admin, write:organization,<br />write:repository and write:user scopes (all, to manage everything the<br />operator can). A change applies on the next reconcile, so it can be<br />rotated in place. |  | Required: \{\} <br /> |
+| `caSecretRef` _[SecretKeySelector](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#secretkeyselector-v1-core)_ | caSecretRef is the key of a Secret holding the PEM CA certificates<br />that signed the forge's certificate, when they aren't publicly<br />trusted. |  | Optional: \{\} <br /> |
+
+
+#### GiteaRestoreSpec
+
+
+
+GiteaRestoreSpec names the backup a new Gitea is restored from.
+
+
+
+_Appears in:_
+- [ForgeSpec](#forgespec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `backup` _string_ | backup is a completed Backup in this namespace. Restoring into the<br />same forge (Gitea or Forgejo) at the backup's version or newer is<br />supported; the forge migrates the database when it starts. |  | Optional: \{\} <br /> |
+| `source` _[BackupDestination](#backupdestination)_ | source is where a backup's files are, for restoring when its Backup no<br />longer exists, e.g. into a new cluster: a Backup's<br />status.destination. The path is the Backup's name followed by "/". |  | Optional: \{\} <br /> |
 
 
 #### GiteaStorageSpec
@@ -663,7 +692,7 @@ be applied is reported as a Warning event on the Gitea.
 
 
 _Appears in:_
-- [GiteaSpec](#giteaspec)
+- [ForgeSpec](#forgespec)
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
@@ -684,7 +713,7 @@ forge rebuilds them.
 
 
 _Appears in:_
-- [GiteaSpec](#giteaspec)
+- [ForgeSpec](#forgespec)
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
@@ -702,7 +731,7 @@ _Appears in:_
 
 
 _Appears in:_
-- [GiteaSpec](#giteaspec)
+- [ForgeSpec](#forgespec)
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
@@ -862,7 +891,7 @@ With them enabled:
 
 
 _Appears in:_
-- [GiteaSpec](#giteaspec)
+- [ForgeSpec](#forgespec)
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
@@ -882,7 +911,7 @@ _Appears in:_
 
 
 _Appears in:_
-- [GiteaSpec](#giteaspec)
+- [ForgeSpec](#forgespec)
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
@@ -990,7 +1019,7 @@ which iterating the unbounded resource maps exceeds.
 
 
 _Appears in:_
-- [GiteaSpec](#giteaspec)
+- [ForgeSpec](#forgespec)
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
@@ -1326,7 +1355,7 @@ SMTPSpec configures Gitea's mailer.
 
 
 _Appears in:_
-- [GiteaSpec](#giteaspec)
+- [ForgeSpec](#forgespec)
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
@@ -1349,7 +1378,7 @@ SSHServiceSpec configures the LoadBalancer Service that exposes SSH.
 
 
 _Appears in:_
-- [GiteaSpec](#giteaspec)
+- [ForgeSpec](#forgespec)
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |

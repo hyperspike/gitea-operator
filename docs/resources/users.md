@@ -1,6 +1,6 @@
 # Users and access tokens
 
-A `User` is an account in a `Gitea` instance. Its username is the `User`'s
+A `User` is an account in a `Forge` instance. Its username is the `User`'s
 `metadata.name`.
 
 ```yaml
@@ -97,7 +97,7 @@ Deleting a `User` deletes the account. The forge refuses while the user
 owns repositories, or is the last owner of an org; the operator first
 removes the user from its orgs, and on a refusal keeps the `User` with a
 `DeleteRefused` Warning event until you resolve it (transfer or delete the
-repositories). If the `Gitea` itself is gone, the `User` is released
+repositories). If the `Forge` itself is gone, the `User` is released
 without calling it.
 
 ## Status

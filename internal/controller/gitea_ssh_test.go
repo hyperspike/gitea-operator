@@ -39,20 +39,20 @@ var _ = Describe("Gitea SSH and scheduling", func() {
 	key := types.NamespacedName{Name: name, Namespace: DEFAULT}
 	sshKey := types.NamespacedName{Name: name + "-ssh", Namespace: DEFAULT}
 
-	var r *GiteaReconciler
-	var gitea *hyperspikeiov1.Gitea
+	var r *ForgeReconciler
+	var gitea *hyperspikeiov1.Forge
 
 	// update applies fn to the live Gitea and refreshes the local copy.
-	update := func(fn func(*hyperspikeiov1.Gitea)) {
+	update := func(fn func(*hyperspikeiov1.Forge)) {
 		Expect(k8sClient.Get(ctx, key, gitea)).To(Succeed())
 		fn(gitea)
 		Expect(k8sClient.Update(ctx, gitea)).To(Succeed())
 	}
 
 	BeforeEach(func() {
-		r = &GiteaReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(20)}
+		r = &ForgeReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(20)}
 		newGitea(ctx, name)
-		gitea = &hyperspikeiov1.Gitea{}
+		gitea = &hyperspikeiov1.Forge{}
 		Expect(k8sClient.Get(ctx, key, gitea)).To(Succeed())
 	})
 
@@ -61,7 +61,7 @@ var _ = Describe("Gitea SSH and scheduling", func() {
 		cleanup(ctx, &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT}})
 		cleanup(ctx, &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT}})
 		cleanup(ctx, &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT}})
-		cleanup(ctx, &hyperspikeiov1.Gitea{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT}})
+		cleanup(ctx, &hyperspikeiov1.Forge{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT}})
 	})
 
 	Describe("in-cluster Service", func() {
@@ -111,7 +111,7 @@ var _ = Describe("Gitea SSH and scheduling", func() {
 
 		It("is created from spec.sshService", func() {
 			class := "example.com/lb"
-			update(func(g *hyperspikeiov1.Gitea) {
+			update(func(g *hyperspikeiov1.Forge) {
 				g.Spec.ExternalSSH = true
 				g.Spec.SSHService = &hyperspikeiov1.SSHServiceSpec{
 					Annotations:              map[string]string{"metallb.universe.tf/loadBalancerIPs": "203.0.113.10"},
@@ -135,7 +135,7 @@ var _ = Describe("Gitea SSH and scheduling", func() {
 		})
 
 		It("is updated in place, keeping its node port and others' annotations", func() {
-			update(func(g *hyperspikeiov1.Gitea) {
+			update(func(g *hyperspikeiov1.Forge) {
 				g.Spec.ExternalSSH = true
 				g.Spec.SSHService = &hyperspikeiov1.SSHServiceSpec{Annotations: map[string]string{"a": "1", "b": "2"}}
 			})
@@ -145,7 +145,7 @@ var _ = Describe("Gitea SSH and scheduling", func() {
 			svc.Annotations["cloud.example.com/added-by-controller"] = "x"
 			Expect(k8sClient.Update(ctx, svc)).To(Succeed())
 
-			update(func(g *hyperspikeiov1.Gitea) {
+			update(func(g *hyperspikeiov1.Forge) {
 				g.Spec.SSHService.Annotations = map[string]string{"a": "changed"}
 				g.Spec.SSHService.ExternalTrafficPolicy = corev1.ServiceExternalTrafficPolicyLocal
 			})
@@ -164,11 +164,11 @@ var _ = Describe("Gitea SSH and scheduling", func() {
 		})
 
 		It("is removed when externalSSH is turned off", func() {
-			update(func(g *hyperspikeiov1.Gitea) { g.Spec.ExternalSSH = true })
+			update(func(g *hyperspikeiov1.Forge) { g.Spec.ExternalSSH = true })
 			Expect(r.upsertSSHService(ctx, gitea)).To(Succeed())
 			getSSH()
 
-			update(func(g *hyperspikeiov1.Gitea) { g.Spec.ExternalSSH = false })
+			update(func(g *hyperspikeiov1.Forge) { g.Spec.ExternalSSH = false })
 			Expect(r.upsertSSHService(ctx, gitea)).To(Succeed())
 			Expect(apierrors.IsNotFound(k8sClient.Get(ctx, sshKey, &corev1.Service{}))).To(BeTrue())
 		})
@@ -208,7 +208,7 @@ var _ = Describe("Gitea SSH and scheduling", func() {
 		}
 
 		It("adds spec.serviceAccountAnnotations and keeps the operator's", func() {
-			update(func(g *hyperspikeiov1.Gitea) {
+			update(func(g *hyperspikeiov1.Forge) {
 				g.Spec.ServiceAccountAnnotations = map[string]string{
 					"iam.gke.io/gcp-service-account": "gitea@example.iam.gserviceaccount.com",
 					objectRoleAnnotation:             "arn:aws:iam::123456789012:role/mine",
@@ -222,7 +222,7 @@ var _ = Describe("Gitea SSH and scheduling", func() {
 			// The operator's own annotations, set by object storage, stay.
 			sa.Annotations[objectRoleAnnotation] = "arn:aws:iam::123456789012:role/operator"
 			Expect(k8sClient.Update(ctx, sa)).To(Succeed())
-			update(func(g *hyperspikeiov1.Gitea) {
+			update(func(g *hyperspikeiov1.Forge) {
 				g.Spec.ServiceAccountAnnotations = map[string]string{"azure.workload.identity/client-id": "abc"}
 			})
 			Expect(r.upsertGiteaSa(ctx, gitea)).To(Succeed())
@@ -256,7 +256,7 @@ var _ = Describe("Gitea SSH and scheduling", func() {
 
 		It("applies node selector, tolerations and affinity to an existing StatefulSet", func() {
 			Expect(r.upsertGiteaSts(ctx, gitea, "")).To(Succeed())
-			update(func(g *hyperspikeiov1.Gitea) {
+			update(func(g *hyperspikeiov1.Forge) {
 				g.Spec.NodeSelector = map[string]string{"node.example.com/public-ip": "true"}
 				g.Spec.Tolerations = []corev1.Toleration{{Key: "edge", Operator: corev1.TolerationOpExists, Effect: corev1.TaintEffectNoSchedule}}
 				g.Spec.Affinity = &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{
@@ -288,7 +288,7 @@ var _ = Describe("Gitea SSH and scheduling", func() {
 				Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("256Mi")},
 			}
 			Expect(r.upsertGiteaSts(ctx, gitea, "abc")).To(Succeed())
-			update(func(g *hyperspikeiov1.Gitea) {
+			update(func(g *hyperspikeiov1.Forge) {
 				g.Spec.Resources = &forge
 				g.Spec.AnvilResources = &anvil
 				g.Spec.PodAnnotations = map[string]string{"example.com/team": "forge", configHashKey: "mine"}
@@ -325,7 +325,7 @@ var _ = Describe("Gitea SSH and scheduling", func() {
 			Expect(r.upsertGiteaSts(ctx, gitea, "abc")).To(Succeed())
 			Expect(live().ResourceVersion).To(Equal(sts.ResourceVersion), "a second reconcile should not roll the pod")
 
-			update(func(g *hyperspikeiov1.Gitea) {
+			update(func(g *hyperspikeiov1.Forge) {
 				g.Spec.Resources = nil
 				g.Spec.PodAnnotations = nil
 				g.Spec.PodLabels = nil
@@ -338,7 +338,7 @@ var _ = Describe("Gitea SSH and scheduling", func() {
 		})
 
 		It("drops spec.podAnnotations under hyperspike.io/", func() {
-			update(func(g *hyperspikeiov1.Gitea) {
+			update(func(g *hyperspikeiov1.Forge) {
 				g.Spec.PodAnnotations = map[string]string{"example.com/team": "ops", configHashKey: "mine", "hyperspike.io/other": "x"}
 			})
 			Expect(r.upsertGiteaSts(ctx, gitea, "")).To(Succeed())
@@ -349,17 +349,17 @@ var _ = Describe("Gitea SSH and scheduling", func() {
 		})
 
 		It("clears settings removed from the spec", func() {
-			update(func(g *hyperspikeiov1.Gitea) { g.Spec.NodeSelector = map[string]string{"a": "b"} })
+			update(func(g *hyperspikeiov1.Forge) { g.Spec.NodeSelector = map[string]string{"a": "b"} })
 			Expect(r.upsertGiteaSts(ctx, gitea, "")).To(Succeed())
 
-			update(func(g *hyperspikeiov1.Gitea) { g.Spec.NodeSelector = nil })
+			update(func(g *hyperspikeiov1.Forge) { g.Spec.NodeSelector = nil })
 			Expect(r.upsertGiteaSts(ctx, gitea, "")).To(Succeed())
 			Expect(live().Spec.Template.Spec.NodeSelector).To(BeEmpty())
 		})
 
 		It("rolls out a new image", func() {
 			Expect(r.upsertGiteaSts(ctx, gitea, "")).To(Succeed())
-			update(func(g *hyperspikeiov1.Gitea) { g.Spec.Image = "gitea/gitea:1.27.0" })
+			update(func(g *hyperspikeiov1.Forge) { g.Spec.Image = "gitea/gitea:1.27.0" })
 			Expect(r.upsertGiteaSts(ctx, gitea, "")).To(Succeed())
 			Expect(live().Spec.Template.Spec.Containers[0].Image).To(Equal("gitea/gitea:1.27.0"))
 		})

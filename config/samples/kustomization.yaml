@@ -1,6 +1,6 @@
 ## Append samples of your project ##
 resources:
-- v1_gitea.yaml
+- v1_forge.yaml
 - org.yaml
 - repo.yaml
 - user.yaml

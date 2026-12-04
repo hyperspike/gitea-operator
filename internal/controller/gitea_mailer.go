@@ -104,7 +104,7 @@ func configValue(what, v string) error {
 	return nil
 }
 
-func (r *GiteaReconciler) secretValue(ctx context.Context, ns string, ref *corev1.SecretKeySelector) (string, error) {
+func (r *ForgeReconciler) secretValue(ctx context.Context, ns string, ref *corev1.SecretKeySelector) (string, error) {
 	secret := &corev1.Secret{}
 	if err := r.Get(ctx, types.NamespacedName{Name: ref.Name, Namespace: ns}, secret); err != nil {
 		if apierrors.IsNotFound(err) {
@@ -124,7 +124,7 @@ func (r *GiteaReconciler) secretValue(ctx context.Context, ns string, ref *corev
 // used, it returns no sections, so Gitea runs without mail rather than not at
 // all; the referenced Secrets are watched, so fixing them reconciles the
 // Gitea again. Other errors are returned.
-func (r *GiteaReconciler) mailerConfig(ctx context.Context, gitea *hyperv1.Gitea) (sections map[string]string, err error) {
+func (r *ForgeReconciler) mailerConfig(ctx context.Context, gitea *hyperv1.Forge) (sections map[string]string, err error) {
 	spec := gitea.Spec.SMTP
 	if spec == nil {
 		meta.RemoveStatusCondition(&gitea.Status.Conditions, conditionMailerReady)

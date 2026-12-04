@@ -44,7 +44,7 @@ make IMG=localhost:5000/controller:$TAG build-installer
 kubectl apply -f dist/install.yaml
 
 # Apply sample Gitea instance
-kubectl apply -f config/samples/v1_gitea.yaml
+kubectl apply -f config/samples/v1_forge.yaml
 ```
 
 ### Code Generation Requirements

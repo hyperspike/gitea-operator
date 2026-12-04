@@ -60,7 +60,7 @@ var (
 	forgeURLs   = map[string]string{}
 )
 
-func registerForgeURL(git *hyperv1.Gitea, url string) {
+func registerForgeURL(git *hyperv1.Forge, url string) {
 	forgeURLsMu.Lock()
 	defer forgeURLsMu.Unlock()
 	forgeURLs[git.Namespace+"/"+git.Name] = url
@@ -91,7 +91,7 @@ var _ = BeforeSuite(func() {
 	Expect(err).NotTo(HaveOccurred())
 
 	original := hclient.ServiceURL
-	hclient.ServiceURL = func(git *hyperv1.Gitea) string {
+	hclient.ServiceURL = func(git *hyperv1.Forge) string {
 		forgeURLsMu.RLock()
 		defer forgeURLsMu.RUnlock()
 		if url, ok := forgeURLs[git.Namespace+"/"+git.Name]; ok {

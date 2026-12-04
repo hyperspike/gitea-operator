@@ -75,7 +75,7 @@ const giteaPageSize = 50
 // +kubebuilder:rbac:groups=hyperspike.io,resources=orgs,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=hyperspike.io,resources=orgs/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=hyperspike.io,resources=orgs/finalizers,verbs=update
-// +kubebuilder:rbac:groups=hyperspike.io,resources=gitea,verbs=get;list;watch
+// +kubebuilder:rbac:groups=hyperspike.io,resources=forges,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch
 
 // Reconcile creates the org in Gitea and keeps it and its teams in line with
@@ -232,7 +232,7 @@ func giteaGone(ctx context.Context, c client.Client, instance hyperv1.InstanceTy
 			&corev1.Secret{})
 		return apierrors.IsNotFound(err)
 	}
-	err := c.Get(ctx, instanceKey(instance, ns), &hyperv1.Gitea{})
+	err := c.Get(ctx, instanceKey(instance, ns), &hyperv1.Forge{})
 	return apierrors.IsNotFound(err)
 }
 
@@ -266,7 +266,7 @@ func orgVisibility(v string) g.VisibleType {
 
 // upsertOrg creates the org in Gitea or brings its settings in line with the
 // spec, reporting which it did.
-func (r *orgSync) upsertOrg(org *hyperv1.Org, gitea *hyperv1.Gitea) (created, updated bool, err error) {
+func (r *orgSync) upsertOrg(org *hyperv1.Org, gitea *hyperv1.Forge) (created, updated bool, err error) {
 	vis := orgVisibility(org.Spec.Visibility)
 	website := org.Spec.Website
 	if website == "" && gitea != nil && gitea.Spec.Ingress.Host != "" {
@@ -646,6 +646,6 @@ func (r *OrgReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		// An Auth's groupTeamMap decides which teams' members are left to
 		// group sync.
 		Watches(&hyperv1.Auth{}, handler.EnqueueRequestsFromMapFunc(r.orgsForAuth)).
-		Watches(&hyperv1.Gitea{}, orgsOnGitea(mgr.GetClient()), readinessChanged).
+		Watches(&hyperv1.Forge{}, orgsOnGitea(mgr.GetClient()), readinessChanged).
 		Complete(r)
 }

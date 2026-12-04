@@ -83,7 +83,7 @@ var _ = Describe("Gitea config", func() {
 	})
 
 	Describe("ownedKey", func() {
-		plain := &hyperspikeiov1.Gitea{}
+		plain := &hyperspikeiov1.Forge{}
 		DescribeTable("owns the operator's settings",
 			func(section, key string) { Expect(ownedKey(plain, section, key)).NotTo(BeEmpty()) },
 			Entry("database", "database", "HOST"),
@@ -111,7 +111,7 @@ var _ = Describe("Gitea config", func() {
 			Entry("per-queue length", "queue.issue_indexer", "LENGTH"),
 		)
 		It("owns the mailer with spec.smtp and metrics with spec.prometheus", func() {
-			g := &hyperspikeiov1.Gitea{Spec: hyperspikeiov1.GiteaSpec{SMTP: &hyperspikeiov1.SMTPSpec{}, Prometheus: true}}
+			g := &hyperspikeiov1.Forge{Spec: hyperspikeiov1.ForgeSpec{SMTP: &hyperspikeiov1.SMTPSpec{}, Prometheus: true}}
 			Expect(ownedKey(g, sectionMailer, keyPasswd)).To(ContainSubstring("spec.smtp"))
 			Expect(ownedKey(g, sectionService, "ENABLE_NOTIFY_MAIL")).To(ContainSubstring("spec.smtp"))
 			Expect(ownedKey(g, sectionService, "DISABLE_REGISTRATION")).To(BeEmpty())
@@ -130,16 +130,16 @@ var _ = Describe("Gitea config", func() {
 
 		BeforeEach(func() { newGitea(ctx, name) })
 		AfterEach(func() {
-			cleanup(ctx, &hyperspikeiov1.Gitea{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT}})
+			cleanup(ctx, &hyperspikeiov1.Forge{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT}})
 		})
 
-		update := func(mutate func(*hyperspikeiov1.GiteaSpec)) error {
-			g := &hyperspikeiov1.Gitea{}
+		update := func(mutate func(*hyperspikeiov1.ForgeSpec)) error {
+			g := &hyperspikeiov1.Forge{}
 			Expect(k8sClient.Get(ctx, key, g)).To(Succeed())
 			mutate(&g.Spec)
 			return k8sClient.Update(ctx, g)
 		}
-		rejected := func(mutate func(*hyperspikeiov1.GiteaSpec)) {
+		rejected := func(mutate func(*hyperspikeiov1.ForgeSpec)) {
 			GinkgoHelper()
 			err := update(mutate)
 			Expect(apierrors.IsInvalid(err)).To(BeTrue(), "want Invalid, got %v", err)
@@ -172,11 +172,11 @@ var _ = Describe("Gitea config", func() {
 		It("rejects every owned setting in config and configFrom", func() {
 			for _, o := range owned() {
 				By("[" + o[0] + "] " + o[1])
-				Expect(ownedKey(&hyperspikeiov1.Gitea{}, strings.ToLower(o[0]), strings.ToUpper(o[1]))).NotTo(BeEmpty())
-				rejected(func(s *hyperspikeiov1.GiteaSpec) {
+				Expect(ownedKey(&hyperspikeiov1.Forge{}, strings.ToLower(o[0]), strings.ToUpper(o[1]))).NotTo(BeEmpty())
+				rejected(func(s *hyperspikeiov1.ForgeSpec) {
 					s.Config = []hyperspikeiov1.ConfigSection{{Section: o[0], Settings: map[string]string{o[1]: "x"}}}
 				})
-				rejected(func(s *hyperspikeiov1.GiteaSpec) {
+				rejected(func(s *hyperspikeiov1.ForgeSpec) {
 					s.ConfigFrom = []hyperspikeiov1.ConfigFromSource{{Section: o[0], Key: o[1], SecretKeyRef: ref}}
 				})
 			}
@@ -184,23 +184,23 @@ var _ = Describe("Gitea config", func() {
 
 		It("rejects the mailer with smtp and metrics ENABLED with prometheus", func() {
 			smtp := &hyperspikeiov1.SMTPSpec{Host: "relay", From: testFrom}
-			rejected(func(s *hyperspikeiov1.GiteaSpec) {
+			rejected(func(s *hyperspikeiov1.ForgeSpec) {
 				s.SMTP = smtp
 				s.Config = []hyperspikeiov1.ConfigSection{{Section: "Mailer", Settings: map[string]string{"FROM": "x"}}}
 			})
-			rejected(func(s *hyperspikeiov1.GiteaSpec) {
+			rejected(func(s *hyperspikeiov1.ForgeSpec) {
 				s.SMTP = smtp
 				s.ConfigFrom = []hyperspikeiov1.ConfigFromSource{{Section: sectionService, Key: "enable_notify_mail", SecretKeyRef: ref}}
 			})
-			rejected(func(s *hyperspikeiov1.GiteaSpec) {
+			rejected(func(s *hyperspikeiov1.ForgeSpec) {
 				s.Prometheus = true
 				s.Config = []hyperspikeiov1.ConfigSection{{Section: Metrics, Settings: map[string]string{"enabled": "false"}}}
 			})
-			rejected(func(s *hyperspikeiov1.GiteaSpec) {
+			rejected(func(s *hyperspikeiov1.ForgeSpec) {
 				s.Prometheus = true
 				s.ConfigFrom = []hyperspikeiov1.ConfigFromSource{{Section: Metrics, Key: iniToken, SecretKeyRef: ref}}
 			})
-			Expect(update(func(s *hyperspikeiov1.GiteaSpec) {
+			Expect(update(func(s *hyperspikeiov1.ForgeSpec) {
 				s.Config = []hyperspikeiov1.ConfigSection{{Section: sectionMailer, Settings: map[string]string{"FROM": "x"}}, {Section: Metrics, Settings: map[string]string{"ENABLED": iniTrue}}, {Section: sectionService, Settings: map[string]string{"DISABLE_REGISTRATION": iniTrue}}, {Section: "DEFAULT", Settings: map[string]string{"APP_NAME": "Forge"}}}
 				s.ConfigFrom = []hyperspikeiov1.ConfigFromSource{{Section: sectionMailer, Key: keyPasswd, SecretKeyRef: ref}}
 			})).To(Succeed())
@@ -216,32 +216,32 @@ var _ = Describe("Gitea config", func() {
 				{Section: "ui", Settings: map[string]string{"_A": "y"}},
 			} {
 				By(c.Section)
-				rejected(func(s *hyperspikeiov1.GiteaSpec) { s.Config = []hyperspikeiov1.ConfigSection{c} })
+				rejected(func(s *hyperspikeiov1.ForgeSpec) { s.Config = []hyperspikeiov1.ConfigSection{c} })
 			}
-			rejected(func(s *hyperspikeiov1.GiteaSpec) {
+			rejected(func(s *hyperspikeiov1.ForgeSpec) {
 				s.ConfigFrom = []hyperspikeiov1.ConfigFromSource{{Section: "security", Key: "INSTALL_0X5F_LOCK", SecretKeyRef: ref}}
 			})
-			rejected(func(s *hyperspikeiov1.GiteaSpec) {
+			rejected(func(s *hyperspikeiov1.ForgeSpec) {
 				s.ConfigFrom = []hyperspikeiov1.ConfigFromSource{{Section: "storage_0x2e_lfs", Key: "PATH", SecretKeyRef: ref}}
 			})
 		})
 
 		It("needs indexer.url exactly when a backend is a service", func() {
-			rejected(func(s *hyperspikeiov1.GiteaSpec) {
+			rejected(func(s *hyperspikeiov1.ForgeSpec) {
 				s.Indexer = &hyperspikeiov1.IndexerSpec{Issues: indexerElastic}
 			})
-			rejected(func(s *hyperspikeiov1.GiteaSpec) {
+			rejected(func(s *hyperspikeiov1.ForgeSpec) {
 				s.Indexer = &hyperspikeiov1.IndexerSpec{Issues: indexerBleve, URL: &ref}
 			})
-			rejected(func(s *hyperspikeiov1.GiteaSpec) {
+			rejected(func(s *hyperspikeiov1.ForgeSpec) {
 				s.Indexer = &hyperspikeiov1.IndexerSpec{Issues: "meilisearch", Code: indexerElastic, URL: &ref}
 			})
-			rejected(func(s *hyperspikeiov1.GiteaSpec) {
+			rejected(func(s *hyperspikeiov1.ForgeSpec) {
 				optional := ref
 				optional.Optional = new(true)
 				s.Indexer = &hyperspikeiov1.IndexerSpec{Issues: indexerElastic, URL: &optional}
 			})
-			Expect(update(func(s *hyperspikeiov1.GiteaSpec) {
+			Expect(update(func(s *hyperspikeiov1.ForgeSpec) {
 				s.Indexer = &hyperspikeiov1.IndexerSpec{Issues: indexerBleve, Code: indexerElastic, URL: &ref}
 			})).To(Succeed())
 		})
@@ -252,14 +252,14 @@ var _ = Describe("Gitea config", func() {
 		const name = "config-test"
 		key := types.NamespacedName{Name: name, Namespace: DEFAULT}
 		var (
-			r        *GiteaReconciler
+			r        *ForgeReconciler
 			recorder *events.FakeRecorder
-			gitea    *hyperspikeiov1.Gitea
+			gitea    *hyperspikeiov1.Forge
 		)
 		ref := func(k string) corev1.SecretKeySelector {
 			return corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: name + "-values"}, Key: k}
 		}
-		withSpec := func(mutate func(*hyperspikeiov1.GiteaSpec)) {
+		withSpec := func(mutate func(*hyperspikeiov1.ForgeSpec)) {
 			status := gitea.Status.DeepCopy()
 			Expect(k8sClient.Get(ctx, key, gitea)).To(Succeed())
 			mutate(&gitea.Spec)
@@ -276,14 +276,14 @@ var _ = Describe("Gitea config", func() {
 
 		BeforeEach(func() {
 			recorder = events.NewFakeRecorder(10)
-			r = &GiteaReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: recorder}
+			r = &ForgeReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: recorder}
 			newGitea(ctx, name)
-			gitea = &hyperspikeiov1.Gitea{}
+			gitea = &hyperspikeiov1.Forge{}
 			Expect(k8sClient.Get(ctx, key, gitea)).To(Succeed())
 		})
 		AfterEach(func() {
 			cleanup(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name + "-values", Namespace: DEFAULT}})
-			cleanup(ctx, &hyperspikeiov1.Gitea{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT}})
+			cleanup(ctx, &hyperspikeiov1.Forge{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT}})
 		})
 
 		It("writes the default indexer and no condition without user config", func() {
@@ -297,7 +297,7 @@ var _ = Describe("Gitea config", func() {
 
 		It("merges config, configFrom and the indexer URL", func() {
 			createSecret(map[string]string{"passwd": "s3cr=t", "url": "http://elastic:pw@es:9200"})
-			withSpec(func(s *hyperspikeiov1.GiteaSpec) {
+			withSpec(func(s *hyperspikeiov1.ForgeSpec) {
 				s.Config = []hyperspikeiov1.ConfigSection{{Section: sectionService, Settings: map[string]string{"disable_registration": iniTrue}}, {Section: sectionIndexer, Settings: map[string]string{"ISSUE_INDEXER_NAME": "forge_issues"}}}
 				s.ConfigFrom = []hyperspikeiov1.ConfigFromSource{{Section: sectionMailer, Key: keyPasswd, SecretKeyRef: ref("passwd")}}
 				url := ref("url")
@@ -318,7 +318,7 @@ var _ = Describe("Gitea config", func() {
 		})
 
 		It("skips an optional configFrom whose secret is missing", func() {
-			withSpec(func(s *hyperspikeiov1.GiteaSpec) {
+			withSpec(func(s *hyperspikeiov1.ForgeSpec) {
 				missing := ref("passwd")
 				missing.Optional = new(true)
 				s.ConfigFrom = []hyperspikeiov1.ConfigFromSource{{Section: sectionMailer, Key: keyPasswd, SecretKeyRef: missing}}
@@ -369,7 +369,7 @@ var _ = Describe("Gitea config", func() {
 
 		DescribeTable("rejects names the forge would decode into others",
 			func(section, key string) {
-				g := &hyperspikeiov1.Gitea{Spec: hyperspikeiov1.GiteaSpec{Config: []hyperspikeiov1.ConfigSection{
+				g := &hyperspikeiov1.Forge{Spec: hyperspikeiov1.ForgeSpec{Config: []hyperspikeiov1.ConfigSection{
 					{Section: section, Settings: map[string]string{key: "x"}},
 				}}}
 				_, err := r.userSettings(ctx, g)
@@ -384,7 +384,7 @@ var _ = Describe("Gitea config", func() {
 		)
 
 		It("holds the config and reports a missing secret", func() {
-			withSpec(func(s *hyperspikeiov1.GiteaSpec) {
+			withSpec(func(s *hyperspikeiov1.ForgeSpec) {
 				s.ConfigFrom = []hyperspikeiov1.ConfigFromSource{{Section: sectionMailer, Key: keyPasswd, SecretKeyRef: ref("passwd")}}
 			})
 			sections := map[string]string{sectionServer: "ROOT_URL=x"}
@@ -401,7 +401,7 @@ var _ = Describe("Gitea config", func() {
 
 		DescribeTable("reports config the CRD lets through but app.ini can't take",
 			func(config []hyperspikeiov1.ConfigSection, want string) {
-				withSpec(func(s *hyperspikeiov1.GiteaSpec) { s.Config = config })
+				withSpec(func(s *hyperspikeiov1.ForgeSpec) { s.Config = config })
 				ok, err := r.userConfig(ctx, gitea, map[string]string{})
 				Expect(err).NotTo(HaveOccurred())
 				Expect(ok).To(BeFalse())

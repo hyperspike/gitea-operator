@@ -30,7 +30,7 @@ Before upgrading:
 
 Pin a specific tag rather than `latest`: the operator checks the version
 in the tag against the oldest it supports (Gitea 1.20, Forgejo 11), and a
-tag without a version can't be checked. A `Gitea` on an older release has
+tag without a version can't be checked. A `Forge` on an older release has
 `ForgeVersionSupported` False with reason `UnsupportedVersion` and a Warning
 event; it still reconciles, but anvil may fail to create the administrator.
 
@@ -45,9 +45,74 @@ CRDs as it starts, and every forge pod rolls once onto the new release's
 anvil sidecar. Resources keep reconciling across the upgrade; nothing in
 your specs needs to change unless the release notes say so.
 
-`status.ready` (`Gitea`) and `status.provisioned`
+`status.ready` (`Forge`) and `status.provisioned`
 (other kinds) are deprecated in favour of the `Ready` condition; move any
 scripts or health checks that read them.
+
+## Moving from `Gitea` to `Forge`
+
+The kind that deploys a forge is `Forge`. Its spec and status are the
+same as `Gitea`'s, which is deprecated and will be removed in a later
+release; every request against a `Gitea` prints a warning saying so.
+Kubernetes can't rename a kind in place, so the operator moves each
+`Gitea` onto a `Forge` of the same name:
+
+1. It creates the `Forge` from the `Gitea`'s spec. The `Gitea`'s labels
+   and annotations aren't copied, because Argo CD and other GitOps tools
+   track what they manage by them and would prune a `Forge` carrying them.
+2. It moves everything the `Gitea` owns (the StatefulSet, Services,
+   Secrets, Postgres and Valkey clusters, certificates, routes and the
+   rest) to the `Forge`. Nothing is recreated and the pod doesn't restart.
+3. It records the `Gitea`'s UID on the `Forge` in the
+   `hyperspike.io/gitea-uid` annotation, since the backup bucket's name
+   ends in it, and the object storage prefix in
+   `hyperspike.io/object-name-prefix`. Don't remove either. The `Forge`
+   also takes over the finalizer that deletes the object storage, so
+   deleting the `Gitea` can't delete a bucket. Until this is done, the
+   `Forge` reports `Ready` False with reason `Migrating`.
+
+While the `Gitea` exists, the operator copies its spec to the `Forge` and
+copies the `Forge`'s status back, so anything that waits on the
+`Gitea`'s `Ready` condition keeps working. The `Gitea` gets a `Migrated`
+condition:
+
+```sh
+kubectl get gitea -A     # MIGRATED shows Mirrored, then ForgeManagedDirectly
+```
+
+Once anything other than the operator writes the `Forge`'s spec, such as
+`kubectl apply`, `kubectl edit` or Argo CD, the `Forge` is **managed
+directly**: the `Gitea` is no longer read, and `Migrated` has reason
+`ForgeManagedDirectly`. Deleting a `Gitea` deletes its `Forge` too,
+unless the `Forge` is managed directly, so deleting a `Gitea` you haven't
+replaced still removes the instance, as before.
+
+To move your manifests over:
+
+1. Upgrade the operator, and wait until every `Gitea` has `Migrated`
+   True:
+
+   ```sh
+   kubectl wait gitea --all -A --for=condition=Migrated --timeout=10m
+   ```
+
+2. Change `kind: Gitea` to `kind: Forge` in each manifest, apply it, then
+   delete the `Gitea`:
+
+   ```sh
+   kubectl apply -f forge.yaml
+   kubectl delete gitea <name>
+   ```
+
+   With Argo CD or Flux this is a single commit: both apply the `Forge`
+   before they prune the `Gitea`.
+
+Do step 2 in a separate change from step 1. A `Gitea` deleted with
+foreground propagation (Argo CD's default for pruning) before the
+operator has moved its objects takes them with it, as deleting a `Gitea`
+always has. Dependents need no change: `spec.instance` in a `User`,
+`Org`, `Repo`, `Runner`, `Auth`, `Backup` or `Woodpecker` names the
+instance without a kind, and resolves to the `Forge`.
 
 ## Upgrading from gitea-operator
 
@@ -108,8 +173,8 @@ The buckets, IAM users and roles, GCP service accounts, KMS keys (alias
 `alias/gitea-operator/<bucket>` on AWS, key ring `gitea-operator` on GCP),
 Azure storage accounts and backup buckets that gitea-operator created keep
 their `gitea-operator-*` names and tags. Renaming them would mean copying
-every bucket. The operator records which prefix a `Gitea`'s storage uses in
+every bucket. The operator records which prefix a `Forge`'s storage uses in
 its `hyperspike.io/object-name-prefix` annotation: it sets `gitea-operator`
-on a `Gitea` that was provisioned before the rename, and `forge-operator`
+on a `Forge` that was provisioned before the rename, and `forge-operator`
 on a new one. Don't change or remove that annotation, or the operator
 looks for the storage under the other name.

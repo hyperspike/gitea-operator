@@ -59,7 +59,7 @@ All resources are in the `hyperspike.io/v1` API group and are namespaced.
 
 | Kind          | Manages                                                                 |
 |---------------|-------------------------------------------------------------------------|
-| `Gitea`       | A Gitea or Forgejo instance and its database, cache, ingress and TLS     |
+| `Forge`       | A Gitea or Forgejo instance and its database, cache, ingress and TLS     |
 | `User`        | A user account, its admin flag, password, SSH keys and access tokens     |
 | `Org`         | An organization and its teams, members, webhooks and Actions settings    |
 | `Repo`        | A repository owned by a `User` or `Org`, and its settings (see below)    |
@@ -70,13 +70,13 @@ All resources are in the `hyperspike.io/v1` API group and are namespaced.
 
 Samples for each live in [`config/samples`](config/samples). The
 [API reference](docs/reference/api.md) lists every field, as does
-`kubectl explain gitea.spec` (or any other kind) on a cluster.
+`kubectl explain forge.spec` (or any other kind) on a cluster.
 
 ### A minimal instance
 
 ```yaml
 apiVersion: hyperspike.io/v1
-kind: Gitea
+kind: Forge
 metadata:
   name: gitea
 spec:
@@ -116,7 +116,7 @@ to move an existing install.
 The [documentation](docs/README.md) has guides for each feature:
 
 - [How it works](docs/architecture.md): the operator, the anvil sidecar and
-  what a `Gitea` creates
+  what a `Forge` creates
 - Running an instance: [exposing it](docs/gitea/exposing.md),
   [database and cache](docs/gitea/database.md),
   [forge settings](docs/gitea/configuration.md),

@@ -157,7 +157,7 @@ func latestEnvTestBinaryDir() string {
 // newGitea creates a Gitea instance. Its Status.Ready stays false, which is
 // what dependent resources see while Gitea is still provisioning.
 func newGitea(ctx context.Context, name string) {
-	g := &hyperspikeiov1.Gitea{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT}}
+	g := &hyperspikeiov1.Forge{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT}}
 	Expect(k8sClient.Create(ctx, g)).To(Succeed())
 }
 

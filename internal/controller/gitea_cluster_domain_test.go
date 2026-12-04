@@ -51,11 +51,11 @@ var _ = Describe("cluster domain", func() {
 		const name = "cluster-domain-test"
 		key := types.NamespacedName{Name: name, Namespace: DEFAULT}
 		var (
-			gitea       *hyperspikeiov1.Gitea
+			gitea       *hyperspikeiov1.Forge
 			failingList client.Client
 		)
-		reconciler := func(c client.Client) *GiteaReconciler {
-			return &GiteaReconciler{Client: c, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(10)}
+		reconciler := func(c client.Client) *ForgeReconciler {
+			return &ForgeReconciler{Client: c, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(10)}
 		}
 
 		BeforeEach(func() {
@@ -67,11 +67,11 @@ var _ = Describe("cluster domain", func() {
 				},
 			})
 			newGitea(ctx, name)
-			gitea = &hyperspikeiov1.Gitea{}
+			gitea = &hyperspikeiov1.Forge{}
 			Expect(k8sClient.Get(ctx, key, gitea)).To(Succeed())
 		})
 		AfterEach(func() {
-			cleanup(ctx, &hyperspikeiov1.Gitea{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT}})
+			cleanup(ctx, &hyperspikeiov1.Forge{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT}})
 		})
 
 		It("uses spec.clusterDomain when set", func() {
@@ -90,7 +90,7 @@ var _ = Describe("cluster domain", func() {
 			before := gitea.ResourceVersion
 			Expect(reconciler(k8sClient).clusterDomain(ctx, gitea)).NotTo(BeEmpty())
 			Expect(gitea.Spec.ClusterDomain).To(BeEmpty())
-			live := &hyperspikeiov1.Gitea{}
+			live := &hyperspikeiov1.Forge{}
 			Expect(k8sClient.Get(ctx, key, live)).To(Succeed())
 			Expect(live.ResourceVersion).To(Equal(before))
 			Expect(live.Spec.ClusterDomain).To(BeEmpty())

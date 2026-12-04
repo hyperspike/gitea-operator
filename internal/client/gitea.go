@@ -26,7 +26,7 @@ import (
 
 type Client struct {
 	*gitea.Client
-	Instance   *hyperv1.Gitea
+	Instance   *hyperv1.Forge
 	httpClient *http.Client
 	CA         []byte
 	token      string
@@ -36,7 +36,7 @@ type Client struct {
 // ServiceURL returns the base URL the operator reaches a Gitea instance at:
 // its in-cluster Service. It is a variable so integration tests can point the
 // controllers at a forge running outside a cluster.
-var ServiceURL = func(git *hyperv1.Gitea) string {
+var ServiceURL = func(git *hyperv1.Forge) string {
 	scheme := "http://"
 	if git.Spec.TLS {
 		scheme = "https://"
@@ -44,7 +44,7 @@ var ServiceURL = func(git *hyperv1.Gitea) string {
 	return scheme + git.Name + "." + git.Namespace + ".svc"
 }
 
-func BuildFromOrg(ctx context.Context, r rclient.Client, instance *hyperv1.OrgRef, ns string) (*Client, *hyperv1.Gitea, *hyperv1.Org, error) {
+func BuildFromOrg(ctx context.Context, r rclient.Client, instance *hyperv1.OrgRef, ns string) (*Client, *hyperv1.Forge, *hyperv1.Org, error) {
 	logger := log.FromContext(ctx)
 	if instance == nil {
 		return nil, nil, nil, errors.New("an org reference is required")
@@ -69,7 +69,7 @@ func BuildFromOrg(ctx context.Context, r rclient.Client, instance *hyperv1.OrgRe
 // Build returns a client for instance, with the Gitea resource it refers
 // to. For a connection there is no Gitea resource, so it is nil. A nil
 // client and error mean an operator-managed Gitea isn't ready yet.
-func Build(ctx context.Context, r rclient.Client, instance *hyperv1.InstanceType, ns string) (*Client, *hyperv1.Gitea, error) {
+func Build(ctx context.Context, r rclient.Client, instance *hyperv1.InstanceType, ns string) (*Client, *hyperv1.Forge, error) {
 	logger := log.FromContext(ctx)
 
 	if instance.Connection != nil {
@@ -86,7 +86,7 @@ func Build(ctx context.Context, r rclient.Client, instance *hyperv1.InstanceType
 	if namespace == "" {
 		namespace = ns
 	}
-	git := &hyperv1.Gitea{}
+	git := &hyperv1.Forge{}
 	if err := r.Get(ctx, types.NamespacedName{Name: name, Namespace: namespace}, git); err != nil {
 		logger.Error(err, "failed to get gitea instance "+name+" in namespace "+namespace)
 		return nil, nil, err
@@ -230,7 +230,7 @@ func httpClient(ctx context.Context, CA []byte) *http.Client {
 // certificate is ready. A Certificate or Secret that doesn't exist yet, or a
 // Certificate that isn't Ready, isn't an error: the Gitea controller creates
 // the Certificate, and cert-manager issues it, after the Gitea exists.
-func getCACertificate(ctx context.Context, r rclient.Client, instance *hyperv1.Gitea) ([]byte, bool, error) {
+func getCACertificate(ctx context.Context, r rclient.Client, instance *hyperv1.Forge) ([]byte, bool, error) {
 	cert := &certv1.Certificate{}
 	if err := r.Get(ctx, types.NamespacedName{Namespace: instance.Namespace, Name: instance.Name}, cert); err != nil {
 		return nil, false, rclient.IgnoreNotFound(err)

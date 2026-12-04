@@ -45,6 +45,7 @@ import (
 	"k8s.io/client-go/tools/events"
 	"k8s.io/utils/clock"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -106,8 +107,8 @@ const (
 	_CERTS          = "/certs"
 )
 
-// GiteaReconciler reconciles a Gitea object
-type GiteaReconciler struct {
+// ForgeReconciler reconciles a Gitea object
+type ForgeReconciler struct {
 	client.Client
 	Recorder events.EventRecorder
 	Scheme   *runtime.Scheme
@@ -148,7 +149,7 @@ type GiteaReconciler struct {
 // requeues the Gitea, and a short poll otherwise. Owns only maps objects
 // whose controller is the Gitea; one the operator didn't create, such as a
 // restored or pre-created cluster, has no such reference.
-func (r *GiteaReconciler) pollUnlessWatched(kind string, controlled bool) ctrl.Result {
+func (r *ForgeReconciler) pollUnlessWatched(kind string, controlled bool) ctrl.Result {
 	if r.watched[kind] && controlled {
 		return ctrl.Result{}
 	}
@@ -162,10 +163,10 @@ const (
 	kindValkey  = "valkey"
 )
 
-// +kubebuilder:rbac:groups=hyperspike.io,resources=gitea,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=hyperspike.io,resources=forges,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=hyperspike.io,resources=valkeys,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=hyperspike.io,resources=gitea/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=hyperspike.io,resources=gitea/finalizers,verbs=update
+// +kubebuilder:rbac:groups=hyperspike.io,resources=forges/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=hyperspike.io,resources=forges/finalizers,verbs=update
 // +kubebuilder:rbac:groups=cert-manager.io,resources=clusterissuers;issuers,verbs=get;list;watch
 // +kubebuilder:rbac:groups=cert-manager.io,resources=certificates,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=serviceaccounts;secrets;services,verbs=create;delete;get;list;watch;update;patch
@@ -188,10 +189,10 @@ const (
 // built in memory as the reconcile goes and written once, at the end, so
 // every reconcile reports the instance as it found it, including errors part
 // way through.
-func (r *GiteaReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+func (r *ForgeReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
 
-	var gitea hyperv1.Gitea
+	var gitea hyperv1.Forge
 	if err := r.Get(ctx, req.NamespacedName, &gitea); err != nil {
 		if errors.IsNotFound(err) {
 			return ctrl.Result{}, nil
@@ -206,6 +207,18 @@ func (r *GiteaReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		return ctrl.Result{}, r.finalizeGitea(ctx, &gitea)
 	}
 	before := gitea.Status.DeepCopy()
+	// A Forge made from a Gitea waits until the Gitea's objects are moved to
+	// it; until then they are the Gitea's, and the Forge would fail to take
+	// them. The Gitea is watched, so its migrating requeues the Forge.
+	migrating, err := r.migratingFromGitea(ctx, &gitea)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if migrating {
+		markReady(&gitea, false, reasonMigrating,
+			fmt.Sprintf("waiting for the objects of Gitea %s to move to this Forge", gitea.Name))
+		return ctrl.Result{}, r.writeGiteaStatus(ctx, &gitea, before)
+	}
 	res, err := r.reconcileGitea(ctx, &gitea)
 	if serr := r.writeGiteaStatus(ctx, &gitea, before); serr != nil {
 		if err != nil {
@@ -223,7 +236,7 @@ func (r *GiteaReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 }
 
 //nolint:unparam,gocyclo
-func (r *GiteaReconciler) reconcileGitea(ctx context.Context, gitea *hyperv1.Gitea) (ctrl.Result, error) {
+func (r *ForgeReconciler) reconcileGitea(ctx context.Context, gitea *hyperv1.Forge) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
 	r.markForgeVersion(gitea)
 	gitea.Status.Host = statusHost(gitea)
@@ -490,7 +503,7 @@ func labels(name string) map[string]string {
 }
 
 // upsertCNPG - Create or update a CNPG cluster {{{
-func (r *GiteaReconciler) upsertCNPG(ctx context.Context, gitea *hyperv1.Gitea) error {
+func (r *ForgeReconciler) upsertCNPG(ctx context.Context, gitea *hyperv1.Forge) error {
 	logger := log.FromContext(ctx)
 	l := labels(gitea.Name)
 	l["app.kubernetes.io/component"] = DATABASE
@@ -558,7 +571,7 @@ func (r *GiteaReconciler) upsertCNPG(ctx context.Context, gitea *hyperv1.Gitea) 
 // }}}
 
 // upsertPG - Create or update a postgres cluster {{{
-func (r *GiteaReconciler) upsertPG(ctx context.Context, gitea *hyperv1.Gitea) error {
+func (r *ForgeReconciler) upsertPG(ctx context.Context, gitea *hyperv1.Forge) error {
 	logger := log.FromContext(ctx)
 	if err := r.upsertPostgresPodBinding(ctx, gitea); err != nil {
 		return err
@@ -687,7 +700,7 @@ func (r *GiteaReconciler) upsertPG(ctx context.Context, gitea *hyperv1.Gitea) er
 // pgRunning - check the postgres CR for state {{{
 // pgRunning reports whether the Gitea's Postgres cluster is up, and whether
 // the Gitea controls it.
-func (r *GiteaReconciler) pgRunning(ctx context.Context, gitea *hyperv1.Gitea) (up, controlled bool, err error) {
+func (r *ForgeReconciler) pgRunning(ctx context.Context, gitea *hyperv1.Forge) (up, controlled bool, err error) {
 	if gitea.Spec.Postgres.Provider == Cnpg {
 		cnpg := &cnpgv1.Cluster{}
 		if err := r.Get(ctx, types.NamespacedName{Name: gitea.Name + "-db", Namespace: gitea.Namespace}, cnpg); err != nil {
@@ -705,7 +718,7 @@ func (r *GiteaReconciler) pgRunning(ctx context.Context, gitea *hyperv1.Gitea) (
 // }}}
 
 // upsertValkey - Create or update a valkey cluster {{{
-func (r *GiteaReconciler) upsertValkey(ctx context.Context, gitea *hyperv1.Gitea) error {
+func (r *ForgeReconciler) upsertValkey(ctx context.Context, gitea *hyperv1.Forge) error {
 	logger := log.FromContext(ctx)
 	l := labels(gitea.Name)
 	l["app.kubernetes.io/component"] = "cache"
@@ -749,7 +762,7 @@ func (r *GiteaReconciler) upsertValkey(ctx context.Context, gitea *hyperv1.Gitea
 // queues back to memory and the database, rolling the pod. A Valkey the
 // Gitea doesn't control is left alone, as is a cluster without the Valkey
 // operator's CRD.
-func (r *GiteaReconciler) deleteValkey(ctx context.Context, gitea *hyperv1.Gitea) error {
+func (r *ForgeReconciler) deleteValkey(ctx context.Context, gitea *hyperv1.Forge) error {
 	vk := &valkeyv1.Valkey{}
 	err := r.Get(ctx, types.NamespacedName{Name: gitea.Name + "-valkey", Namespace: gitea.Namespace}, vk)
 	if errors.IsNotFound(err) || meta.IsNoMatchError(err) {
@@ -774,7 +787,7 @@ func (r *GiteaReconciler) deleteValkey(ctx context.Context, gitea *hyperv1.Gitea
 // valkeyRunning - check the valkey CR for state {{{
 // valkeyRunning reports whether the Gitea's Valkey is ready, and whether the
 // Gitea controls it.
-func (r *GiteaReconciler) valkeyRunning(ctx context.Context, gitea *hyperv1.Gitea) (up, controlled bool, err error) {
+func (r *ForgeReconciler) valkeyRunning(ctx context.Context, gitea *hyperv1.Forge) (up, controlled bool, err error) {
 	vk := &valkeyv1.Valkey{}
 	if err := r.Get(ctx, types.NamespacedName{Name: gitea.Name + "-valkey", Namespace: gitea.Namespace}, vk); err != nil {
 		return false, false, client.IgnoreNotFound(err)
@@ -784,7 +797,7 @@ func (r *GiteaReconciler) valkeyRunning(ctx context.Context, gitea *hyperv1.Gite
 
 // }}}
 
-func serverSvc(gitea *hyperv1.Gitea) string {
+func serverSvc(gitea *hyperv1.Forge) string {
 	hostname := externalHost(gitea)
 	service := `APP_DATA_PATH=/data
 DOMAIN=` + hostname + `
@@ -813,7 +826,7 @@ KEY_FILE=/certs/tls.key`
 	return service
 }
 
-func cacheSvc(gitea *hyperv1.Gitea, password string) string {
+func cacheSvc(gitea *hyperv1.Forge, password string) string {
 	cache := "ADAPTER=memory"
 	if gitea.Spec.Valkey {
 		cache = `ADAPTER=redis
@@ -826,7 +839,7 @@ HOST=rediss+cluster://:` + password + "@" + gitea.Name + "-valkey." + gitea.Name
 	return cache
 }
 
-func storageSvc(gitea *hyperv1.Gitea, access, secret string) string {
+func storageSvc(gitea *hyperv1.Forge, access, secret string) string {
 	storage := `TYPE=local`
 	if objectStorageType(gitea) == Azure {
 		// Gitea's azureblob storage authenticates only with an account key;
@@ -862,7 +875,7 @@ MINIO_BUCKET=` + objectBucketName(gitea)
 	return storage
 }
 
-func sessionSvc(gitea *hyperv1.Gitea, password string) string {
+func sessionSvc(gitea *hyperv1.Forge, password string) string {
 	session := "PROVIDER=db"
 	if gitea.Spec.Valkey {
 		session = `PROVIDER=redis
@@ -875,7 +888,7 @@ PROVIDER_CONFIG=rediss+cluster://:` + password + "@" + gitea.Name + "-valkey." +
 	return session
 }
 
-func queueSvc(gitea *hyperv1.Gitea, password string) string {
+func queueSvc(gitea *hyperv1.Forge, password string) string {
 	queue := "TYPE=level"
 	if gitea.Spec.Valkey {
 		queue = `TYPE=redis
@@ -891,7 +904,7 @@ CONN_STR=rediss+cluster://:` + password + "@" + gitea.Name + "-valkey." + gitea.
 // metricsSvc renders the [metrics] section. Gitea serves /metrics to anyone
 // without a TOKEN, and its HTTP port is the one the Ingress and routes
 // expose, so the endpoint always requires the token.
-func metricsSvc(gitea *hyperv1.Gitea, token string) string {
+func metricsSvc(gitea *hyperv1.Forge, token string) string {
 	metrics := "ENABLED=false"
 	if gitea.Spec.Prometheus {
 		metrics = `ENABLED=true
@@ -904,7 +917,7 @@ TOKEN=` + token
 
 // metricsTokenSecret names the Secret holding the bearer token Prometheus
 // scrapes Gitea's /metrics with.
-func metricsTokenSecret(gitea *hyperv1.Gitea) string {
+func metricsTokenSecret(gitea *hyperv1.Forge) string {
 	return gitea.Name + "-metrics-token"
 }
 
@@ -913,7 +926,7 @@ const metricsTokenKey = "token"
 
 // metricsToken returns the token /metrics requires, creating its Secret the
 // first time. It is "" without spec.prometheus, when metrics are off.
-func (r *GiteaReconciler) metricsToken(ctx context.Context, gitea *hyperv1.Gitea) (string, error) {
+func (r *ForgeReconciler) metricsToken(ctx context.Context, gitea *hyperv1.Forge) (string, error) {
 	if !gitea.Spec.Prometheus {
 		return "", nil
 	}
@@ -934,7 +947,7 @@ func (r *GiteaReconciler) metricsToken(ctx context.Context, gitea *hyperv1.Gitea
 	return "", fmt.Errorf("secret %s has no %s", metricsTokenSecret(gitea), metricsTokenKey)
 }
 
-func (r *GiteaReconciler) getValkeyPassword(ctx context.Context, gitea *hyperv1.Gitea) (string, error) {
+func (r *ForgeReconciler) getValkeyPassword(ctx context.Context, gitea *hyperv1.Forge) (string, error) {
 	if !gitea.Spec.Valkey {
 		return "", nil
 	}
@@ -954,7 +967,7 @@ func (r *GiteaReconciler) getValkeyPassword(ctx context.Context, gitea *hyperv1.
 	return string(vk.Data[PASSWORD]), nil
 }
 
-func (r *GiteaReconciler) getCertManagerIp(ctx context.Context) (string, error) {
+func (r *ForgeReconciler) getCertManagerIp(ctx context.Context) (string, error) {
 	logger := log.FromContext(ctx)
 	pods := &corev1.PodList{}
 	l := map[string]string{
@@ -974,7 +987,7 @@ func (r *GiteaReconciler) getCertManagerIp(ctx context.Context) (string, error) 
 // domain from cert-manager's reverse DNS, falling back to $CLUSTER_DOMAIN or
 // cluster.local when that fails. The result is never written to the spec, so
 // GitOps tools don't see the operator changing it.
-func (r *GiteaReconciler) clusterDomain(ctx context.Context, gitea *hyperv1.Gitea) string {
+func (r *ForgeReconciler) clusterDomain(ctx context.Context, gitea *hyperv1.Forge) string {
 	if gitea.Spec.ClusterDomain != "" {
 		return gitea.Spec.ClusterDomain
 	}
@@ -1014,7 +1027,7 @@ func domainFromPTR(name string) (string, bool) {
 	return domain, ok && domain != ""
 }
 
-func (r *GiteaReconciler) getCACertificate(ctx context.Context, gitea *hyperv1.Gitea) ([]byte, error) {
+func (r *ForgeReconciler) getCACertificate(ctx context.Context, gitea *hyperv1.Forge) ([]byte, error) {
 	logger := log.FromContext(ctx)
 
 	cert := &certv1.Certificate{}
@@ -1046,7 +1059,7 @@ func (r *GiteaReconciler) getCACertificate(ctx context.Context, gitea *hyperv1.G
 	return secret.Data["ca.crt"], nil
 }
 
-func (r *GiteaReconciler) upsertCertificate(ctx context.Context, gitea *hyperv1.Gitea) error {
+func (r *ForgeReconciler) upsertCertificate(ctx context.Context, gitea *hyperv1.Forge) error {
 	logger := log.FromContext(ctx)
 
 	logger.Info("upserting certificate")
@@ -1102,7 +1115,7 @@ func (r *GiteaReconciler) upsertCertificate(ctx context.Context, gitea *hyperv1.
 	return nil
 }
 
-func (r *GiteaReconciler) upsertGiteaSa(ctx context.Context, gitea *hyperv1.Gitea) error {
+func (r *ForgeReconciler) upsertGiteaSa(ctx context.Context, gitea *hyperv1.Forge) error {
 	logger := log.FromContext(ctx)
 	sa := &corev1.ServiceAccount{}
 	err := r.Get(ctx, types.NamespacedName{Name: gitea.Name, Namespace: gitea.Namespace}, sa)
@@ -1140,7 +1153,7 @@ func (r *GiteaReconciler) upsertGiteaSa(ctx context.Context, gitea *hyperv1.Gite
 // saAnnotations are the spec.serviceAccountAnnotations the operator puts on
 // Gitea's ServiceAccount: those under hyperspike.io/ are the operator's, as
 // is the IRSA role annotation while object storage binds a role.
-func saAnnotations(gitea *hyperv1.Gitea) map[string]string {
+func saAnnotations(gitea *hyperv1.Forge) map[string]string {
 	want := map[string]string{}
 	for k, v := range gitea.Spec.ServiceAccountAnnotations {
 		if strings.HasPrefix(k, operatorAnnotationPrefix) {
@@ -1160,11 +1173,11 @@ func saAnnotations(gitea *hyperv1.Gitea) map[string]string {
 // Backups, reports status, and deletes its own pod to restart Gitea after
 // changing a login source's provider settings.
 // giteaPodName is the name of the Gitea StatefulSet's only pod.
-func giteaPodName(gitea *hyperv1.Gitea) string {
+func giteaPodName(gitea *hyperv1.Forge) string {
 	return statefulSetPodName(gitea.Name, 0)
 }
 
-func giteaRoleRules(gitea *hyperv1.Gitea) []rbacv1.PolicyRule {
+func giteaRoleRules(gitea *hyperv1.Forge) []rbacv1.PolicyRule {
 	return []rbacv1.PolicyRule{
 		{
 			APIGroups:     []string{""},
@@ -1202,7 +1215,7 @@ func giteaRoleRules(gitea *hyperv1.Gitea) []rbacv1.PolicyRule {
 	}
 }
 
-func (r *GiteaReconciler) upsertGiteaRole(ctx context.Context, gitea *hyperv1.Gitea) error {
+func (r *ForgeReconciler) upsertGiteaRole(ctx context.Context, gitea *hyperv1.Forge) error {
 	logger := log.FromContext(ctx)
 	role := &rbacv1.Role{}
 	err := r.Get(ctx, types.NamespacedName{Name: gitea.Name, Namespace: gitea.Namespace}, role)
@@ -1242,7 +1255,7 @@ func (r *GiteaReconciler) upsertGiteaRole(ctx context.Context, gitea *hyperv1.Gi
 	return nil
 }
 
-func (r *GiteaReconciler) upsertGiteaRoleBinding(ctx context.Context, gitea *hyperv1.Gitea) error {
+func (r *ForgeReconciler) upsertGiteaRoleBinding(ctx context.Context, gitea *hyperv1.Forge) error {
 	logger := log.FromContext(ctx)
 	rb := &rbacv1.RoleBinding{
 		ObjectMeta: metav1.ObjectMeta{
@@ -1280,7 +1293,7 @@ func (r *GiteaReconciler) upsertGiteaRoleBinding(ctx context.Context, gitea *hyp
 	return nil
 }
 
-func (r *GiteaReconciler) upsertServiceMonitor(ctx context.Context, gitea *hyperv1.Gitea) error {
+func (r *ForgeReconciler) upsertServiceMonitor(ctx context.Context, gitea *hyperv1.Forge) error {
 	logger := log.FromContext(ctx)
 
 	labelSelector := labels(gitea.Name)
@@ -1361,7 +1374,7 @@ func (r *GiteaReconciler) upsertServiceMonitor(ctx context.Context, gitea *hyper
 	return nil
 }
 
-func (r *GiteaReconciler) upsertMetricsService(ctx context.Context, gitea *hyperv1.Gitea) error {
+func (r *ForgeReconciler) upsertMetricsService(ctx context.Context, gitea *hyperv1.Forge) error {
 	logger := log.FromContext(ctx)
 
 	l := labels(gitea.Name)
@@ -1405,7 +1418,7 @@ func (r *GiteaReconciler) upsertMetricsService(ctx context.Context, gitea *hyper
 	return nil
 }
 
-func (r *GiteaReconciler) upsertServiceMonitorPG(ctx context.Context, gitea *hyperv1.Gitea) error {
+func (r *ForgeReconciler) upsertServiceMonitorPG(ctx context.Context, gitea *hyperv1.Forge) error {
 	logger := log.FromContext(ctx)
 
 	labelSelector := map[string]string{}
@@ -1450,7 +1463,7 @@ func (r *GiteaReconciler) upsertServiceMonitorPG(ctx context.Context, gitea *hyp
 	return nil
 }
 
-func (r *GiteaReconciler) upsertMetricsServicePG(ctx context.Context, gitea *hyperv1.Gitea) error {
+func (r *ForgeReconciler) upsertMetricsServicePG(ctx context.Context, gitea *hyperv1.Forge) error {
 	logger := log.FromContext(ctx)
 
 	l := labels(gitea.Name)
@@ -1515,7 +1528,7 @@ func (r *GiteaReconciler) upsertMetricsServicePG(ctx context.Context, gitea *hyp
 
 // objectStorageRegion returns the object storage region: the spec's, or for
 // GCS "auto", and for S3 AWS_REGION or else us-east-1.
-func objectStorageRegion(gitea *hyperv1.Gitea) string {
+func objectStorageRegion(gitea *hyperv1.Forge) string {
 	region := gitea.Spec.ObjectStorage.Region
 	if region != "" {
 		return region
@@ -1535,7 +1548,7 @@ func objectStorageRegion(gitea *hyperv1.Gitea) string {
 // objectStorageOpts returns the options the object storage client is built
 // with, so provisioning and cleanup reach the same place: the region also
 // decides where the bucket's key lives.
-func objectStorageOpts(gitea *hyperv1.Gitea) *hclient.ObjectOpts {
+func objectStorageOpts(gitea *hyperv1.Forge) *hclient.ObjectOpts {
 	endpoint := gitea.Spec.ObjectStorage.Endpoint
 	if endpoint == "" && gitea.Spec.ObjectStorage.Type == GCS {
 		endpoint = "storage.googleapis.com"
@@ -1555,29 +1568,39 @@ func objectStorageOpts(gitea *hyperv1.Gitea) *hclient.ObjectOpts {
 // finalizer, so it is retried, and is reported as an event. Without
 // spec.objectStorage there is nothing to say which provider holds the
 // bucket, so the finalizer is released with a warning.
-func (r *GiteaReconciler) finalizeGitea(ctx context.Context, gitea *hyperv1.Gitea) error {
+func (r *ForgeReconciler) finalizeGitea(ctx context.Context, gitea *hyperv1.Forge) error {
 	if !controllerutil.ContainsFinalizer(gitea, objectFinalizer) {
 		return nil
 	}
-	if gitea.Spec.ObjectStorage != nil {
-		if err := r.deleteObject(ctx, gitea); err != nil {
-			r.Recorder.Eventf(gitea, nil, corev1.EventTypeWarning, "ObjectStorageCleanupFailed", "Delete",
-				"Failed to delete the object storage bucket or user: %v", err)
-			return err
-		}
-	} else {
-		r.Recorder.Eventf(gitea, nil, corev1.EventTypeWarning, "ObjectStorageNotCleanedUp", "Delete",
-			"spec.objectStorage was removed, so its bucket and user, if any, were left in place")
+	if err := r.cleanupObjectStorage(ctx, gitea, gitea); err != nil {
+		return err
 	}
 	controllerutil.RemoveFinalizer(gitea, objectFinalizer)
 	return r.Update(ctx, gitea)
+}
+
+// cleanupObjectStorage deletes the object storage user and bucket of forge,
+// reporting the outcome as events on about: the Forge, or the deprecated
+// Gitea being deleted before it moved to one.
+func (r *ForgeReconciler) cleanupObjectStorage(ctx context.Context, forge *hyperv1.Forge, about client.Object) error {
+	if forge.Spec.ObjectStorage == nil {
+		r.Recorder.Eventf(about, nil, corev1.EventTypeWarning, "ObjectStorageNotCleanedUp", "Delete",
+			"spec.objectStorage was removed, so its bucket and user, if any, were left in place")
+		return nil
+	}
+	if err := r.deleteObject(ctx, forge); err != nil {
+		r.Recorder.Eventf(about, nil, corev1.EventTypeWarning, "ObjectStorageCleanupFailed", "Delete",
+			"Failed to delete the object storage bucket or user: %v", err)
+		return err
+	}
+	return nil
 }
 
 // upsertSecret creates the Secret name with strData, or, unless once is set,
 // makes an existing one's data strData. An update patches only the
 // operator's labels, owner reference and data, so labels and annotations
 // other tools add are kept.
-func (r *GiteaReconciler) upsertSecret(ctx context.Context, gitea *hyperv1.Gitea, name string, strData map[string]string, once bool) error {
+func (r *ForgeReconciler) upsertSecret(ctx context.Context, gitea *hyperv1.Forge, name string, strData map[string]string, once bool) error {
 	logger := log.FromContext(ctx)
 	data := map[string][]byte{}
 	for k, v := range strData {
@@ -1681,7 +1704,7 @@ func env(in map[string]string) []corev1.EnvVar {
 	return ret
 }
 
-func image(gitea *hyperv1.Gitea) string {
+func image(gitea *hyperv1.Forge) string {
 	if gitea.Spec.Rootless {
 		return rootlessImage(gitea.Spec.Image)
 	}
@@ -1733,7 +1756,7 @@ func volumes(in map[string]string) []corev1.VolumeMount {
 	return ret
 }
 
-func (r *GiteaReconciler) httpClient(ctx context.Context, gitea *hyperv1.Gitea) (*http.Client, error) {
+func (r *ForgeReconciler) httpClient(ctx context.Context, gitea *hyperv1.Forge) (*http.Client, error) {
 	logger := log.FromContext(ctx)
 	httpClient := http.Client{
 		Timeout: time.Second * 10,
@@ -1762,7 +1785,7 @@ func (r *GiteaReconciler) httpClient(ctx context.Context, gitea *hyperv1.Gitea) 
 
 // apiUp reports why Gitea's HTTP endpoint can't be reached, or nil when it
 // answers.
-func (r *GiteaReconciler) apiUp(ctx context.Context, gitea *hyperv1.Gitea) error {
+func (r *ForgeReconciler) apiUp(ctx context.Context, gitea *hyperv1.Forge) error {
 	httpClient, err := r.httpClient(ctx, gitea)
 	if err != nil {
 		return err
@@ -1784,7 +1807,7 @@ const adminIDKey = "id"
 
 // adminToken fills in the admin Secret's API token and the admin account's
 // user ID, once Gitea's API answers.
-func (r *GiteaReconciler) adminToken(ctx context.Context, gitea *hyperv1.Gitea) error {
+func (r *ForgeReconciler) adminToken(ctx context.Context, gitea *hyperv1.Forge) error {
 	logger := log.FromContext(ctx)
 	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
@@ -1836,7 +1859,7 @@ func (r *GiteaReconciler) adminToken(ctx context.Context, gitea *hyperv1.Gitea) 
 }
 
 // createAdminToken creates the operator's API token and puts it in secret.
-func (r *GiteaReconciler) createAdminToken(ctx context.Context, gitea *hyperv1.Gitea, secret *corev1.Secret,
+func (r *ForgeReconciler) createAdminToken(ctx context.Context, gitea *hyperv1.Forge, secret *corev1.Secret,
 	httpClient *http.Client, base string) error {
 	logger := log.FromContext(ctx)
 	logger.Info("creating admin token", "SecretName", gitea.Name+"-admin")
@@ -1917,7 +1940,7 @@ type tokenResponse struct {
 	Token  string   `json:"sha1"`
 }
 
-func (r *GiteaReconciler) upsertPDB(ctx context.Context, gitea *hyperv1.Gitea) error {
+func (r *ForgeReconciler) upsertPDB(ctx context.Context, gitea *hyperv1.Forge) error {
 	logger := log.FromContext(ctx)
 	pdb := &policyv1.PodDisruptionBudget{
 		ObjectMeta: metav1.ObjectMeta{
@@ -1954,7 +1977,7 @@ func (r *GiteaReconciler) upsertPDB(ctx context.Context, gitea *hyperv1.Gitea) e
 // upsertGiteaSts creates or updates the Gitea StatefulSet. cfgHash, a
 // configHash of the Secrets the pod mounts, is recorded on the pod template so
 // a config change rolls the pod.
-func (r *GiteaReconciler) upsertGiteaSts(ctx context.Context, gitea *hyperv1.Gitea, cfgHash string) error {
+func (r *ForgeReconciler) upsertGiteaSts(ctx context.Context, gitea *hyperv1.Forge, cfgHash string) error {
 	logger := log.FromContext(ctx)
 	disk := giteaSize(gitea)
 	scheme := corev1.URISchemeHTTP
@@ -2366,7 +2389,7 @@ func (r *GiteaReconciler) upsertGiteaSts(ctx context.Context, gitea *hyperv1.Git
 
 // statusHost is the external hostname status.host reports: the Gateway's or
 // the Ingress's host, or "" when neither sets one.
-func statusHost(gitea *hyperv1.Gitea) string {
+func statusHost(gitea *hyperv1.Forge) string {
 	if gitea.Spec.Gateway != nil {
 		return gitea.Spec.Gateway.Host
 	}
@@ -2382,7 +2405,7 @@ const openShiftIngressClass = "openshift-default"
 const routeTerminationAnnotation = "route.openshift.io/termination"
 
 // giteaIngress returns the desired Ingress for the Gitea instance.
-func giteaIngress(gitea *hyperv1.Gitea) *netv1.Ingress {
+func giteaIngress(gitea *hyperv1.Forge) *netv1.Ingress {
 	hostname := gitea.Spec.Ingress.Host
 	if hostname == "" {
 		hostname = "git.example.com"
@@ -2456,7 +2479,7 @@ func giteaIngress(gitea *hyperv1.Gitea) *netv1.Ingress {
 // annotations the operator sets differ. Annotations others add are kept.
 // With spec.gateway the routes replace it, and an Ingress the operator
 // created is deleted.
-func (r *GiteaReconciler) upsertGiteaIngress(ctx context.Context, gitea *hyperv1.Gitea) error {
+func (r *ForgeReconciler) upsertGiteaIngress(ctx context.Context, gitea *hyperv1.Forge) error {
 	logger := log.FromContext(ctx)
 	if gitea.Spec.Gateway != nil {
 		return r.deleteGiteaIngress(ctx, gitea)
@@ -2503,7 +2526,7 @@ func (r *GiteaReconciler) upsertGiteaIngress(ctx context.Context, gitea *hyperv1
 
 // ingressCertName names the Secret the Ingress serves TLS from, and the
 // Certificate spec.ingress.certificate writes it with.
-func ingressCertName(gitea *hyperv1.Gitea) string {
+func ingressCertName(gitea *hyperv1.Forge) string {
 	return gitea.Name + "-ingress-tls"
 }
 
@@ -2511,7 +2534,7 @@ func ingressCertName(gitea *hyperv1.Gitea) string {
 // spec.ingress.certificate, and deletes the one it requested otherwise. A
 // Certificate cert-manager's ingress-shim made from the Ingress's
 // annotations is the Ingress's, not the Gitea's, so it's left alone.
-func (r *GiteaReconciler) reconcileIngressCertificate(ctx context.Context, gitea *hyperv1.Gitea) error {
+func (r *ForgeReconciler) reconcileIngressCertificate(ctx context.Context, gitea *hyperv1.Forge) error {
 	cert := &certv1.Certificate{ObjectMeta: metav1.ObjectMeta{Name: ingressCertName(gitea), Namespace: gitea.Namespace}}
 	c := gitea.Spec.Ingress.Certificate
 	if gitea.Spec.Gateway != nil || c == nil || gitea.Spec.Ingress.ClassName == openShiftIngressClass {
@@ -2532,7 +2555,7 @@ func (r *GiteaReconciler) reconcileIngressCertificate(ctx context.Context, gitea
 }
 
 // deleteGiteaIngress deletes the Ingress the operator created, if any.
-func (r *GiteaReconciler) deleteGiteaIngress(ctx context.Context, gitea *hyperv1.Gitea) error {
+func (r *ForgeReconciler) deleteGiteaIngress(ctx context.Context, gitea *hyperv1.Forge) error {
 	ing := &netv1.Ingress{}
 	err := r.Get(ctx, types.NamespacedName{Name: gitea.Name, Namespace: gitea.Namespace}, ing)
 	if errors.IsNotFound(err) {
@@ -2554,7 +2577,7 @@ func (r *GiteaReconciler) deleteGiteaIngress(ctx context.Context, gitea *hyperv1
 }
 
 // SetupWithManager sets up the controller with the Manager.
-func (r *GiteaReconciler) SetupWithManager(mgr ctrl.Manager) error {
+func (r *ForgeReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	// Watches need the Postgres operators' CRDs. Without either the
 	// operator still runs, so Users, Orgs and the rest keep working, and a
 	// Gitea reports PostgresOperatorMissing until its provider's CRD is
@@ -2583,7 +2606,7 @@ func (r *GiteaReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		r.watched[kindValkey] = true
 		b = b.Owns(&valkeyv1.Valkey{})
 	}
-	b, err := watchSecretRefs(mgr, b, &hyperv1.Gitea{}, &hyperv1.GiteaList{}, giteaSecretRefs)
+	b, err := watchSecretRefs(mgr, b, &hyperv1.Forge{}, &hyperv1.ForgeList{}, giteaSecretRefs)
 	if err != nil {
 		return err
 	}
@@ -2617,6 +2640,7 @@ func (r *GiteaReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&hyperv1.Backup{}, backupsToGitea()).
 		Owns(&netv1.Ingress{}).
 		Owns(&netv1.NetworkPolicy{}).
-		For(&hyperv1.Gitea{}).
+		Watches(&hyperv1.Gitea{}, sameName(), builder.WithPredicates(giteaCreatedOrDeleted)).
+		For(&hyperv1.Forge{}).
 		Complete(r)
 }

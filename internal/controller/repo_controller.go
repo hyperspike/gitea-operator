@@ -265,6 +265,6 @@ func (r *RepoReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		For(&hyperv1.Repo{}).
 		Watches(&hyperv1.User{}, reposForOwner(mgr.GetClient(), listRepos), readinessChanged).
 		Watches(&hyperv1.Org{}, reposForOwner(mgr.GetClient(), listRepos), readinessChanged).
-		Watches(&hyperv1.Gitea{}, reposOnGitea(mgr.GetClient(), listRepos), readinessChanged).
+		Watches(&hyperv1.Forge{}, reposOnGitea(mgr.GetClient(), listRepos), readinessChanged).
 		Complete(r)
 }

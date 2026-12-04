@@ -88,7 +88,7 @@ func (r *BackupReconciler) accept(ctx context.Context, backup *hyperv1.Backup) (
 	if ref.Namespace != "" && ref.Namespace != backup.Namespace {
 		return reconcile.Result{}, r.fail(ctx, backup, "spec.instance must be in the Backup's namespace")
 	}
-	gitea := &hyperv1.Gitea{}
+	gitea := &hyperv1.Forge{}
 	if err := r.Get(ctx, types.NamespacedName{Name: ref.Name, Namespace: backup.Namespace}, gitea); err != nil {
 		if apierrors.IsNotFound(err) {
 			return reconcile.Result{}, r.fail(ctx, backup, fmt.Sprintf("Gitea %s not found", ref.Name))
@@ -142,7 +142,7 @@ func (r *BackupReconciler) finalize(ctx context.Context, backup *hyperv1.Backup)
 		return reconcile.Result{}, nil
 	}
 	if backup.Status.Phase == hyperv1.BackupRunning {
-		gitea := &hyperv1.Gitea{}
+		gitea := &hyperv1.Forge{}
 		err := r.Get(ctx, types.NamespacedName{Name: backup.Spec.Instance.Name, Namespace: backup.Namespace}, gitea)
 		if err == nil && gitea.DeletionTimestamp.IsZero() {
 			return reconcile.Result{RequeueAfter: backupRetry}, nil

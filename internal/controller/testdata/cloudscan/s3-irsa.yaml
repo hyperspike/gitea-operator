@@ -2,7 +2,7 @@
 # TestCloudScan records the AWS resources the operator creates for it;
 # `make cloudscan` hands them to trivy.
 apiVersion: hyperspike.io/v1
-kind: Gitea
+kind: Forge
 metadata:
   name: git
   namespace: default

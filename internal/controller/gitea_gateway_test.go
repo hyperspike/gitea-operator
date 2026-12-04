@@ -55,8 +55,8 @@ var _ = Describe("Gitea Gateway API", func() {
 			Host: testGatewayHost,
 		}
 	}
-	withGateway := func(name string) *hyperspikeiov1.Gitea {
-		g := &hyperspikeiov1.Gitea{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT}}
+	withGateway := func(name string) *hyperspikeiov1.Forge {
+		g := &hyperspikeiov1.Forge{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT}}
 		g.Spec.Gateway = gatewaySpec()
 		return g
 	}
@@ -217,26 +217,26 @@ var _ = Describe("Gitea Gateway API", func() {
 		key := types.NamespacedName{Name: name, Namespace: DEFAULT}
 		sshKey := types.NamespacedName{Name: name + "-ssh", Namespace: DEFAULT}
 		var (
-			r     *GiteaReconciler
-			gitea *hyperspikeiov1.Gitea
+			r     *ForgeReconciler
+			gitea *hyperspikeiov1.Forge
 		)
 
 		BeforeEach(func() {
-			r = &GiteaReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(50)}
+			r = &ForgeReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Recorder: events.NewFakeRecorder(50)}
 			newGitea(ctx, name)
-			gitea = &hyperspikeiov1.Gitea{}
+			gitea = &hyperspikeiov1.Forge{}
 			Expect(k8sClient.Get(ctx, key, gitea)).To(Succeed())
 		})
 		AfterEach(func() {
 			cleanup(ctx, &gwv1.HTTPRoute{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: DEFAULT}})
 			cleanup(ctx, &gwv1.TCPRoute{ObjectMeta: metav1.ObjectMeta{Name: sshKey.Name, Namespace: DEFAULT}})
 			cleanup(ctx, &netv1.Ingress{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: DEFAULT}})
-			cleanup(ctx, &hyperspikeiov1.Gitea{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT}})
+			cleanup(ctx, &hyperspikeiov1.Forge{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: DEFAULT}})
 		})
 
 		// update changes the spec, keeping the status built in memory, as a
 		// reconcile would.
-		update := func(mutate func(g *hyperspikeiov1.Gitea)) {
+		update := func(mutate func(g *hyperspikeiov1.Forge)) {
 			status := gitea.Status.DeepCopy()
 			Expect(k8sClient.Get(ctx, key, gitea)).To(Succeed())
 			mutate(gitea)
@@ -252,7 +252,7 @@ var _ = Describe("Gitea Gateway API", func() {
 			Expect(r.upsertGiteaIngress(ctx, gitea)).To(Succeed())
 			Expect(k8sClient.Get(ctx, key, &netv1.Ingress{})).To(Succeed())
 
-			update(func(g *hyperspikeiov1.Gitea) {
+			update(func(g *hyperspikeiov1.Forge) {
 				g.Spec.Gateway = gatewaySpec()
 				g.Spec.Gateway.Annotations = map[string]string{"example.com/a": "b"}
 				g.Spec.Gateway.SSH = &hyperspikeiov1.GatewaySSHSpec{Enabled: true, SectionName: "ssh"}
@@ -300,7 +300,7 @@ var _ = Describe("Gitea Gateway API", func() {
 
 			// Disabling SSH removes the TCPRoute; removing the annotation
 			// removes it from the HTTPRoute.
-			update(func(g *hyperspikeiov1.Gitea) {
+			update(func(g *hyperspikeiov1.Forge) {
 				g.Spec.Gateway.SSH.Enabled = false
 				g.Spec.Gateway.Annotations = nil
 			})
@@ -310,7 +310,7 @@ var _ = Describe("Gitea Gateway API", func() {
 			Expect(hr.Annotations).NotTo(HaveKey("example.com/a"))
 
 			// Removing spec.gateway removes the HTTPRoute and the condition.
-			update(func(g *hyperspikeiov1.Gitea) { g.Spec.Gateway = nil })
+			update(func(g *hyperspikeiov1.Forge) { g.Spec.Gateway = nil })
 			Expect(r.upsertGateway(ctx, gitea)).To(Succeed())
 			Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, &gwv1.HTTPRoute{}))).To(BeTrue())
 			Expect(condition()).To(BeNil())

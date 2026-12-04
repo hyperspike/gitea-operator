@@ -81,9 +81,9 @@ var _ = Describe("Forge controllers", func() {
 				ns = "it-" + kind.name
 				Expect(k8sClient.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}})).To(Succeed())
 
-				git := &hyperv1.Gitea{
+				git := &hyperv1.Forge{
 					ObjectMeta: metav1.ObjectMeta{Name: instanceName, Namespace: ns},
-					Spec:       hyperv1.GiteaSpec{Image: envOr(kind.imageEnv, kind.image)},
+					Spec:       hyperv1.ForgeSpec{Image: envOr(kind.imageEnv, kind.image)},
 				}
 				Expect(k8sClient.Create(ctx, git)).To(Succeed())
 				git.Status.Ready = true

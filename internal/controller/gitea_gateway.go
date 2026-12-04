@@ -100,12 +100,12 @@ func detectGatewayAPI(mapper meta.RESTMapper) gatewayAPI {
 }
 
 // gatewaySSHEnabled reports whether spec.gateway asks for a TCPRoute.
-func gatewaySSHEnabled(gitea *hyperv1.Gitea) bool {
+func gatewaySSHEnabled(gitea *hyperv1.Forge) bool {
 	return gitea.Spec.Gateway != nil && gitea.Spec.Gateway.SSH != nil && gitea.Spec.Gateway.SSH.Enabled
 }
 
 // sshPort is the port Gitea advertises in SSH clone URLs.
-func sshPort(gitea *hyperv1.Gitea) int32 {
+func sshPort(gitea *hyperv1.Forge) int32 {
 	if gatewaySSHEnabled(gitea) && gitea.Spec.Gateway.SSH.Port != 0 {
 		return gitea.Spec.Gateway.SSH.Port
 	}
@@ -113,7 +113,7 @@ func sshPort(gitea *hyperv1.Gitea) int32 {
 }
 
 // externalHost is the hostname Gitea is reached at from outside the cluster.
-func externalHost(gitea *hyperv1.Gitea) string {
+func externalHost(gitea *hyperv1.Forge) string {
 	if gitea.Spec.Gateway != nil && gitea.Spec.Gateway.Host != "" {
 		return gitea.Spec.Gateway.Host
 	}
@@ -140,7 +140,7 @@ func withParentDefaults(ref gwv1.ParentReference) gwv1.ParentReference {
 
 // serviceBackend refers to a port of the Gitea Service, with the fields the
 // API server defaults set.
-func serviceBackend(gitea *hyperv1.Gitea, port int32) gwv1.BackendRef {
+func serviceBackend(gitea *hyperv1.Forge, port int32) gwv1.BackendRef {
 	group := gwv1.Group("")
 	kind := gwv1.Kind("Service")
 	p := port
@@ -157,7 +157,7 @@ func serviceBackend(gitea *hyperv1.Gitea, port int32) gwv1.BackendRef {
 }
 
 // servicePort returns the port of the Gitea Service with the given name.
-func servicePort(gitea *hyperv1.Gitea, name string) int32 {
+func servicePort(gitea *hyperv1.Forge, name string) int32 {
 	for _, p := range giteaServicePorts(gitea) {
 		if p.Name == name {
 			return p.Port
@@ -167,7 +167,7 @@ func servicePort(gitea *hyperv1.Gitea, name string) int32 {
 }
 
 // giteaHTTPRouteSpec is the desired spec of the HTTPRoute for spec.gateway.
-func giteaHTTPRouteSpec(gitea *hyperv1.Gitea) gwv1.HTTPRouteSpec {
+func giteaHTTPRouteSpec(gitea *hyperv1.Forge) gwv1.HTTPRouteSpec {
 	gw := gitea.Spec.Gateway
 	parents := make([]gwv1.ParentReference, 0, len(gw.ParentRefs))
 	for _, ref := range gw.ParentRefs {
@@ -190,7 +190,7 @@ func giteaHTTPRouteSpec(gitea *hyperv1.Gitea) gwv1.HTTPRouteSpec {
 // giteaTCPRouteSpec is the desired spec of the TCPRoute for
 // spec.gateway.ssh. It attaches to the SSH listener of each Gateway in
 // parentRefs, so the HTTP listener a parentRef names isn't reused.
-func giteaTCPRouteSpec(gitea *hyperv1.Gitea) gwv1.TCPRouteSpec {
+func giteaTCPRouteSpec(gitea *hyperv1.Forge) gwv1.TCPRouteSpec {
 	gw := gitea.Spec.Gateway
 	parents := make([]gwv1.ParentReference, 0, len(gw.ParentRefs))
 	for _, ref := range gw.ParentRefs {
@@ -211,13 +211,13 @@ func giteaTCPRouteSpec(gitea *hyperv1.Gitea) gwv1.TCPRouteSpec {
 	}
 }
 
-func gatewayRouteName(gitea *hyperv1.Gitea) string {
+func gatewayRouteName(gitea *hyperv1.Forge) string {
 	return gitea.Name
 }
 
 // sshRouteName is the TCPRoute's name; it matches the SSH LoadBalancer
 // Service, the other way SSH is exposed.
-func sshRouteName(gitea *hyperv1.Gitea) string {
+func sshRouteName(gitea *hyperv1.Forge) string {
 	return gitea.Name + "-ssh"
 }
 
@@ -268,7 +268,7 @@ func (g *gatewayReadiness) condition() (metav1.ConditionStatus, string, string) 
 // upsertGateway reconciles the objects for spec.gateway (routes, the
 // listener's Certificate and ReferenceGrant, the BackendTLSPolicy), deletes
 // the ones it no longer wants, and sets the GatewayReady condition.
-func (r *GiteaReconciler) upsertGateway(ctx context.Context, gitea *hyperv1.Gitea) error {
+func (r *ForgeReconciler) upsertGateway(ctx context.Context, gitea *hyperv1.Forge) error {
 	gw := gitea.Spec.Gateway
 	// The GatewayReady condition marks an instance that had spec.gateway and
 	// may still have its objects. It is removed only once they are deleted,
@@ -341,7 +341,7 @@ func (r *GiteaReconciler) upsertGateway(ctx context.Context, gitea *hyperv1.Gite
 
 // upsertTCPRoute creates or updates the TCPRoute in the served version and
 // returns its status.
-func (r *GiteaReconciler) upsertTCPRoute(ctx context.Context, gitea *hyperv1.Gitea, gv schema.GroupVersion) (routeStatus, error) {
+func (r *ForgeReconciler) upsertTCPRoute(ctx context.Context, gitea *hyperv1.Forge, gv schema.GroupVersion) (routeStatus, error) {
 	key := types.NamespacedName{Name: sshRouteName(gitea), Namespace: gitea.Namespace}
 	spec := giteaTCPRouteSpec(gitea)
 	obj := newTCPRoute(gv, key)
@@ -371,7 +371,7 @@ func (r *GiteaReconciler) upsertTCPRoute(ctx context.Context, gitea *hyperv1.Git
 
 // deleteGatewayRoutes deletes the HTTPRoute and/or TCPRoute this Gitea
 // controls. Kinds the cluster doesn't serve have nothing to delete.
-func (r *GiteaReconciler) deleteGatewayRoutes(ctx context.Context, gitea *hyperv1.Gitea, api gatewayAPI, http, tcp bool) error {
+func (r *ForgeReconciler) deleteGatewayRoutes(ctx context.Context, gitea *hyperv1.Forge, api gatewayAPI, http, tcp bool) error {
 	if http && api.HTTPRoute {
 		route := &gwv1.HTTPRoute{ObjectMeta: metav1.ObjectMeta{Name: gatewayRouteName(gitea), Namespace: gitea.Namespace}}
 		if err := r.deleteControlled(ctx, gitea, route, "HTTPRoute"); err != nil {
@@ -389,7 +389,7 @@ func (r *GiteaReconciler) deleteGatewayRoutes(ctx context.Context, gitea *hyperv
 
 // setGatewayCondition sets GatewayReady, with an event when its status or
 // reason changes.
-func (r *GiteaReconciler) setGatewayCondition(gitea *hyperv1.Gitea,
+func (r *ForgeReconciler) setGatewayCondition(gitea *hyperv1.Forge,
 	status metav1.ConditionStatus, reason, message string) {
 	prev := meta.FindStatusCondition(gitea.Status.Conditions, conditionGatewayReady)
 	if prev == nil || prev.Status != status || prev.Reason != reason {

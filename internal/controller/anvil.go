@@ -53,7 +53,7 @@ func ReleaseVersion() string {
 // matching the operator's release, in its Forgejo variant when spec.image is
 // a Forgejo image (Forgejo's database has diverged from Gitea's). Builds
 // without a release version (local and CI builds) use latest.
-func anvilImage(gitea *hyperv1.Gitea) string {
+func anvilImage(gitea *hyperv1.Forge) string {
 	tag := "latest"
 	if releaseTag.MatchString(Version) {
 		tag = Version

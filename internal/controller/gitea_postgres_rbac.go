@@ -37,7 +37,7 @@ const postgresPod = "postgres-pod"
 
 // postgresPodBinding is the RoleBinding granting the Zalando postgres-pod
 // ServiceAccount its ClusterRole in the Gitea's namespace.
-func postgresPodBinding(gitea *hyperv1.Gitea) *rbacv1.RoleBinding {
+func postgresPodBinding(gitea *hyperv1.Forge) *rbacv1.RoleBinding {
 	return &rbacv1.RoleBinding{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      gitea.Name + "-" + postgresPod,
@@ -54,7 +54,7 @@ func postgresPodBinding(gitea *hyperv1.Gitea) *rbacv1.RoleBinding {
 // created for the same purpose. That binding was cluster-wide, named only
 // after the Gitea, so same-named instances in other namespaces collided on
 // it, and it was never cleaned up.
-func (r *GiteaReconciler) upsertPostgresPodBinding(ctx context.Context, gitea *hyperv1.Gitea) error {
+func (r *ForgeReconciler) upsertPostgresPodBinding(ctx context.Context, gitea *hyperv1.Forge) error {
 	rb := postgresPodBinding(gitea)
 	if err := controllerutil.SetControllerReference(gitea, rb, r.Scheme); err != nil {
 		return err
@@ -75,7 +75,7 @@ func (r *GiteaReconciler) upsertPostgresPodBinding(ctx context.Context, gitea *h
 // Gitea only if it is the one the operator created for this namespace: the
 // operator's labels, the postgres-pod ClusterRole, and only this namespace's
 // postgres-pod ServiceAccount as subject.
-func (r *GiteaReconciler) removeLegacyPostgresPodCRB(ctx context.Context, gitea *hyperv1.Gitea) error {
+func (r *ForgeReconciler) removeLegacyPostgresPodCRB(ctx context.Context, gitea *hyperv1.Forge) error {
 	crb := &rbacv1.ClusterRoleBinding{}
 	if err := r.Get(ctx, types.NamespacedName{Name: gitea.Name}, crb); err != nil {
 		return client.IgnoreNotFound(err)

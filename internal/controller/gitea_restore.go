@@ -55,14 +55,14 @@ type restoreError struct {
 func (e *restoreError) Error() string { return e.message }
 
 // restoring reports whether the Gitea still has a restore to do.
-func restoring(gitea *hyperv1.Gitea) bool {
+func restoring(gitea *hyperv1.Forge) bool {
 	return gitea.Spec.Restore != nil &&
 		!apimeta.IsStatusConditionTrue(gitea.Status.Conditions, conditionRestored)
 }
 
 // restoreSource returns where the files of the backup spec.restore names
 // are, checking that a named Backup completed and is of the same forge.
-func (r *GiteaReconciler) restoreSource(ctx context.Context, gitea *hyperv1.Gitea) (*hyperv1.BackupDestination, error) {
+func (r *ForgeReconciler) restoreSource(ctx context.Context, gitea *hyperv1.Forge) (*hyperv1.BackupDestination, error) {
 	spec := gitea.Spec.Restore
 	if spec.Source != nil {
 		return spec.Source, nil
@@ -95,7 +95,7 @@ func orDefault(s, def string) string {
 
 // upsertRestoreAccess lets Gitea read the backup it's restored from while the
 // restore is pending, and revokes that once it's done.
-func (r *GiteaReconciler) upsertRestoreAccess(ctx context.Context, gitea *hyperv1.Gitea, c hclient.ObjectClient) error {
+func (r *ForgeReconciler) upsertRestoreAccess(ctx context.Context, gitea *hyperv1.Forge, c hclient.ObjectClient) error {
 	ba, ok := c.(hclient.BackupAccess)
 	if !ok {
 		if gitea.Spec.Restore != nil {
@@ -163,7 +163,7 @@ func (r *GiteaReconciler) upsertRestoreAccess(ctx context.Context, gitea *hyperv
 
 // restoreBlocked reports a restore that can't start, and returns err so the
 // reconcile retries.
-func (r *GiteaReconciler) restoreBlocked(gitea *hyperv1.Gitea, err error) error {
+func (r *ForgeReconciler) restoreBlocked(gitea *hyperv1.Forge, err error) error {
 	reason := "RestoreFailed"
 	if re, ok := err.(*restoreError); ok {
 		reason = re.reason
@@ -176,7 +176,7 @@ func (r *GiteaReconciler) restoreBlocked(gitea *hyperv1.Gitea, err error) error 
 // markRestored records that the restore init container succeeded: the pod
 // it ran in is up. The next reconcile revokes the read access and drops the
 // init container, rolling the pod once.
-func (r *GiteaReconciler) markRestored(gitea *hyperv1.Gitea) {
+func (r *ForgeReconciler) markRestored(gitea *hyperv1.Forge) {
 	if !restoring(gitea) {
 		return
 	}
@@ -192,7 +192,7 @@ func (r *GiteaReconciler) markRestored(gitea *hyperv1.Gitea) {
 // into the pod, after init-app-ini has written app.ini (the database and
 // object storage settings anvil connects with) and before migrate brings the
 // restored database up to the forge's schema.
-func addRestoreContainer(gitea *hyperv1.Gitea, spec *corev1.PodSpec, src *hyperv1.BackupDestination) {
+func addRestoreContainer(gitea *hyperv1.Forge, spec *corev1.PodSpec, src *hyperv1.BackupDestination) {
 	endpoint := src.Endpoint
 	if src.Type == Azure && endpoint == "" {
 		var own string
@@ -247,7 +247,7 @@ func addRestoreContainer(gitea *hyperv1.Gitea, spec *corev1.PodSpec, src *hyperv
 
 // revokeRestoreAccess removes a restore grant still in place when the Gitea
 // is deleted, before its object storage identity is.
-func (r *GiteaReconciler) revokeRestoreAccess(ctx context.Context, gitea *hyperv1.Gitea, c hclient.ObjectClient) error {
+func (r *ForgeReconciler) revokeRestoreAccess(ctx context.Context, gitea *hyperv1.Forge, c hclient.ObjectClient) error {
 	ba, ok := c.(hclient.BackupAccess)
 	if !ok {
 		return nil

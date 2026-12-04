@@ -33,7 +33,7 @@ Optional, for the features that use them:
 installs Zalando). With `TLS=1` it also creates `selfsigned` and
 `letsencrypt` ClusterIssuers from [`hack/issuer.yaml`](../hack/issuer.yaml).
 
-The operator doesn't need these to start: a `Gitea` that asks for a missing
+The operator doesn't need these to start: a `Forge` that asks for a missing
 one reports it in its conditions (for example `PostgresOperatorMissing` or
 `GatewayAPIMissing`) and carries on once it's installed.
 
@@ -95,9 +95,9 @@ match the running version:
   operator back doesn't downgrade them.
 - The manager can create CRDs, and read and patch only its own. It can't
   delete any, so uninstalling the operator leaves the CRDs, and every
-  `Gitea`, `User`, `Org` and `Repo`, in place.
+  `Forge`, `User`, `Org` and `Repo`, in place.
 - Tools that need the CRDs before the operator runs (a GitOps tool applying
-  `Gitea`s in the same sync, say) should wait for the operator to be ready.
+  `Forge`s in the same sync, say) should wait for the operator to be ready.
 
 ## Manager flags
 
@@ -188,13 +188,13 @@ kubectl delete -f https://github.com/hyperspike/forge-operator/releases/download
 ```
 
 Instances keep running without the operator, but nothing reconciles them,
-and deleting a `Gitea`, `User`, `Org` or `Repo` hangs on its finalizer until
+and deleting a `Forge`, `User`, `Org` or `Repo` hangs on its finalizer until
 the operator is back. To remove everything, delete your resources first
 while the operator still runs, then the operator, then the CRDs:
 
 ```sh
 kubectl delete repoes,migraterepoes,runners,orgs,users,auths,backups --all -A
-kubectl delete gitea --all -A
+kubectl delete forge --all -A
 helm uninstall forge-operator -n forge-operator-system
 kubectl get crd -o name | grep '\.hyperspike\.io$' | xargs kubectl delete
 ```
