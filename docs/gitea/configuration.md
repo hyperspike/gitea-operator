@@ -52,6 +52,10 @@ spec:
 - `configFrom` reads one value from a Secret, for anything that's a
   credential. A key can't be in both lists.
 - A value here replaces the operator's default for that key.
+- `app.ini` is rewritten from the spec every time the pod starts, so removing
+  a key puts the forge's default back, and edits made to `app.ini` by hand
+  don't survive a restart. Only the secrets the forge generated on its first
+  start (`SECRET_KEY`, `INTERNAL_TOKEN` and the JWT secrets) are kept.
 - Values can't contain a line break or start or end with whitespace.
 
 ### Keys the operator owns
