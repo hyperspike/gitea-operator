@@ -95,8 +95,10 @@ type Backend interface {
 	Name() string
 	// InitDB loads the database settings from AppIni and connects.
 	InitDB(ctx context.Context) error
-	// SetUserPassword sets a user's password and clears must_change_password.
-	SetUserPassword(ctx context.Context, username, password string) error
+	// ResetAdmin sets the admin's password, makes it an active admin free
+	// to sign in, and clears must_change_password: everything the web UI
+	// can change that would lock the operator out of the API.
+	ResetAdmin(ctx context.Context, username, password string) error
 	// EnsureOAuth2Source creates an active OAuth2 login source named
 	// src.Name, or updates the existing one when the fields it manages
 	// differ. Fields it doesn't manage (e.g. an icon URL set in the web UI)

@@ -67,9 +67,9 @@ func newFakeBackend() *fakeBackend {
 	return &fakeBackend{nextID: 1, sources: map[string]*fakeSource{}}
 }
 
-func (*fakeBackend) Name() string                                          { return "fake" }
-func (*fakeBackend) InitDB(context.Context) error                          { return nil }
-func (*fakeBackend) SetUserPassword(context.Context, string, string) error { return nil }
+func (*fakeBackend) Name() string                                     { return "fake" }
+func (*fakeBackend) InitDB(context.Context) error                     { return nil }
+func (*fakeBackend) ResetAdmin(context.Context, string, string) error { return nil }
 
 func (f *fakeBackend) EnsureOAuth2Source(_ context.Context, src backend.OAuth2Source) (int64, backend.SourceChange, error) {
 	s, ok := f.sources[src.Name]

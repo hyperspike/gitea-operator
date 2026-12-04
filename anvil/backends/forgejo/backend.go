@@ -50,7 +50,7 @@ If this is the intended configuration file complete the [database] section`, set
 	return nil
 }
 
-func (backend) SetUserPassword(ctx context.Context, username, password string) error {
+func (backend) ResetAdmin(ctx context.Context, username, password string) error {
 	u, err := user.GetUserByName(ctx, username)
 	if err != nil {
 		return fmt.Errorf("unable to get user %s: %w", username, err)
@@ -58,8 +58,14 @@ func (backend) SetUserPassword(ctx context.Context, username, password string) e
 	if err := u.SetPassword(password); err != nil {
 		return fmt.Errorf("unable to set password for user %s: %w", username, err)
 	}
+	u.IsAdmin = true
+	u.IsActive = true
+	u.ProhibitLogin = false
 	u.MustChangePassword = false
-	if err := user.UpdateUserCols(ctx, u, "passwd", "passwd_hash_algo", "salt", "must_change_password"); err != nil {
+	cols := []string{
+		"is_admin", "is_active", "prohibit_login", "passwd", "passwd_hash_algo", "salt", "must_change_password",
+	}
+	if err := user.UpdateUserCols(ctx, u, cols...); err != nil {
 		return fmt.Errorf("unable to update user %s: %w", username, err)
 	}
 	return nil

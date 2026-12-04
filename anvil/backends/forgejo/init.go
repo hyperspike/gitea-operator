@@ -19,6 +19,8 @@ package main
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"os"
 	"strings"
 
 	"forgejo.org/models/db"
@@ -26,6 +28,7 @@ import (
 	"forgejo.org/modules/generate"
 	"forgejo.org/modules/optional"
 	"forgejo.org/modules/setting"
+	"forgejo.org/modules/util"
 
 	anvil "hyperspike.io/gitea-operator/anvil/internal/backend"
 )
@@ -72,6 +75,11 @@ func (backend) EnsureAdmin(ctx context.Context, username, password string) error
 		return fmt.Errorf("unable to get user %s: %w", username, err)
 	}
 	if !found {
+		if found, err = renameAdminBack(ctx, u, username); err != nil {
+			return err
+		}
+	}
+	if !found {
 		u = &user.User{
 			Name:               username,
 			Email:              anvil.AdminEmail,
@@ -89,11 +97,75 @@ func (backend) EnsureAdmin(ctx context.Context, username, password string) error
 	if err := u.SetPassword(password); err != nil {
 		return fmt.Errorf("unable to set password for user %s: %w", username, err)
 	}
+	// Undo what the UI can do to the account that would lock the operator
+	// out of the API: demoting, deactivating or barring it from signing in.
 	u.IsAdmin = true
+	u.IsActive = true
+	u.ProhibitLogin = false
 	u.MustChangePassword = false
-	cols := []string{"is_admin", "passwd", "passwd_hash_algo", "salt", "must_change_password"}
+	cols := []string{
+		"is_admin", "is_active", "prohibit_login", "passwd", "passwd_hash_algo", "salt", "must_change_password",
+	}
 	if err := user.UpdateUserCols(ctx, u, cols...); err != nil {
 		return fmt.Errorf("unable to update user %s: %w", username, err)
 	}
 	return nil
+}
+
+// renameAdminBack finds an admin account renamed in the UI by the email
+// EnsureAdmin created it with, and renames it back to username. Creating a
+// second account instead fails, since the email is taken, and the init
+// container would crash-loop. It loads the account's id into u and reports
+// whether it found one.
+//
+// It doesn't use the forge's rename service: that also updates tables a
+// release older or newer than anvil's may not have (Forgejo 11 has no
+// abuse_report), and pulls in the search indexers and mailer. The admin is
+// the operator's account and rarely owns anything, so the rename covers
+// what it can own here, repositories, and stops on packages, whose
+// container image names hold the owner's name.
+func renameAdminBack(ctx context.Context, u *user.User, username string) (bool, error) {
+	found, err := db.GetEngine(ctx).Cols("id", "name").Where("email = ?", anvil.AdminEmail).Get(u)
+	if err != nil {
+		return false, fmt.Errorf("unable to get user with email %s: %w", anvil.AdminEmail, err)
+	}
+	if !found {
+		return false, nil
+	}
+	packages, err := db.GetEngine(ctx).Table("package").Where("owner_id = ?", u.ID).Count()
+	if err != nil {
+		return false, fmt.Errorf("unable to count packages of %s: %w", u.Name, err)
+	}
+	if packages > 0 {
+		return false, fmt.Errorf("the admin account was renamed to %s and owns packages: rename it back to %s in the UI",
+			u.Name, username)
+	}
+	slog.Info("renaming the admin account back", slog.String("from", u.Name), slog.String("to", username))
+	from := u.Name
+	err = db.WithTx(ctx, func(ctx context.Context) error {
+		e := db.GetEngine(ctx)
+		if _, err := e.Table("user").Where("id = ?", u.ID).
+			Update(map[string]any{"name": username, "lower_name": strings.ToLower(username)}); err != nil {
+			return err
+		}
+		if _, err := e.Table("repository").Where("owner_id = ?", u.ID).
+			Update(map[string]any{"owner_name": username}); err != nil {
+			return err
+		}
+		// The UI's rename left a redirect from the admin's name, which
+		// would now shadow nothing but stays in the way of a later rename.
+		if _, err := e.Table("user_redirect").Where("lower_name = ?", strings.ToLower(username)).
+			Delete(&user.Redirect{}); err != nil {
+			return err
+		}
+		// Last, so a failure rolls the database back with it.
+		if err := util.Rename(user.UserPath(from), user.UserPath(username)); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("unable to move %s's repositories: %w", from, err)
+		}
+		return nil
+	})
+	if err != nil {
+		return false, fmt.Errorf("unable to rename admin %s back to %s: %w", from, username, err)
+	}
+	return true, nil
 }
