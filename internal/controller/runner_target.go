@@ -42,7 +42,7 @@ const (
 	runnerCADir = "/etc/runner-ca"
 	runnerCAVol = "ca-certs"
 	// runnerCAHash on the pod template rolls the runners when their CA
-	// changes: act_runner reads its trust store once, at start.
+	// changes: gitea-runner reads its trust store once, at start.
 	runnerCAHash = "hyperspike.io/runner-ca-hash"
 	// runnerScopeAnnotation on the token Secret records where its token
 	// registers runners, so a change of org or instance mints a new one.

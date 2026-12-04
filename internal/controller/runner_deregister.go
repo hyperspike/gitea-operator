@@ -41,7 +41,7 @@ const runnerFinalizer = "runner.hyperspike.io/finalizer"
 var errRunnerAPIUnsupported = errors.New("the forge has no API to remove runners")
 
 // runnerOrdinal returns the StatefulSet ordinal of a registered runner of
-// runner. act_runner registers as <runner>-<n>.<namespace>; runners that
+// runner. gitea-runner registers as <runner>-<n>.<namespace>; runners that
 // registered before the namespace was added are <runner>-<n>, which an
 // org-scoped Runner still claims. The admin API lists every runner on the
 // instance, org and repository ones too, so an instance-wide Runner only

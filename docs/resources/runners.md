@@ -1,7 +1,9 @@
 # Actions runners
 
-A `Runner` runs [act_runner](https://gitea.com/gitea/act_runner) pods that
-run Actions workflows. They register in one of three places:
+A `Runner` runs [gitea-runner](https://gitea.com/gitea/runner) (formerly
+act_runner) pods that run Actions workflows. The operator runs
+`gitea/runner` 6.1, which needs Gitea 1.26.2 or later; Forgejo 17 accepts
+it too. They register in one of three places:
 
 | `spec` | Registered to | Token |
 |--------|---------------|-------|
@@ -56,10 +58,10 @@ Instance-wide runners need the operator's site-admin token, which it has
 for instances it deploys.
 
 - **Labels** are what jobs' `runs-on` matches: a name, then how jobs with it
-  run (`docker://<image>`, or `host`). Empty uses act_runner's defaults.
+  run (`docker://<image>`, or `host`). Empty uses gitea-runner's defaults.
   Runners declare their labels each time they start, so a change rolls the
   pods without registering again.
-- **Config** sets the parts of act_runner's `config.yaml` above, kept in the
+- **Config** sets the parts of gitea-runner's `config.yaml` above, kept in the
   ConfigMap `<runner>-config`; a change rolls the pods. See
   [Stopping runners](#stopping-runners) for `shutdownTimeoutMinutes`.
 - **TLS.** When the instance's certificate is signed by a private CA (its
@@ -123,7 +125,7 @@ period is that plus a minute, so:
 
 - a node drain, or a cluster upgrade that drains nodes, waits up to that
   long for each busy runner. Lower it if that is too long to wait; `0`
-  cancels running jobs at once, as act_runner does by default.
+  cancels running jobs at once, as gitea-runner does by default.
 - jobs that run longer than the shutdown timeout are still cancelled.
 - a StatefulSet always removes its highest-numbered pods when scaled down,
   idle or not, so a scale-down can wait on a busy pod while others sit
@@ -133,8 +135,8 @@ The Docker daemon has to outlive the runner for this, since the jobs'
 containers run in it. Without `rootless`, the daemon is a
 [native sidecar](https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/)
 (Kubernetes 1.29+), which the kubelet stops only after the runner has
-exited. With `rootless`, the runner container stops act_runner first and
-the daemon after it.
+exited. With `rootless`, the runner image stops gitea-runner first and the
+daemon after it.
 
 Runner pods started by an operator release from before this behaviour
 still have Kubernetes' default 30-second grace period and act_runner's
@@ -151,7 +153,7 @@ Pod Security level allows them:
 | Mode | Docker daemon | Pod |
 |------|---------------|-----|
 | default | root, in a privileged `docker:dind` sidecar | privileged |
-| `rootless: true` | UID 1000 in a user namespace, in the runner container (`act_runner:*-dind-rootless`) | privileged, which rootless Docker needs to set up its namespaces |
+| `rootless: true` | UID 1000 in a user namespace, in the runner container (`gitea/runner:*-dind-rootless`) | privileged, which rootless Docker needs to set up its namespaces |
 | `rootless: true` + `userNamespaces: true` | as above | **not** privileged: its own user namespace (`hostUsers: false`) with unmasked `/proc`, unconfined seccomp and AppArmor, `SETUID`/`SETGID`, and `/dev/net/tun` |
 
 `userNamespaces` needs nodes with user-namespace support: Kubernetes 1.33+,

@@ -143,7 +143,7 @@ var _ = Describe("rootless", func() {
 		It("runs a pinned runner with a privileged root daemon by default", func() {
 			pod := runnerStatefulSet(runner(false, false), testTarget(url)).Spec.Template.Spec
 			Expect(pod.Containers).To(HaveLen(1))
-			Expect(pod.Containers[0].Image).To(Equal(actRunnerImage))
+			Expect(pod.Containers[0].Image).To(Equal(runnerImage))
 			// The image's entrypoint execs act_runner, which must get SIGTERM.
 			Expect(pod.Containers[0].Command).To(BeEmpty())
 			// A native sidecar outlives the runner on shutdown, so the
@@ -161,17 +161,15 @@ var _ = Describe("rootless", func() {
 			pod := runnerStatefulSet(runner(true, false), testTarget(url)).Spec.Template.Spec
 			Expect(pod.Containers).To(HaveLen(1))
 			c := pod.Containers[0]
-			Expect(c.Image).To(Equal(actRunnerRootlessImage))
+			Expect(c.Image).To(Equal(runnerRootlessImage))
 			Expect(c.SecurityContext.Privileged).To(HaveValue(BeTrue()))
 			Expect(pod.HostUsers).To(BeNil())
 			Expect(pod.SecurityContext.RunAsUser).To(HaveValue(BeEquivalentTo(1000)))
 			Expect(pod.SecurityContext.FSGroup).To(HaveValue(BeEquivalentTo(1000)))
 			Expect(mounts(c)).To(HaveKeyWithValue("/home/rootless/.local/share", "docker-data"))
 			Expect(mounts(c)).NotTo(HaveKey("/etc/subuid"))
-			// s6-svscan stops only act_runner on SIGTERM, keeping dockerd
-			// up for the jobs it waits for.
-			Expect(c.Command[2]).To(ContainSubstring("/etc/s6/.s6-svscan/SIGTERM"))
-			Expect(c.Command[2]).To(ContainSubstring("s6-svc -d /etc/s6/act_runner"))
+			// The image's own SIGTERM hook drains the runner before dockerd.
+			Expect(c.Command[2]).NotTo(ContainSubstring(".s6-svscan"))
 		})
 
 		It("drops privileged mode with user namespaces", func() {
@@ -267,7 +265,7 @@ var _ = Describe("rootless", func() {
 			sts := live()
 			Expect(sts.Spec.Template.Spec.Containers).To(HaveLen(1))
 			Expect(sts.Spec.Template.Spec.InitContainers).To(BeEmpty())
-			Expect(sts.Spec.Template.Spec.Containers[0].Image).To(Equal(actRunnerRootlessImage))
+			Expect(sts.Spec.Template.Spec.Containers[0].Image).To(Equal(runnerRootlessImage))
 
 			Expect(r.upsertRunnerSts(ctx, rn, testTarget("http://gitea"))).To(Succeed())
 			Expect(live().ResourceVersion).To(Equal(sts.ResourceVersion))

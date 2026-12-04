@@ -33,7 +33,7 @@ type RunnerSpec struct {
 	Replicas *int32 `json:"replicas,omitempty"`
 
 	// rootless runs the Docker daemon as UID 1000 inside a user namespace
-	// (the act_runner "dind-rootless" image) instead of as root in a separate
+	// (the gitea-runner "dind-rootless" image) instead of as root in a separate
 	// privileged sidecar, so a job that escapes its container lands as an
 	// unprivileged user. On its own the pod is still privileged, which
 	// rootless Docker needs to set up its namespaces; see userNamespaces.
@@ -56,7 +56,7 @@ type RunnerSpec struct {
 
 	// labels the runners offer to jobs' runs-on, each a name and how jobs
 	// with it run, such as "ubuntu-latest:docker://node:20-bookworm" or
-	// "linux:host". Empty uses act_runner's defaults. The runners declare
+	// "linux:host". Empty uses gitea-runner's defaults. The runners declare
 	// their labels to the forge each time they start, so a change applies
 	// as the pods roll, without registering again.
 	// +listType=set
@@ -76,7 +76,7 @@ type RunnerSpec struct {
 	// +optional
 	DaemonResources *corev1.ResourceRequirements `json:"daemonResources,omitempty"`
 
-	// config sets act_runner's config.yaml. A change rolls the runner pods.
+	// config sets gitea-runner's config.yaml. A change rolls the runner pods.
 	// +optional
 	Config *RunnerConfig `json:"config,omitempty"`
 
@@ -136,17 +136,17 @@ type RunnerStorageSpec struct {
 	Size *resource.Quantity `json:"size,omitempty"`
 }
 
-// RunnerConfig is the part of act_runner's config.yaml the operator sets.
-// Settings left out keep act_runner's defaults.
+// RunnerConfig is the part of gitea-runner's config.yaml the operator sets.
+// Settings left out keep gitea-runner's defaults.
 type RunnerConfig struct {
-	// capacity is the number of jobs each runner runs at once. act_runner
+	// capacity is the number of jobs each runner runs at once. gitea-runner
 	// defaults to 1.
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=100
 	// +optional
 	Capacity *int32 `json:"capacity,omitempty"`
 
-	// timeoutMinutes is how long a job may run. act_runner defaults to 180.
+	// timeoutMinutes is how long a job may run. gitea-runner defaults to 180.
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=10080
 	// +optional
@@ -169,14 +169,14 @@ type RunnerConfig struct {
 	// +optional
 	Network string `json:"network,omitempty"`
 
-	// cache configures act_runner's cache server for actions/cache.
+	// cache configures gitea-runner's cache server for actions/cache.
 	// +optional
 	Cache *RunnerCacheConfig `json:"cache,omitempty"`
 }
 
-// RunnerCacheConfig configures act_runner's built-in cache server.
+// RunnerCacheConfig configures gitea-runner's built-in cache server.
 type RunnerCacheConfig struct {
-	// enabled runs the cache server. act_runner enables it by default.
+	// enabled runs the cache server. gitea-runner enables it by default.
 	// +optional
 	Enabled *bool `json:"enabled,omitempty"`
 
@@ -227,7 +227,7 @@ type RunnerStatus struct {
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 
-// Runner is a set of act_runner pods that run Actions jobs in Docker,
+// Runner is a set of gitea-runner pods that run Actions jobs in Docker,
 // registered to an Org, to a whole Gitea instance, or to a forge the
 // operator doesn't manage.
 // +kubebuilder:printcolumn:name="Ready",type="string",JSONPath=`.status.conditions[?(@.type=="Ready")].status`

@@ -37,7 +37,7 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          Runner is a set of act_runner pods that run Actions jobs in Docker,
+          Runner is a set of gitea-runner pods that run Actions jobs in Docker,
           registered to an Org, to a whole Gitea instance, or to a forge the
           operator doesn't manage.
         properties:
@@ -62,11 +62,12 @@ spec:
             description: spec is the desired state of the Runner.
             properties:
               config:
-                description: config sets act_runner's config.yaml. A change rolls
+                description: config sets gitea-runner's config.yaml. A change rolls
                   the runner pods.
                 properties:
                   cache:
-                    description: cache configures act_runner's cache server for actions/cache.
+                    description: cache configures gitea-runner's cache server for
+                      actions/cache.
                     properties:
                       dir:
                         description: dir is where the cache is stored, on the runner's
@@ -74,7 +75,7 @@ spec:
                         maxLength: 4096
                         type: string
                       enabled:
-                        description: enabled runs the cache server. act_runner enables
+                        description: enabled runs the cache server. gitea-runner enables
                           it by default.
                         type: boolean
                       host:
@@ -93,7 +94,7 @@ spec:
                     type: object
                   capacity:
                     description: |-
-                      capacity is the number of jobs each runner runs at once. act_runner
+                      capacity is the number of jobs each runner runs at once. gitea-runner
                       defaults to 1.
                     format: int32
                     maximum: 100
@@ -118,7 +119,7 @@ spec:
                     minimum: 0
                     type: integer
                   timeoutMinutes:
-                    description: timeoutMinutes is how long a job may run. act_runner
+                    description: timeoutMinutes is how long a job may run. gitea-runner
                       defaults to 180.
                     format: int32
                     maximum: 10080
@@ -292,7 +293,7 @@ spec:
                 description: |-
                   labels the runners offer to jobs' runs-on, each a name and how jobs
                   with it run, such as "ubuntu-latest:docker://node:20-bookworm" or
-                  "linux:host". Empty uses act_runner's defaults. The runners declare
+                  "linux:host". Empty uses gitea-runner's defaults. The runners declare
                   their labels to the forge each time they start, so a change applies
                   as the pods roll, without registering again.
                 items:
@@ -470,7 +471,7 @@ spec:
                 default: false
                 description: |-
                   rootless runs the Docker daemon as UID 1000 inside a user namespace
-                  (the act_runner "dind-rootless" image) instead of as root in a separate
+                  (the gitea-runner "dind-rootless" image) instead of as root in a separate
                   privileged sidecar, so a job that escapes its container lands as an
                   unprivileged user. On its own the pod is still privileged, which
                   rootless Docker needs to set up its namespaces; see userNamespaces.
