@@ -102,7 +102,7 @@ func kubernetesRunnerPod(common []corev1.EnvVar) corev1.PodSpec {
 				// The image's entrypoint, tini and run.sh, execs
 				// gitea-runner, so it gets the kubelet's SIGTERM.
 				Name:  "runner",
-				Image: runnerImage,
+				Image: defaultImage(runnerImage),
 				// gitea-runner keeps its cache and the actions it fetches
 				// under $HOME; the root filesystem is read-only.
 				Env: append([]corev1.EnvVar{{Name: "HOME", Value: runnerDataDir}}, common...),

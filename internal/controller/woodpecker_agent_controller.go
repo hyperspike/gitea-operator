@@ -427,7 +427,7 @@ func agentLabels(labels map[string]string) string {
 func woodpeckerAgentStatefulSet(agent *hyperv1.WoodpeckerAgent, srv agentServer, openShift bool) *appsv1.StatefulSet {
 	image := agent.Spec.Image
 	if image == "" {
-		image = woodpeckerAgentImage
+		image = defaultImage(woodpeckerAgentImage)
 	}
 	secretFile := woodpeckerSecretsDir + "/agent/" + woodpeckerAgentSecretKey
 	// Step pods carry the agent and the agent pod that started them, so

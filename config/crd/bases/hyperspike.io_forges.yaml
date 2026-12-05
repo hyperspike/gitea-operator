@@ -33,7 +33,7 @@ spec:
       name: Rootless
       priority: 1
       type: boolean
-    - jsonPath: .spec.image
+    - jsonPath: .status.image
       name: Image
       priority: 1
       type: string
@@ -1495,13 +1495,16 @@ spec:
                 - parentRefs
                 type: object
               image:
-                default: gitea/gitea:1.27.3
                 description: |-
-                  image is the Gitea or Forgejo image to run. Changing it is guarded
-                  (see upgrade): the pod keeps the image it last ran while the change is
-                  a downgrade, an upgrade path the forge doesn't support, or waiting for
-                  its pre-upgrade backup; the ImageApplied condition says which. Pin a
-                  versioned tag: a tag without a version (latest) can't be checked.
+                  image is the Gitea or Forgejo image to run. Unset, the forge runs the
+                  Gitea release the operator version is tested with (gitea/gitea:1.27.3
+                  for this one), pulled from the manager's --image-registry when that is
+                  set, and upgrading the operator upgrades it. Set it to pin a release.
+                  Changing it, or the default changing, is guarded (see upgrade): the
+                  pod keeps the image it last ran while the change is a downgrade, an
+                  upgrade path the forge doesn't support, or waiting for its pre-upgrade
+                  backup; the ImageApplied condition says which. Pin a versioned tag: a
+                  tag without a version (latest) can't be checked.
                 type: string
               imagePullSecrets:
                 description: |-

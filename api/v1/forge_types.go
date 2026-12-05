@@ -194,12 +194,15 @@ type ForgeSpec struct {
 	// +optional
 	PrometheusLabels map[string]string `json:"prometheusLabels,omitempty"`
 
-	// image is the Gitea or Forgejo image to run. Changing it is guarded
-	// (see upgrade): the pod keeps the image it last ran while the change is
-	// a downgrade, an upgrade path the forge doesn't support, or waiting for
-	// its pre-upgrade backup; the ImageApplied condition says which. Pin a
-	// versioned tag: a tag without a version (latest) can't be checked.
-	// +kubebuilder:default:="gitea/gitea:1.27.3"
+	// image is the Gitea or Forgejo image to run. Unset, the forge runs the
+	// Gitea release the operator version is tested with (gitea/gitea:1.27.3
+	// for this one), pulled from the manager's --image-registry when that is
+	// set, and upgrading the operator upgrades it. Set it to pin a release.
+	// Changing it, or the default changing, is guarded (see upgrade): the
+	// pod keeps the image it last ran while the change is a downgrade, an
+	// upgrade path the forge doesn't support, or waiting for its pre-upgrade
+	// backup; the ImageApplied condition says which. Pin a versioned tag: a
+	// tag without a version (latest) can't be checked.
 	// +optional
 	Image string `json:"image,omitempty"`
 
@@ -830,7 +833,7 @@ type GiteaBackupStatus struct {
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp"
 // +kubebuilder:printcolumn:name="Host",type="string",priority=1,JSONPath=".status.host"
 // +kubebuilder:printcolumn:name="Rootless",type="boolean",priority=1,JSONPath=".spec.rootless"
-// +kubebuilder:printcolumn:name="Image",type="string",priority=1,JSONPath=".spec.image"
+// +kubebuilder:printcolumn:name="Image",type="string",priority=1,JSONPath=".status.image"
 // +kubebuilder:printcolumn:name="Version",type="string",priority=1,JSONPath=".status.version"
 type Forge struct {
 	metav1.TypeMeta `json:",inline"`

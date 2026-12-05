@@ -762,7 +762,7 @@ func ephemeralForgejoPod(runner *hyperv1.Runner, t runnerTarget, name, handle st
 		return nil, err
 	}
 	c := &tmpl.Spec.Containers[0]
-	c.Image = forgejoRunnerImage
+	c.Image = defaultImage(forgejoRunnerImage)
 	c.Command = []string{"forgejo-runner", "-c", runnerConfigDir + "/" + runnerConfigKey, "one-job",
 		"--url", t.url, "--uuid", creds.UUID,
 		"--token-url", "file://" + runnerTokenDir + "/" + runnerTokenKey,

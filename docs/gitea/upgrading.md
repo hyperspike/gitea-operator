@@ -9,6 +9,12 @@ spec:
   image: gitea/gitea:1.27.3
 ```
 
+Without `spec.image`, a `Forge` runs the Gitea release its operator version
+was tested with, so upgrading the operator can upgrade the forge too. Set
+`spec.image` to choose when the forge upgrades. Older `Forge`s have
+`spec.image` stored already, since the CRD used to default it, and stay on
+that release until you change it.
+
 The StatefulSet rolls the pod. Before the new forge starts, its `migrate`
 init container runs the forge's own database migrations, so a failed
 migration leaves the pod in `Init` with the old data untouched, rather than
@@ -34,10 +40,12 @@ event; it still reconciles, but anvil may fail to create the administrator.
 ### How a change of image is guarded
 
 Forges migrate their database when they start and can't migrate it back,
-so the operator doesn't roll the pod onto every new `spec.image`. It
+so the operator doesn't roll the pod onto every new `spec.image`, nor onto
+a new default image when `spec.image` is unset and the operator is
+upgraded or given an `--image-registry`. It
 records the image the pod last ran ready, and its release, in
 `status.image` and `status.version` (`kubectl get forge -o wide` shows
-the version), and compares the new image with them. The release is the
+both), and compares the new image with them. The release is the
 tag's when the tag names one (`1.27.3`), and otherwise (`latest`,
 `nightly`, `1.27`, an rc) the one the forge's API reports. A tag that
 names only some of the version, such as `forgejo:17` or `gitea:1.27`,
@@ -69,7 +77,8 @@ image you mean:
 kubectl annotate forge <name> hyperspike.io/allow-image=gitea/gitea:1.26.1
 ```
 
-The annotation only lets that exact `spec.image` through, so one left
+The annotation only lets that exact image (`spec.image`, or the default
+image when it's unset) through, so one left
 behind can't let a later mistake through. The pre-upgrade backup is still
 taken.
 

@@ -139,15 +139,15 @@ func imageVersion(img string) (v forgeVersion, ok bool) {
 // warns once when it becomes one that isn't.
 func (r *ForgeReconciler) markForgeVersion(gitea *hyperv1.Forge) {
 	forge, minimum := "Gitea", minGiteaVersion
-	if isForgejo(gitea.Spec.Image) {
+	if isForgejo(forgeImage(gitea)) {
 		forge, minimum = "Forgejo", minForgejoVersion
 	}
-	v, ok := imageVersion(gitea.Spec.Image)
+	v, ok := imageVersion(forgeImage(gitea))
 	switch {
 	case !ok:
 		markGitea(gitea, conditionForgeVersionSupported, metav1.ConditionUnknown, "UnknownVersion",
 			fmt.Sprintf("can't tell the %s release from %s; the operator supports %s %s and later",
-				forge, gitea.Spec.Image, forge, minimum))
+				forge, forgeImage(gitea), forge, minimum))
 	case v.less(minimum):
 		msg := fmt.Sprintf("%s %s is older than %s, the oldest release the operator supports; creating the admin may fail",
 			forge, v, minimum)

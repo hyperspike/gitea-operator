@@ -529,7 +529,7 @@ func (r *ForgeReconciler) upsertCNPG(ctx context.Context, gitea *hyperv1.Forge) 
 		},
 		Spec: cnpgv1.ClusterSpec{
 			Instances: 2,
-			ImageName: "ghcr.io/cloudnative-pg/postgresql:17",
+			ImageName: defaultImage(cnpgImage),
 			StorageConfiguration: cnpgv1.StorageConfiguration{
 				Size: sizeString(databaseSize(gitea)),
 			},
@@ -569,6 +569,12 @@ func (r *ForgeReconciler) upsertCNPG(ctx context.Context, gitea *hyperv1.Forge) 
 	// CNPG rolls the instances onto new resources, replicas first.
 	if !equality.Semantic.DeepEqual(existing.Spec.Resources, cnpg.Spec.Resources) {
 		existing.Spec.Resources = cnpg.Spec.Resources
+		changed = true
+	}
+	// A new default image or --image-registry rolls the instances onto it,
+	// replicas first. The major version stays 17, so it is a minor update.
+	if existing.Spec.ImageName != cnpg.Spec.ImageName {
+		existing.Spec.ImageName = cnpg.Spec.ImageName
 		changed = true
 	}
 	if !changed {
@@ -625,7 +631,7 @@ func (r *ForgeReconciler) upsertPG(ctx context.Context, gitea *hyperv1.Forge) er
 		pg.Spec.Sidecars = []zalandov1.Sidecar{
 			{
 				Name:        "exporter",
-				DockerImage: "quay.io/prometheuscommunity/postgres-exporter:v0.15.0",
+				DockerImage: defaultImage(postgresExporterImage),
 				Ports: []corev1.ContainerPort{
 					{
 						Name:          "metrics",
@@ -696,6 +702,12 @@ func (r *ForgeReconciler) upsertPG(ctx context.Context, gitea *hyperv1.Forge) er
 			existing.Annotations = map[string]string{}
 		}
 		existing.Annotations[postgresResourcesHashKey] = hash
+		changed = true
+	}
+	// The exporter sidecar follows spec.prometheus, a new default image and
+	// --image-registry; the Zalando operator rolls the instances onto it.
+	if !equality.Semantic.DeepEqual(existing.Spec.Sidecars, pg.Spec.Sidecars) {
+		existing.Spec.Sidecars = pg.Spec.Sidecars
 		changed = true
 	}
 	if !changed {
@@ -1719,9 +1731,9 @@ func env(in map[string]string) []corev1.EnvVar {
 
 func image(gitea *hyperv1.Forge) string {
 	if gitea.Spec.Rootless {
-		return rootlessImage(gitea.Spec.Image)
+		return rootlessImage(forgeImage(gitea))
 	}
-	return gitea.Spec.Image
+	return forgeImage(gitea)
 }
 
 // rootlessImage returns the rootless variant of a Gitea image, which upstream

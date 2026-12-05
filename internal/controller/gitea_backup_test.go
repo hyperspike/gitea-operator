@@ -373,7 +373,7 @@ var _ = Describe("Gitea backups", func() {
 			Expect(b.Finalizers).To(ContainElement(backupFinalizer))
 			Expect(b.Labels).To(HaveKeyWithValue(backupInstanceLabel, name))
 			Expect(b.Status.Phase).To(Equal(hyperv1.BackupPending))
-			Expect(b.Status.Forge).To(Equal(g.Spec.Image))
+			Expect(b.Status.Forge).To(Equal(forgeImage(g)))
 			Expect(b.Status.Destination).To(Equal(&hyperv1.BackupDestination{
 				Type: S3, Region: "us-east-2", Bucket: backupBucketName(g), Path: name + "-now/",
 			}))

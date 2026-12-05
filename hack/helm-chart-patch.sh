@@ -38,6 +38,10 @@ patch() {
 patch "$manager" 'forge-operator.leaderElect' \
 	's/(\n(\s*)\{\{- range \.Values\.manager\.args \}\})/\n$2\{\{- if include "forge-operator.leaderElect" . \}\}\n$2- --leader-elect\n$2\{\{- end \}\}$1/'
 
+# The registry mirror (manager.imageRegistry), after leader election.
+patch "$manager" '.Values.manager.imageRegistry' \
+	's/(\n(\s*)\{\{- range \.Values\.manager\.args \}\})/\n$2\{\{- with \.Values\.manager\.imageRegistry \}\}\n$2- --image-registry=\{\{ \. \}\}\n$2\{\{- end \}\}$1/'
+
 # Deployment selector and pod labels.
 patch "$manager" 'forge-operator.selectorLabels' \
 	's/(  selector:\n    matchLabels:\n)      control-plane: controller-manager\n/$1      '"${selector//INDENT/6}"'\n/;

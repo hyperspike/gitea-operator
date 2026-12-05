@@ -84,6 +84,7 @@ func main() {
 	var watchNamespaces string
 	var eksClusterName, eksClusterRegion, issuer string
 	var runnerWebhookAddr, runnerWebhookURL string
+	var imageRegistry string
 	flag.StringVar(&eksClusterName, "eks-cluster-name", os.Getenv("EKS_CLUSTER_NAME"),
 		"The EKS cluster the operator runs in, for Gitea object storage using EKS Pod Identity.")
 	flag.StringVar(&eksClusterRegion, "eks-cluster-region", os.Getenv("EKS_CLUSTER_REGION"),
@@ -115,6 +116,10 @@ func main() {
 		"Comma-separated list of namespaces to watch. Empty (the default) watches all namespaces. "+
 			"Defaults to the WATCH_NAMESPACE environment variable. When restricted, the cert-manager "+
 			"namespace is always included.")
+	flag.StringVar(&imageRegistry, "image-registry", os.Getenv("IMAGE_REGISTRY"),
+		"Registry, with an optional path such as registry.internal/mirror, to pull the images the operator "+
+			"deploys by default from, keeping their repository path and tag. Images set in a resource's spec "+
+			"are used as given. Empty (the default) pulls from the upstream registries.")
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "0", "The address the metrics endpoint binds to. "+
 		"Use :8443 for HTTPS or :8080 for HTTP. 0 (the default) disables the metrics server.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
@@ -147,6 +152,7 @@ func main() {
 	hclient.Azure.IPRanges = splitList(azureIPRanges)
 
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
+	mustSetImageRegistry(imageRegistry)
 
 	// if the enable-http2 flag is false (the default), http/2 should be disabled
 	// due to its vulnerabilities. More specifically, disabling http/2 will
@@ -376,6 +382,15 @@ func main() {
 	setupLog.Info("starting manager")
 	if err := mgr.Start(ctrl.SetupSignalHandler()); err != nil {
 		setupLog.Error(err, "problem running manager")
+		os.Exit(1)
+	}
+}
+
+// mustSetImageRegistry applies --image-registry, exiting when it isn't a
+// registry host and path.
+func mustSetImageRegistry(registry string) {
+	if err := controller.SetImageRegistry(registry); err != nil {
+		setupLog.Error(err, "invalid --image-registry")
 		os.Exit(1)
 	}
 }

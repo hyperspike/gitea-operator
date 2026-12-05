@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -465,5 +466,75 @@ func TestRecordImage(t *testing.T) {
 	}
 	if g.Status.Version != version1273 || len(env.rec.Events) != 0 {
 		t.Errorf("version %q, %d events; want 1.27.3 and no Upgraded event", g.Status.Version, len(env.rec.Events))
+	}
+}
+
+// TestGuardImageDefault: a Forge without spec.image is guarded on the
+// default image it would run, which an operator upgrade or
+// --image-registry changes.
+func TestGuardImageDefault(t *testing.T) {
+	ctx := context.Background()
+	if defaultForgeImage != gitea1273 {
+		t.Skipf("written for a %s default", gitea1273)
+	}
+
+	// A default older than the running release is a downgrade: held, and
+	// the annotation names the default image.
+	env := newUpgradeEnv(t)
+	g := upgradeForge("", gitea1280, false)
+	if err := env.r.guardImage(ctx, g); err != nil {
+		t.Fatal(err)
+	}
+	c := imageApplied(t, g)
+	if c.Reason != reasonImageDowngrade || image(g) != gitea1280 {
+		t.Fatalf("condition %v, image %s", c, image(g))
+	}
+	if !strings.Contains(c.Message, allowImageAnnotation+"="+gitea1273) {
+		t.Errorf("message %q doesn't name the default image to allow", c.Message)
+	}
+	g = upgradeForge("", gitea1280, false)
+	g.Annotations = map[string]string{allowImageAnnotation: gitea1273}
+	if err := env.r.guardImage(ctx, g); err != nil {
+		t.Fatal(err)
+	}
+	if c := imageApplied(t, g); c.Status != metav1.ConditionTrue || g.Spec.Image != "" || image(g) != gitea1273 {
+		t.Errorf("condition %v, spec.image %q, image %s", c, g.Spec.Image, image(g))
+	}
+
+	// A newer default backs up first.
+	env = newUpgradeEnv(t)
+	g = upgradeForge("", "gitea/gitea:1.26.1", true)
+	if err := env.r.guardImage(ctx, g); err != nil {
+		t.Fatal(err)
+	}
+	if c := imageApplied(t, g); c.Reason != reasonUpgradeBackup || image(g) != "gitea/gitea:1.26.1" {
+		t.Fatalf("condition %v, image %s", c, image(g))
+	}
+	key := types.NamespacedName{Name: "git-pre-upgrade-1.27.3", Namespace: upgradeNS}
+	if err := env.c.Get(ctx, key, &hyperv1.Backup{}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Moving the same release onto a mirror needs no backup.
+	old := ImageRegistry
+	t.Cleanup(func() { ImageRegistry = old })
+	if err := SetImageRegistry("registry.internal/mirror"); err != nil {
+		t.Fatal(err)
+	}
+	env = newUpgradeEnv(t)
+	g = upgradeForge("", gitea1273, true)
+	g.Status.Version = version1273
+	if err := env.r.guardImage(ctx, g); err != nil {
+		t.Fatal(err)
+	}
+	if c := imageApplied(t, g); c.Status != metav1.ConditionTrue || image(g) != "registry.internal/mirror/"+gitea1273 {
+		t.Errorf("condition %v, image %s", c, image(g))
+	}
+	list := &hyperv1.BackupList{}
+	if err := env.c.List(ctx, list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Items) != 0 {
+		t.Errorf("%d Backups, want none for the same release", len(list.Items))
 	}
 }

@@ -35,6 +35,15 @@ manager:
   ##
   leaderElection: true
 
+  ## Registry, with an optional path, to pull the images the operator deploys
+  ## by default from (anvil, runners, database images, the default forge),
+  ## keeping their repository path and tag: ghcr.io/hyperspike/anvil:v0.6.0
+  ## is pulled as registry.internal/mirror/hyperspike/anvil:v0.6.0. Images
+  ## set in a resource's spec are used as given. See "Mirrored and air-gapped
+  ## registries" in docs/installation.md.
+  ##
+  # imageRegistry: registry.internal/mirror
+
   ## Extra arguments. To restrict the namespaces the operator watches, add a
   ## comma-separated list (the cert-manager namespace is always added):
   ##   - --watch-namespaces=git,default

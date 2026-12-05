@@ -49,8 +49,8 @@ const (
 	reasonUpgradeBackup       = "BackingUp"
 	reasonUpgradeBackupFailed = "UpgradeBackupFailed"
 
-	// allowImageAnnotation, set on a Forge to the value of its spec.image,
-	// lets that image through the downgrade and upgrade path checks. It
+	// allowImageAnnotation, set on a Forge to the image it should run
+	// (spec.image, or the default image when that is unset), lets that image through the downgrade and upgrade path checks. It
 	// names the image so that, left behind, it can't let a later mistake
 	// through.
 	allowImageAnnotation = "hyperspike.io/allow-image"
@@ -129,9 +129,9 @@ func (r *ForgeReconciler) checkImageChange(ctx context.Context, gitea *hyperv1.F
 	from, fromOK := parseVersion(fromSrc)
 	to, toOK := imageVersion(target)
 	sameForge := isForgejo(running) == isForgejo(target)
-	if gitea.Annotations[allowImageAnnotation] != gitea.Spec.Image {
+	if gitea.Annotations[allowImageAnnotation] != forgeImage(gitea) {
 		if reason, msg := upgradePath(running, target, from, fromOK, to, toOK); reason != "" {
-			return reason, msg + fmt.Sprintf("; to run it anyway, annotate the Forge %s=%s", allowImageAnnotation, gitea.Spec.Image), nil
+			return reason, msg + fmt.Sprintf("; to run it anyway, annotate the Forge %s=%s", allowImageAnnotation, forgeImage(gitea)), nil
 		}
 	}
 	if sameForge && sameRelease(fromSrc, imageTag(target)) {
