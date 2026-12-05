@@ -28,12 +28,13 @@ import (
 
 func TestImageVersion(t *testing.T) {
 	for img, want := range map[string]*forgeVersion{
-		"gitea/gitea:1.27.3":                           {1, 27},
-		"gitea/gitea:1.27":                             {1, 27},
-		"gitea/gitea:1.24.0-rootless":                  {1, 24},
-		"localhost:5000/gitea:v1.22.1@sha256:abc":      {1, 22},
-		"codeberg.org/forgejo/forgejo:17":              {17, 0},
-		"codeberg.org/forgejo/forgejo:10.0.3-rootless": {10, 0},
+		"gitea/gitea:1.27.3":                           {1, 27, 3},
+		"gitea/gitea:1.27":                             {1, 27, 0},
+		"gitea/gitea:1.24.0-rootless":                  {1, 24, 0},
+		"localhost:5000/gitea:v1.22.1@sha256:abc":      {1, 22, 1},
+		"codeberg.org/forgejo/forgejo:17":              {17, 0, 0},
+		"codeberg.org/forgejo/forgejo:10.0.3-rootless": {10, 0, 3},
+		"gitea/gitea:1.28.0-rc1":                       {1, 28, 0},
 		"gitea/gitea:latest":                           nil,
 		"gitea/gitea:nightly":                          nil,
 		"gitea/gitea":                                  nil,

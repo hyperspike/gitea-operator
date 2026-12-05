@@ -32,7 +32,13 @@ Follow `Ready`'s reason:
 **Pod stuck in `Init` after changing `spec.image`.** The `migrate` init
 container runs the forge's database migrations. Its log says why it fails.
 To go back, set the old image; if the migration had partly run, restore the
-backup you took before the upgrade.
+backup you took before the upgrade (the `<name>-pre-upgrade-<version>`
+Backup when `spec.backup` is set).
+
+**`spec.image` changed but the pod didn't roll.** `ImageApplied` is False:
+its reason says whether the change is a downgrade, an upgrade the forge
+can't migrate, or waiting for its pre-upgrade backup. See
+[Upgrading](gitea/upgrading.md#how-a-change-of-image-is-guarded).
 
 **`ForgeVersionSupported` is False.** The image's release is older than
 Gitea 1.20 or Forgejo 11, whose databases anvil can't drive.
