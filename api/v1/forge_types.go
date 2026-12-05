@@ -787,8 +787,9 @@ type ForgeStatus struct {
 	// +optional
 	Image string `json:"image,omitempty"`
 
-	// version is the forge release that image is, as the forge's API
-	// reports it, or as its tag names it when the API doesn't say.
+	// version is the forge release that image is: the one its tag names,
+	// or for a tag that doesn't name one release (latest, nightly, 1.27,
+	// a pre-release), the one the forge's API reports.
 	// +optional
 	Version string `json:"version,omitempty"`
 

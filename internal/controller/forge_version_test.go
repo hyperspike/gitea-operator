@@ -34,6 +34,7 @@ func TestImageVersion(t *testing.T) {
 		"localhost:5000/gitea:v1.22.1@sha256:abc":      {1, 22, 1},
 		"codeberg.org/forgejo/forgejo:17":              {17, 0, 0},
 		"codeberg.org/forgejo/forgejo:10.0.3-rootless": {10, 0, 3},
+		"gitea/gitea:1.28.0-rc1":                       {1, 28, 0},
 		"gitea/gitea:latest":                           nil,
 		"gitea/gitea:nightly":                          nil,
 		"gitea/gitea":                                  nil,

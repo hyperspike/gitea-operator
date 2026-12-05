@@ -258,6 +258,7 @@ func main() {
 	}
 	forgeReconciler := &controller.ForgeReconciler{
 		Client:             mgr.GetClient(),
+		APIReader:          mgr.GetAPIReader(),
 		Scheme:             mgr.GetScheme(),
 		Recorder:           mgr.GetEventRecorder("forge-controller"),
 		OpenShift:          openShift,

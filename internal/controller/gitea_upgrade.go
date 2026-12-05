@@ -75,16 +75,29 @@ var (
 // or one whose pre-upgrade backup hasn't completed) holds the pod on the
 // image it last ran, by setting spec.image to that in memory: everything
 // built from the spec this reconcile (the StatefulSet, the anvil sidecar's
-// variant) then matches the forge that's running. Reconcile writes only
-// status, so the stored spec keeps the user's image.
+// variant) then matches the forge that's running. The held spec.image must
+// never be stored: anything that writes the Forge's spec or metadata during
+// the reconcile patches only what it changes (see upsertObject).
+//
+// A change the guard has released stays released: once the StatefulSet's
+// template has the new image, the pod may already be migrating the
+// database, and holding again (because the pre-upgrade Backup was deleted,
+// or the allow-image annotation removed) would roll it back onto a
+// database the old release can't read.
 func (r *ForgeReconciler) guardImage(ctx context.Context, gitea *hyperv1.Forge) error {
-	running, err := r.runningImage(ctx, gitea)
+	sts, err := r.forgeStatefulSet(ctx, gitea)
 	if err != nil {
 		return err
 	}
+	running := runningImage(gitea, sts)
 	target := image(gitea)
 	if running == "" || running == target {
 		markGitea(gitea, conditionImageApplied, metav1.ConditionTrue, reasonImageCurrent, target+" is applied")
+		return nil
+	}
+	if c := forgeContainer(sts); c != nil && c.Image == target {
+		markGitea(gitea, conditionImageApplied, metav1.ConditionTrue, reasonImageCurrent,
+			fmt.Sprintf("%s is applied, replacing %s", target, running))
 		return nil
 	}
 	reason, msg, err := r.checkImageChange(ctx, gitea, running, target)
@@ -112,7 +125,8 @@ func (r *ForgeReconciler) guardImage(ctx context.Context, gitea *hyperv1.Forge) 
 // checkImageChange returns why the pod can't move from running to target
 // yet, or an empty reason when it can.
 func (r *ForgeReconciler) checkImageChange(ctx context.Context, gitea *hyperv1.Forge, running, target string) (reason, msg string, err error) {
-	from, fromOK := runningVersion(gitea, running)
+	fromSrc := runningVersion(gitea, running)
+	from, fromOK := parseVersion(fromSrc)
 	to, toOK := imageVersion(target)
 	sameForge := isForgejo(running) == isForgejo(target)
 	if gitea.Annotations[allowImageAnnotation] != gitea.Spec.Image {
@@ -120,7 +134,7 @@ func (r *ForgeReconciler) checkImageChange(ctx context.Context, gitea *hyperv1.F
 			return reason, msg + fmt.Sprintf("; to run it anyway, annotate the Forge %s=%s", allowImageAnnotation, gitea.Spec.Image), nil
 		}
 	}
-	if sameForge && fromOK && toOK && from == to {
+	if sameForge && sameRelease(fromSrc, imageTag(target)) {
 		// The same release (another registry, a digest, rootless): no
 		// migration runs, so there's nothing to back up for.
 		return "", "", nil
@@ -151,12 +165,29 @@ func upgradePath(running, target string, from forgeVersion, fromOK bool, to forg
 			return reasonUnsupportedUpgrade, fmt.Sprintf(
 				"Forgejo %s can't migrate a Gitea database: move to Forgejo %s first, then to %s", to, lastForgejoFromGitea, to)
 		}
-	case fromOK && toOK && to.less(from):
+	// A tag naming fewer parts (forgejo:17, gitea:1.27) floats to the
+	// newest release it matches, so it's compared on the parts it names.
+	case fromOK && toOK && to.less(from.truncate(releaseParts(imageTag(target)))):
 		return reasonImageDowngrade, fmt.Sprintf(
 			"%s is older than %s, the release the forge last ran, and forges can't migrate their database back; "+
 				"restore a backup into a new Forge to go back", target, from)
 	}
 	return "", ""
+}
+
+// sameRelease reports whether two versions name the same final release.
+// A pre-release or development build may lack migrations its release has,
+// and a floating tag may name a newer patch release.
+func sameRelease(a, b string) bool {
+	va, _, finalA, okA := parseRelease(a)
+	vb, _, finalB, okB := parseRelease(b)
+	return okA && okB && finalA && finalB && va == vb
+}
+
+// releaseParts returns how many of major, minor and patch a version names.
+func releaseParts(s string) int {
+	_, parts, _, _ := parseRelease(s)
+	return parts
 }
 
 // full returns major.minor.patch.
@@ -258,41 +289,54 @@ func upgradeKey(target string, to forgeVersion, toOK bool) string {
 	return hex.EncodeToString(sum[:])[:10]
 }
 
+// forgeStatefulSet reads the forge's StatefulSet from the API server, not
+// the cache: guardImage decides from its template whether an upgrade was
+// released, and a cached copy from before this reconcile's last update
+// would hold it again. Nil when there's none.
+func (r *ForgeReconciler) forgeStatefulSet(ctx context.Context, gitea *hyperv1.Forge) (*appsv1.StatefulSet, error) {
+	var reader client.Reader = r.Client
+	if r.APIReader != nil {
+		reader = r.APIReader
+	}
+	sts := &appsv1.StatefulSet{}
+	err := reader.Get(ctx, types.NamespacedName{Name: gitea.Name, Namespace: gitea.Namespace}, sts)
+	if apierrors.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return sts, nil
+}
+
 // runningImage returns the image the forge's pod last ran ready:
 // status.image, or for a forge that hasn't recorded one, the image of its
 // StatefulSet while that runs ready. Empty means no pod has run, and the
 // first image needs no guard.
-func (r *ForgeReconciler) runningImage(ctx context.Context, gitea *hyperv1.Forge) (string, error) {
+func runningImage(gitea *hyperv1.Forge, sts *appsv1.StatefulSet) string {
 	if gitea.Status.Image != "" {
-		return gitea.Status.Image, nil
-	}
-	sts := &appsv1.StatefulSet{}
-	err := r.Get(ctx, types.NamespacedName{Name: gitea.Name, Namespace: gitea.Namespace}, sts)
-	if apierrors.IsNotFound(err) {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
+		return gitea.Status.Image
 	}
 	c := forgeContainer(sts)
 	if c == nil || !stsUp(sts) {
-		return "", nil
+		return ""
 	}
-	// Recorded now, so the Backup controller labels a pre-upgrade backup
-	// with this image rather than the one it's for.
+	// Recorded for the status write at the end of the reconcile. A
+	// pre-upgrade Backup carries this image in its upgrade-from
+	// annotation, so it doesn't depend on that write landing first.
 	gitea.Status.Image = c.Image
-	return c.Image, nil
+	return c.Image
 }
 
 // runningVersion returns the release of the running image: status.version
-// when it's for that image, else its tag's.
-func runningVersion(gitea *hyperv1.Forge, running string) (forgeVersion, bool) {
+// when it's for that image, else its tag.
+func runningVersion(gitea *hyperv1.Forge, running string) string {
 	if gitea.Status.Image == running && gitea.Status.Version != "" {
-		if v, ok := parseVersion(gitea.Status.Version); ok {
-			return v, true
+		if _, ok := parseVersion(gitea.Status.Version); ok {
+			return gitea.Status.Version
 		}
 	}
-	return imageVersion(running)
+	return imageTag(running)
 }
 
 // heldImage returns the spec.image that deploys running: image() adds the
@@ -305,6 +349,9 @@ func heldImage(running string, rootless bool) string {
 }
 
 func forgeContainer(sts *appsv1.StatefulSet) *corev1.Container {
+	if sts == nil {
+		return nil
+	}
 	for i, c := range sts.Spec.Template.Spec.Containers {
 		if c.Name == Gitea {
 			return &sts.Spec.Template.Spec.Containers[i]
@@ -343,36 +390,52 @@ func (r *ForgeReconciler) recordImage(ctx context.Context, gitea *hyperv1.Forge)
 	return nil
 }
 
-// recordAPIVersion records the version the forge's API reports, which
-// covers images whose tag doesn't name one. A forge that requires signing
+// recordAPIVersion records the version the forge's API reports, for images
+// whose tag doesn't name one final release (latest, nightly, 1.27, an rc).
+// A tag that does is the release the pod runs, so the API isn't asked. A
+// floating tag can move to another release when the pod restarts, so its
+// version is asked again on each reconcile. A forge that requires signing
 // in may not answer; the tag's version stays.
 func (r *ForgeReconciler) recordAPIVersion(ctx context.Context, gitea *hyperv1.Forge) {
 	if gitea.Status.Image != image(gitea) {
 		return
 	}
+	if _, _, final, _ := parseRelease(imageTag(gitea.Status.Image)); final {
+		return
+	}
+	v, err := r.apiVersion(ctx, gitea)
+	if err != nil {
+		log.FromContext(ctx).V(1).Info("can't read the forge's version from its API", "error", err.Error())
+		return
+	}
+	if _, ok := parseVersion(v); ok {
+		gitea.Status.Version = v
+	}
+}
+
+// apiVersion returns the version the forge's /api/v1/version reports.
+func (r *ForgeReconciler) apiVersion(ctx context.Context, gitea *hyperv1.Forge) (string, error) {
 	httpClient, err := r.httpClient(ctx, gitea)
 	if err != nil {
-		return
+		return "", err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL(gitea)+"/api/v1/version", nil)
 	if err != nil {
-		return
+		return "", err
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return
+		return "", err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return
+		return "", fmt.Errorf("GET /api/v1/version: %s", resp.Status)
 	}
 	var body struct {
 		Version string `json:"version"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&body); err != nil {
-		return
+		return "", err
 	}
-	if _, ok := parseVersion(body.Version); ok {
-		gitea.Status.Version = body.Version
-	}
+	return body.Version, nil
 }

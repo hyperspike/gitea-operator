@@ -571,7 +571,7 @@ _Appears in:_
 | `ready` _boolean_ | ready mirrors the Ready condition.<br />It is deprecated in favour of the Ready condition: it is still set,<br />and will be removed in a later release. |  | Required: \{\} <br /> |
 | `backup` _[GiteaBackupStatus](#giteabackupstatus)_ | backup reports the instance's backups. |  | Optional: \{\} <br /> |
 | `image` _string_ | image is the image the forge's pod last ran ready. Changes to<br />spec.image are checked against it. |  | Optional: \{\} <br /> |
-| `version` _string_ | version is the forge release that image is, as the forge's API<br />reports it, or as its tag names it when the API doesn't say. |  | Optional: \{\} <br /> |
+| `version` _string_ | version is the forge release that image is: the one its tag names,<br />or for a tag that doesn't name one release (latest, nightly, 1.27,<br />a pre-release), the one the forge's API reports. |  | Optional: \{\} <br /> |
 | `host` _string_ | host is the external hostname the instance is served at, from<br />spec.gateway.host or spec.ingress.host. |  | MaxLength: 253 <br />Optional: \{\} <br /> |
 
 

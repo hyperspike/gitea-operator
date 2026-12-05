@@ -69,6 +69,12 @@ func TestUpgradePath(t *testing.T) {
 		{gitea + "1.23.0", forgejo + "10.0.0", reasonUnsupportedUpgrade},
 		{gitea + "1.22.6", forgejo + "11.0.0", reasonUnsupportedUpgrade},
 		{gitea + "latest", forgejo + "10.0.0", reasonUnsupportedUpgrade},
+		// Floating tags name the newest release they match.
+		{forgejo + "17.0.2", forgejo + "17", ""},
+		{gitea + version1273, gitea + "1.27", ""},
+		{gitea + version1273, gitea + "1.27-rootless", ""},
+		{gitea + version1273, gitea + "1.26", reasonImageDowngrade},
+		{forgejo + "17.0.2", forgejo + "16", reasonImageDowngrade},
 	} {
 		from, fromOK := imageVersion(tc.from)
 		to, toOK := imageVersion(tc.to)
@@ -328,6 +334,60 @@ func TestGuardImageSameRelease(t *testing.T) {
 	}
 	if c := imageApplied(t, g); c.Status != metav1.ConditionTrue {
 		t.Errorf("condition %v", c)
+	}
+}
+
+func TestSameRelease(t *testing.T) {
+	for _, tc := range []struct {
+		a, b string
+		want bool
+	}{
+		{version1273, version1273, true},
+		{version1273, "v1.27.3-rootless", true},
+		{"11.0.1+gitea-1.22.0", "11.0.1", true},
+		{"1.28.0+dev-40-gabc", "1.28.0", false},
+		{"1.28.0-rc1", "1.28.0", false},
+		{"1.27", version1273, false},
+		{"latest", "latest", false},
+	} {
+		if got := sameRelease(tc.a, tc.b); got != tc.want {
+			t.Errorf("sameRelease(%s, %s) = %t, want %t", tc.a, tc.b, got, tc.want)
+		}
+	}
+}
+
+// TestGuardImagePreRelease: a development build backs up before its release.
+func TestGuardImagePreRelease(t *testing.T) {
+	ctx := context.Background()
+	env := newUpgradeEnv(t)
+	g := upgradeForge(gitea1280, "gitea/gitea:nightly", true)
+	g.Status.Version = "1.28.0+dev-40-gabc"
+	if err := env.r.guardImage(ctx, g); err != nil {
+		t.Fatal(err)
+	}
+	if c := imageApplied(t, g); c.Reason != reasonUpgradeBackup {
+		t.Errorf("condition %v, want a backup first", c)
+	}
+}
+
+// TestGuardImageReleased: once the StatefulSet has the new image, the
+// upgrade isn't held again, though its backup is gone.
+func TestGuardImageReleased(t *testing.T) {
+	ctx := context.Background()
+	env := newUpgradeEnv(t, upgradeSts(gitea1280, false))
+	g := upgradeForge(gitea1280, gitea1273, true)
+	if err := env.r.guardImage(ctx, g); err != nil {
+		t.Fatal(err)
+	}
+	if c := imageApplied(t, g); c.Status != metav1.ConditionTrue || g.Spec.Image != gitea1280 {
+		t.Errorf("condition %v, image %s", c, g.Spec.Image)
+	}
+	list := &hyperv1.BackupList{}
+	if err := env.c.List(ctx, list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Items) != 0 {
+		t.Errorf("%d Backups, want none", len(list.Items))
 	}
 }
 

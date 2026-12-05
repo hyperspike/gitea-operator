@@ -250,6 +250,21 @@ var _ = Describe("Gitea object storage", func() {
 			Expect(backupBucketName(g)).To(HavePrefix("gitea-operator-backup-"))
 		})
 
+		It("stores the finalizer and prefix without the image an upgrade is held on", func() {
+			g := newObjectGitea(hyperspikeiov1.ObjectSpec{Type: S3})
+			want := g.Spec.Image
+			g.Spec.Image = "gitea/gitea:1.20.0" // guardImage's hold, in memory
+			g.Status.Image = "gitea/gitea:1.20.0"
+
+			_, _, err := upsertKeys(ctx, r, g)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(stored().Spec.Image).To(Equal(want))
+			Expect(stored().Finalizers).To(ContainElement(objectFinalizer))
+			Expect(stored().Annotations).To(HaveKeyWithValue(objectPrefixAnnotation, hclient.NamePrefix))
+			Expect(g.Spec.Image).To(Equal("gitea/gitea:1.20.0"), "the hold lasts the reconcile")
+			Expect(g.Status.Image).To(Equal("gitea/gitea:1.20.0"))
+		})
+
 		It("keeps a recorded prefix over the finalizer", func() {
 			g := newObjectGitea(hyperspikeiov1.ObjectSpec{Type: S3})
 			controllerutil.AddFinalizer(g, objectFinalizer)

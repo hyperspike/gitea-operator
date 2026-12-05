@@ -137,6 +137,10 @@ type ForgeReconciler struct {
 	WebhookAllowedHost string
 	// Clock tells the time for key rotation. Nil means the real clock.
 	Clock clock.PassiveClock
+	// APIReader reads what mustn't come from a stale cache: the
+	// StatefulSet's template, from which the upgrade guard tells whether
+	// it released an upgrade. Nil means the client.
+	APIReader client.Reader
 
 	// watched records the Postgres and Valkey kinds SetupWithManager could
 	// watch, whose status changes then requeue their Gitea. One whose CRD

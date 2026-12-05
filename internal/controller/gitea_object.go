@@ -164,13 +164,20 @@ func (r *ForgeReconciler) upsertObject(ctx context.Context, gitea *hyperv1.Forge
 	}
 
 	if !controllerutil.ContainsFinalizer(gitea, objectFinalizer) || recordPrefix {
-		// Update returns the stored status, which would drop what this
-		// reconcile has recorded so far. It stores the prefix annotation
-		// along with the finalizer.
-		status := gitea.Status.DeepCopy()
+		// Patched, not updated: a held upgrade has replaced spec.image in
+		// memory (guardImage), and only the finalizer and the prefix
+		// annotation may be stored. The patch returns the stored spec and
+		// status, which would drop the hold and what this reconcile has
+		// recorded so far; both are put back.
+		base := gitea.DeepCopy()
+		controllerutil.RemoveFinalizer(base, objectFinalizer)
+		if recordPrefix {
+			delete(base.Annotations, objectPrefixAnnotation)
+		}
+		spec, status := gitea.Spec.DeepCopy(), gitea.Status.DeepCopy()
 		controllerutil.AddFinalizer(gitea, objectFinalizer)
-		err := r.Update(ctx, gitea)
-		gitea.Status = *status
+		err := r.Patch(ctx, gitea, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
+		gitea.Spec, gitea.Status = *spec, *status
 		if err != nil {
 			logger.Error(err, "failed to add finalizers")
 			return access, err

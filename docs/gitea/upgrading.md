@@ -35,10 +35,14 @@ event; it still reconciles, but anvil may fail to create the administrator.
 
 Forges migrate their database when they start and can't migrate it back,
 so the operator doesn't roll the pod onto every new `spec.image`. It
-records the image the pod last ran ready, and the release the forge's API
-reports, in `status.image` and `status.version`
-(`kubectl get forge -o wide` shows the version), and compares the new
-image with them. While the change isn't safe the pod keeps running
+records the image the pod last ran ready, and its release, in
+`status.image` and `status.version` (`kubectl get forge -o wide` shows
+the version), and compares the new image with them. The release is the
+tag's when the tag names one (`1.27.3`), and otherwise (`latest`,
+`nightly`, `1.27`, an rc) the one the forge's API reports. A tag that
+names only some of the version, such as `forgejo:17` or `gitea:1.27`,
+picks up the newest release it matches, so it's compared on the parts it
+names: `forgejo:17` on a forge running 17.0.2 isn't a downgrade. While the change isn't safe the pod keeps running
 `status.image`, and the `ImageApplied` condition is False with one of
 these reasons:
 
@@ -51,8 +55,11 @@ these reasons:
 
 `ImageApplied` is True once the StatefulSet has the new image; the pod
 then rolls as described above, and the Forge records the new
-`status.image` once it's ready. Reverting `spec.image` to `status.image`
-releases a held change at once.
+`status.image` once it's ready. A released change stays released while
+the new pod starts: deleting its pre-upgrade `Backup` or the
+`allow-image` annotation then doesn't hold it again, since the new
+release may already be migrating the database. Reverting `spec.image` to
+`status.image` releases a held change at once.
 
 To run a downgrade or an unsupported change on purpose (for instance
 after restoring an older database by hand), annotate the `Forge` with the
@@ -75,7 +82,9 @@ complete before the pod rolls. It is labeled
 `hyperspike.io/upgrade-to=<version>` and, like a `Backup` you create,
 isn't counted or deleted by `spec.backup.keep`; delete it once you're
 happy with the upgrade. Changing only the registry, the digest or
-`rootless` within one release takes no backup.
+`rootless` within one release takes no backup; moving from a
+pre-release or development build (`1.28.0-rc1`, a `nightly` reporting
+`1.28.0+dev`) to its release does, since the release may add migrations.
 
 The backup needs the forge's pod running, since anvil writes it. If the
 pod is down, or to upgrade without one, turn it off:
