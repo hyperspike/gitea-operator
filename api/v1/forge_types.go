@@ -194,8 +194,10 @@ type ForgeSpec struct {
 	// +optional
 	PrometheusLabels map[string]string `json:"prometheusLabels,omitempty"`
 
-	// image is the Gitea or Forgejo image to run.
-	// +kubebuilder:default:="gitea/gitea:1.27.3"
+	// image is the Gitea or Forgejo image to run. Unset, the forge runs the
+	// Gitea release the operator version is tested with (gitea/gitea:1.27.3
+	// for this one), pulled from the manager's --image-registry when that is
+	// set, and upgrading the operator upgrades it. Set it to pin a release.
 	// +optional
 	Image string `json:"image,omitempty"`
 

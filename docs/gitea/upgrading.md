@@ -9,6 +9,12 @@ spec:
   image: gitea/gitea:1.27.3
 ```
 
+Without `spec.image`, a `Forge` runs the Gitea release its operator version
+was tested with, so upgrading the operator can upgrade the forge too. Set
+`spec.image` to choose when the forge upgrades. Older `Forge`s have
+`spec.image` stored already, since the CRD used to default it, and stay on
+that release until you change it.
+
 The StatefulSet rolls the pod. Before the new forge starts, its `migrate`
 init container runs the forge's own database migrations, so a failed
 migration leaves the pod in `Init` with the old data untouched, rather than

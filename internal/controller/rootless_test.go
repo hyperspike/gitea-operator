@@ -78,7 +78,7 @@ var _ = Describe("rootless", func() {
 			Expect(r.upsertGiteaSts(ctx, gitea, "")).To(Succeed())
 			pod := live().Spec.Template.Spec
 			Expect(pod.SecurityContext.RunAsNonRoot).To(BeNil())
-			Expect(pod.Containers[0].Image).To(Equal(gitea.Spec.Image))
+			Expect(pod.Containers[0].Image).To(Equal(forgeImage(gitea)))
 			Expect(pod.Containers[0].SecurityContext.Capabilities.Add).To(ContainElement(corev1.Capability("SYS_CHROOT")))
 		})
 
@@ -99,7 +99,7 @@ var _ = Describe("rootless", func() {
 				Expect(c.SecurityContext.Capabilities.Add).To(BeEmpty(), c.Name)
 				// anvil runs the sidecar and every init container but migrate.
 				if c.Name == Gitea || c.Name == migrateContainer {
-					Expect(c.Image).To(Equal(gitea.Spec.Image+"-rootless"), c.Name)
+					Expect(c.Image).To(Equal(forgeImage(gitea)+"-rootless"), c.Name)
 				} else {
 					Expect(c.Image).To(Equal(anvilImage(gitea)), c.Name)
 				}
@@ -119,7 +119,7 @@ var _ = Describe("rootless", func() {
 			setRootless(false)
 			Expect(r.upsertGiteaSts(ctx, gitea, "")).To(Succeed())
 			pod := live().Spec.Template.Spec
-			Expect(pod.Containers[0].Image).To(Equal(gitea.Spec.Image))
+			Expect(pod.Containers[0].Image).To(Equal(forgeImage(gitea)))
 			Expect(pod.SecurityContext.RunAsNonRoot).To(BeNil())
 		})
 	})

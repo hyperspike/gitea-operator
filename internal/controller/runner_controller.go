@@ -505,7 +505,7 @@ func dindRunnerPod(common []corev1.EnvVar) corev1.PodSpec {
 		InitContainers: []corev1.Container{
 			{
 				Name:          "daemon",
-				Image:         dindImage,
+				Image:         defaultImage(dindImage),
 				RestartPolicy: new(corev1.ContainerRestartPolicyAlways),
 				SecurityContext: &corev1.SecurityContext{
 					Privileged: new(true),
@@ -538,7 +538,7 @@ func dindRunnerPod(common []corev1.EnvVar) corev1.PodSpec {
 				// The image's entrypoint, tini and run.sh, execs
 				// gitea-runner, so it gets the kubelet's SIGTERM.
 				Name:  "runner",
-				Image: runnerImage,
+				Image: defaultImage(runnerImage),
 				Env: append([]corev1.EnvVar{
 					{
 						Name:  "DOCKER_HOST",
@@ -592,7 +592,7 @@ func rootlessRunnerPod(runner *hyperv1.Runner, common []corev1.EnvVar) corev1.Po
 		Containers: []corev1.Container{
 			{
 				Name:    "runner",
-				Image:   runnerRootlessImage,
+				Image:   defaultImage(runnerRootlessImage),
 				Command: []string{"bash", "-c", rootlessRunnerScript},
 				Env:     common,
 				SecurityContext: &corev1.SecurityContext{

@@ -539,7 +539,7 @@ _Appears in:_
 | `rootless` _boolean_ | rootless runs Gitea from the rootless image variant (spec.image with a<br />"-rootless" tag suffix) with every container as UID 1000, no added<br />capabilities and a read-only root filesystem, so the pod meets the<br />"restricted" Pod Security Standard. Turning it on or off rolls the<br />Gitea pod; the data volume is already owned by UID 1000 either way. | false | Optional: \{\} <br /> |
 | `prometheus` _boolean_ | prometheus creates ServiceMonitors for Gitea and its database and cache.<br />Gitea's /metrics then requires a bearer token, generated into the<br />Secret <name>-metrics-token, which its ServiceMonitor sends. | false | Optional: \{\} <br /> |
 | `prometheusLabels` _object (keys:string, values:string)_ | prometheusLabels are added to the ServiceMonitors. |  | Optional: \{\} <br /> |
-| `image` _string_ | image is the Gitea or Forgejo image to run. | gitea/gitea:1.27.3 | Optional: \{\} <br /> |
+| `image` _string_ | image is the Gitea or Forgejo image to run. Unset, the forge runs the<br />Gitea release the operator version is tested with (gitea/gitea:1.27.3<br />for this one), pulled from the manager's --image-registry when that is<br />set, and upgrading the operator upgrades it. Set it to pin a release. |  | Optional: \{\} <br /> |
 | `valkey` _boolean_ | valkey runs a Valkey cache for Gitea. | false | Optional: \{\} <br /> |
 | `tls` _boolean_ | tls serves Gitea over HTTPS with a certificate from cert-manager. | false | Optional: \{\} <br /> |
 | `certIssuer` _string_ | certIssuer is the cert-manager issuer for the TLS certificate. |  | Optional: \{\} <br /> |

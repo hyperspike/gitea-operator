@@ -79,9 +79,10 @@ spec:
 ```
 
 The Secrets are used for the forge and anvil images. The anvil image is
-always `ghcr.io/hyperspike/anvil:<operator version>` (with `-forgejo` for
-Forgejo); there's no field to move it, so a cluster that can't reach
-ghcr.io needs a registry mirror configured in its container runtime.
+`ghcr.io/hyperspike/anvil:<operator version>` (with `-forgejo` for
+Forgejo); there's no field on the `Forge` to move it, but the operator's
+[`--image-registry`](../installation.md#mirrored-and-air-gapped-registries)
+pulls it, and every other image the operator defaults, from a mirror.
 
 ## ServiceAccount
 

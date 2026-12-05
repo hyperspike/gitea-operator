@@ -125,6 +125,7 @@ Flags with an environment variable fall back to it when unset.
 | `--azure-encryption-identity` | `AZURE_ENCRYPTION_IDENTITY_ID` | | Managed identity storage accounts reach their key with. |
 | `--azure-subnets` | `AZURE_SUBNETS` | | Subnets allowed to reach storage accounts. |
 | `--azure-ip-ranges` | `AZURE_IP_RANGES` | | Public addresses allowed to reach storage accounts. |
+| `--image-registry` | `IMAGE_REGISTRY` | upstream registries | Registry mirror to pull default images from. See [below](#mirrored-and-air-gapped-registries). |
 | `--zap-log-level`, `--zap-devel`, … | | JSON, info | Logging; see `--help`. |
 
 Other environment variables the manager reads:
@@ -153,6 +154,54 @@ The `cert-manager` namespace is always added to a restricted list, since the
 operator reads cert-manager's pods from there. The operator's RBAC stays
 cluster-wide either way: it applies CRDs, and `rbac.namespaced` in the chart
 fails the install.
+
+### Mirrored and air-gapped registries
+
+A cluster that can only pull from an internal registry can point the
+operator at it. The operator then pulls every image it deploys by default
+from that registry instead of the upstream one, keeping the repository path
+and tag:
+
+```yaml
+# values.yaml
+manager:
+  imageRegistry: registry.internal/mirror
+```
+
+(or `--image-registry=registry.internal/mirror` in the bundle's Deployment).
+With that set, the images to mirror are:
+
+| Upstream | Pulled as | Runs |
+|----------|-----------|------|
+| `ghcr.io/hyperspike/anvil:<operator version>` (and `-forgejo`) | `registry.internal/mirror/hyperspike/anvil:…` | in every forge pod |
+| `gitea/gitea:1.27.3` | `registry.internal/mirror/gitea/gitea:1.27.3` | forges without `spec.image`; also `-rootless` with `spec.rootless` |
+| `gitea/runner:6.1.0`, `gitea/runner:6.1.0-dind-rootless` | `registry.internal/mirror/gitea/runner:…` | Gitea runners |
+| `docker:29.10.1-dind` | `registry.internal/mirror/library/docker:29.10.1-dind` | Docker-in-Docker for runners |
+| `data.forgejo.org/forgejo/runner:13.3.0` | `registry.internal/mirror/forgejo/runner:13.3.0` | Forgejo ephemeral runners |
+| `ghcr.io/cloudnative-pg/postgresql:17` | `registry.internal/mirror/cloudnative-pg/postgresql:17` | `postgres.provider: cnpg` |
+| `quay.io/prometheuscommunity/postgres-exporter:v0.15.0` | `registry.internal/mirror/prometheuscommunity/postgres-exporter:v0.15.0` | Zalando Postgres with `spec.prometheus` |
+| `woodpeckerci/woodpecker-server:v3.21.0`, `woodpeckerci/woodpecker-agent:v3.21.0` | `registry.internal/mirror/woodpeckerci/…` | Woodpecker without `spec.image` |
+
+Images without a registry are on Docker Hub, and its official images
+(`docker`) sit under `library/` on the mirror, as most mirroring tools copy
+them. The versions are the ones the operator release was tested with; the
+table is for this release, so check it again when upgrading the operator.
+
+Images you set in a spec (`spec.image` on a `Forge` or Woodpecker) are used
+as given, so point those at the mirror yourself. Older `Forge`s have
+`spec.image` stored as `gitea/gitea:1.27.3`, which the CRD used to fill in;
+it isn't rewritten, so set it to the mirrored image.
+
+Setting or changing the flag changes the pod templates, so forge, runner and
+Woodpecker pods roll, and CloudNativePG clusters roll onto the mirrored
+image. The operator's own image comes from the chart's
+`manager.image.repository`. Forges pull with their
+[`spec.imagePullSecrets`](gitea/pods.md#private-registries); runner and
+Woodpecker pods have no pull secrets, so their images must be pullable by
+the node (anonymously, or with credentials configured in the container
+runtime). The Postgres operators (Zalando, CloudNativePG) and the other
+backing operators pull their own images; mirror them through their own
+settings.
 
 ## Verifying images
 

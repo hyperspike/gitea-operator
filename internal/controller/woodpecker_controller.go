@@ -514,7 +514,7 @@ func woodpeckerServerPod(wp *hyperv1.Woodpecker, f *woodpeckerForge, oauth woodp
 	openShift bool) corev1.PodTemplateSpec {
 	image := wp.Spec.Image
 	if image == "" {
-		image = woodpeckerServerImage
+		image = defaultImage(woodpeckerServerImage)
 	}
 	file := func(secret, key string) string { return woodpeckerSecretsDir + "/" + secret + "/" + key }
 	env := []corev1.EnvVar{

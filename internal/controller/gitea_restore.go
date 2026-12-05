@@ -79,9 +79,9 @@ func (r *ForgeReconciler) restoreSource(ctx context.Context, gitea *hyperv1.Forg
 		return nil, &restoreError{"BackupNotCompleted",
 			fmt.Sprintf("Backup %s is %s, not Completed", spec.Backup, orDefault(string(backup.Status.Phase), "new"))}
 	}
-	if backup.Status.Forge != "" && isForgejo(backup.Status.Forge) != isForgejo(gitea.Spec.Image) {
+	if backup.Status.Forge != "" && isForgejo(backup.Status.Forge) != isForgejo(forgeImage(gitea)) {
 		return nil, &restoreError{"ForgeMismatch",
-			fmt.Sprintf("Backup %s is of %s, which can't be restored into %s", spec.Backup, backup.Status.Forge, gitea.Spec.Image)}
+			fmt.Sprintf("Backup %s is of %s, which can't be restored into %s", spec.Backup, backup.Status.Forge, forgeImage(gitea))}
 	}
 	return backup.Status.Destination, nil
 }

@@ -88,7 +88,7 @@ func (r *ForgeReconciler) upsertObject(ctx context.Context, gitea *hyperv1.Forge
 	logger := log.FromContext(ctx)
 
 	// Forgejo has no Azure Blob storage, and Azure no S3 API.
-	if objectStorageType(gitea) == Azure && isForgejo(gitea.Spec.Image) {
+	if objectStorageType(gitea) == Azure && isForgejo(forgeImage(gitea)) {
 		return objectAccess{}, errors.New("forgejo can't use object storage of type azure")
 	}
 	objClient, err := r.objectClient(ctx, objectStorageOpts(gitea))

@@ -58,10 +58,10 @@ func anvilImage(gitea *hyperv1.Forge) string {
 	if releaseTag.MatchString(Version) {
 		tag = Version
 	}
-	if isForgejo(gitea.Spec.Image) {
+	if isForgejo(forgeImage(gitea)) {
 		tag += "-forgejo"
 	}
-	return anvilRepository + ":" + tag
+	return defaultImage(anvilRepository + ":" + tag)
 }
 
 // isForgejo reports whether an image reference names a Forgejo image, e.g.

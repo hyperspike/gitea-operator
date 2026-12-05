@@ -516,7 +516,7 @@ func (r *ForgeReconciler) upsertCNPG(ctx context.Context, gitea *hyperv1.Forge) 
 		},
 		Spec: cnpgv1.ClusterSpec{
 			Instances: 2,
-			ImageName: "ghcr.io/cloudnative-pg/postgresql:17",
+			ImageName: defaultImage(cnpgImage),
 			StorageConfiguration: cnpgv1.StorageConfiguration{
 				Size: sizeString(databaseSize(gitea)),
 			},
@@ -612,7 +612,7 @@ func (r *ForgeReconciler) upsertPG(ctx context.Context, gitea *hyperv1.Forge) er
 		pg.Spec.Sidecars = []zalandov1.Sidecar{
 			{
 				Name:        "exporter",
-				DockerImage: "quay.io/prometheuscommunity/postgres-exporter:v0.15.0",
+				DockerImage: defaultImage(postgresExporterImage),
 				Ports: []corev1.ContainerPort{
 					{
 						Name:          "metrics",
@@ -1706,9 +1706,9 @@ func env(in map[string]string) []corev1.EnvVar {
 
 func image(gitea *hyperv1.Forge) string {
 	if gitea.Spec.Rootless {
-		return rootlessImage(gitea.Spec.Image)
+		return rootlessImage(forgeImage(gitea))
 	}
-	return gitea.Spec.Image
+	return forgeImage(gitea)
 }
 
 // rootlessImage returns the rootless variant of a Gitea image, which upstream

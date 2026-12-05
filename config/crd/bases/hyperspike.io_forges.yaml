@@ -1491,8 +1491,11 @@ spec:
                 - parentRefs
                 type: object
               image:
-                default: gitea/gitea:1.27.3
-                description: image is the Gitea or Forgejo image to run.
+                description: |-
+                  image is the Gitea or Forgejo image to run. Unset, the forge runs the
+                  Gitea release the operator version is tested with (gitea/gitea:1.27.3
+                  for this one), pulled from the manager's --image-registry when that is
+                  set, and upgrading the operator upgrades it. Set it to pin a release.
                 type: string
               imagePullSecrets:
                 description: |-

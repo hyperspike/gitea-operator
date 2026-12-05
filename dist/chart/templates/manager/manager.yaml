@@ -83,6 +83,9 @@ spec:
         {{- if include "forge-operator.leaderElect" . }}
         - --leader-elect
         {{- end }}
+        {{- with .Values.manager.imageRegistry }}
+        - --image-registry={{ . }}
+        {{- end }}
         {{- range .Values.manager.args }}
         - {{ tpl . $ }}
         {{- end }}
