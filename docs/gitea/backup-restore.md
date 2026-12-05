@@ -72,14 +72,16 @@ writing) and `Completed`, or `Failed` with `status.message` saying why.
 `status.destination` where its files are. The `Forge`'s `status.backup`
 shows the bucket, the last scheduled time and the last successful backup.
 
-Take one before every forge upgrade.
+The operator takes one itself before rolling the forge onto a new release
+(see [Upgrading](upgrading.md#the-pre-upgrade-backup)); without
+`spec.backup`, take one before every forge upgrade.
 
 ## Retention
 
 - The operator deletes scheduled `Backup`s past `keep`, counting completed
   ones, oldest first.
-- `Backup`s you create yourself are never counted or deleted; delete them
-  when you're done.
+- `Backup`s you create yourself, and the pre-upgrade ones the operator
+  creates, are never counted or deleted; delete them when you're done.
 - Deleting a `Backup` deletes its files. The bucket keeps their versions for
   30 days, so a mistaken delete can be recovered from the cloud console.
 - Deleting the `Forge` keeps the backup bucket and its `Backup`s, so you can

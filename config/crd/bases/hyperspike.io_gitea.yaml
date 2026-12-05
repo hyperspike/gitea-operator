@@ -1493,6 +1493,11 @@ spec:
                   Gitea release the operator version is tested with (gitea/gitea:1.27.3
                   for this one), pulled from the manager's --image-registry when that is
                   set, and upgrading the operator upgrades it. Set it to pin a release.
+                  Changing it, or the default changing, is guarded (see upgrade): the
+                  pod keeps the image it last ran while the change is a downgrade, an
+                  upgrade path the forge doesn't support, or waiting for its pre-upgrade
+                  backup; the ImageApplied condition says which. Pin a versioned tag: a
+                  tag without a version (latest) can't be checked.
                 type: string
               imagePullSecrets:
                 description: |-
@@ -2934,6 +2939,19 @@ spec:
                   type: object
                 type: array
                 x-kubernetes-list-type: atomic
+              upgrade:
+                description: upgrade configures how a change to image is applied.
+                properties:
+                  backup:
+                    default: true
+                    description: |-
+                      backup takes a Backup, named <name>-pre-upgrade-<version>, of the
+                      forge as it runs before rolling the pod onto a new image, and waits
+                      for it to complete. It is only taken when spec.backup is set, and,
+                      like Backups you create, isn't counted or deleted by
+                      spec.backup.keep. false rolls the pod without one.
+                    type: boolean
+                type: object
               valkey:
                 default: false
                 description: valkey runs a Valkey cache for Gitea.
@@ -3076,10 +3094,8 @@ spec:
                 type: string
               image:
                 description: |-
-                  image is the forge image the instance runs: spec.image, or the
-                  operator's default on its --image-registry, with the rootless variant
-                  when spec.rootless is set.
-                maxLength: 512
+                  image is the image the forge's pod last ran ready. Changes to
+                  spec.image are checked against it.
                 type: string
               ready:
                 description: |-
@@ -3087,6 +3103,12 @@ spec:
                   It is deprecated in favour of the Ready condition: it is still set,
                   and will be removed in a later release.
                 type: boolean
+              version:
+                description: |-
+                  version is the forge release that image is: the one its tag names,
+                  or for a tag that doesn't name one release (latest, nightly, 1.27,
+                  a pre-release), the one the forge's API reports.
+                type: string
             required:
             - ready
             type: object

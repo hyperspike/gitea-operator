@@ -29,16 +29,83 @@ Before upgrading:
 
 1. Read the forge's release notes for breaking changes, especially to
    `app.ini` keys you set in `spec.config`.
-2. Take a [backup](backup-restore.md#an-on-demand-backup) and wait for it to
-   complete. Forges can't downgrade a migrated database, so a backup is the
-   way back.
-3. Upgrade one minor version at a time if the release notes ask for it.
+2. Upgrade one minor version at a time if the release notes ask for it.
 
 Pin a specific tag rather than `latest`: the operator checks the version
 in the tag against the oldest it supports (Gitea 1.20, Forgejo 11), and a
 tag without a version can't be checked. A `Forge` on an older release has
 `ForgeVersionSupported` False with reason `UnsupportedVersion` and a Warning
 event; it still reconciles, but anvil may fail to create the administrator.
+
+### How a change of image is guarded
+
+Forges migrate their database when they start and can't migrate it back,
+so the operator doesn't roll the pod onto every new `spec.image`, nor onto
+a new default image when `spec.image` is unset and the operator is
+upgraded or given an `--image-registry`. It
+records the image the pod last ran ready, and its release, in
+`status.image` and `status.version` (`kubectl get forge -o wide` shows
+both), and compares the new image with them. The release is the
+tag's when the tag names one (`1.27.3`), and otherwise (`latest`,
+`nightly`, `1.27`, an rc) the one the forge's API reports. A tag that
+names only some of the version, such as `forgejo:17` or `gitea:1.27`,
+picks up the newest release it matches, so it's compared on the parts it
+names: `forgejo:17` on a forge running 17.0.2 isn't a downgrade. While the change isn't safe the pod keeps running
+`status.image`, and the `ImageApplied` condition is False with one of
+these reasons:
+
+| Reason | Why | What to do |
+|-|-|-|
+| `ImageDowngrade` | The new tag is an older release of the same forge. | Put `spec.image` back, or restore a backup into a new `Forge` at the old version. |
+| `UnsupportedUpgrade` | The forge can't migrate this database: Forgejo to Gitea, Gitea after 1.22 to Forgejo, or Gitea to a Forgejo after 10.0 (go through Forgejo 10.0 first). | Pick a supported path. |
+| `BackingUp` | The pre-upgrade backup is running. | Wait. |
+| `UpgradeBackupFailed` | The pre-upgrade backup failed; the message says why. | Delete the failed `Backup` to take another, or set `spec.upgrade.backup: false`. |
+
+`ImageApplied` is True once the StatefulSet has the new image; the pod
+then rolls as described above, and the Forge records the new
+`status.image` once it's ready. A released change stays released while
+the new pod starts: deleting its pre-upgrade `Backup` or the
+`allow-image` annotation then doesn't hold it again, since the new
+release may already be migrating the database. Reverting `spec.image` to
+`status.image` releases a held change at once.
+
+To run a downgrade or an unsupported change on purpose (for instance
+after restoring an older database by hand), annotate the `Forge` with the
+image you mean:
+
+```sh
+kubectl annotate forge <name> hyperspike.io/allow-image=gitea/gitea:1.26.1
+```
+
+The annotation only lets that exact image (`spec.image`, or the default
+image when it's unset) through, so one left
+behind can't let a later mistake through. The pre-upgrade backup is still
+taken.
+
+#### The pre-upgrade backup
+
+With [backups](backup-restore.md) turned on (`spec.backup`), a new
+release waits for a `Backup` of the forge as it runs, named
+`<name>-pre-upgrade-<version>` (for example `git-pre-upgrade-1.28.0`), to
+complete before the pod rolls. It is labeled
+`hyperspike.io/upgrade-to=<version>` and, like a `Backup` you create,
+isn't counted or deleted by `spec.backup.keep`; delete it once you're
+happy with the upgrade. Changing only the registry, the digest or
+`rootless` within one release takes no backup; moving from a
+pre-release or development build (`1.28.0-rc1`, a `nightly` reporting
+`1.28.0+dev`) to its release does, since the release may add migrations.
+
+The backup needs the forge's pod running, since anvil writes it. If the
+pod is down, or to upgrade without one, turn it off:
+
+```yaml
+spec:
+  upgrade:
+    backup: false
+```
+
+Without `spec.backup`, no backup is taken: take one
+[by hand](backup-restore.md#an-on-demand-backup) before upgrading.
 
 To roll back after a migration, [restore](backup-restore.md#restoring) the
 backup into a new instance at the old version.

@@ -379,6 +379,22 @@ var _ = Describe("Gitea backups", func() {
 			}))
 		})
 
+		It("records a pre-upgrade Backup's source image over the Forge's", func() {
+			g := newGitea(&hyperv1.GiteaBackupSpec{})
+			// The guard seeded status.image in memory, and the Forge's
+			// status write hasn't landed: the stored Forge has none.
+			g.Status.Backup = &hyperv1.GiteaBackupStatus{Bucket: backupBucketName(g)}
+			Expect(k8sClient.Status().Update(ctx, g)).To(Succeed())
+			Expect(k8sClient.Create(ctx, &hyperv1.Backup{
+				ObjectMeta: metav1.ObjectMeta{Name: name + "-pre", Namespace: DEFAULT,
+					Annotations: map[string]string{upgradeFromAnnotation: "gitea/gitea:1.20.0"}},
+				Spec: hyperv1.BackupSpec{Instance: hyperv1.InstanceType{Name: name}},
+			})).To(Succeed())
+
+			_, b := reconcileBackup(name + "-pre")
+			Expect(b.Status.Forge).To(Equal("gitea/gitea:1.20.0"))
+		})
+
 		It("waits for the backup bucket", func() {
 			newGitea(&hyperv1.GiteaBackupSpec{})
 			createBackup(name+"-early", name)
