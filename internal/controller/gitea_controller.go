@@ -240,6 +240,7 @@ func (r *ForgeReconciler) reconcileGitea(ctx context.Context, gitea *hyperv1.For
 	logger := log.FromContext(ctx)
 	r.markForgeVersion(gitea)
 	gitea.Status.Host = statusHost(gitea)
+	gitea.Status.Image = image(gitea)
 	if !r.postgresServed(gitea) {
 		msg := fmt.Sprintf("spec.postgres.provider is %q, but its operator's CRD isn't installed", postgresProvider(gitea))
 		if c := meta.FindStatusCondition(gitea.Status.Conditions, conditionDatabaseReady); c == nil || c.Reason != reasonPostgresOperatorMissing {
@@ -558,6 +559,12 @@ func (r *ForgeReconciler) upsertCNPG(ctx context.Context, gitea *hyperv1.Forge) 
 		existing.Spec.Resources = cnpg.Spec.Resources
 		changed = true
 	}
+	// A new default image or --image-registry rolls the instances onto it,
+	// replicas first. The major version stays 17, so it is a minor update.
+	if existing.Spec.ImageName != cnpg.Spec.ImageName {
+		existing.Spec.ImageName = cnpg.Spec.ImageName
+		changed = true
+	}
 	if !changed {
 		return nil
 	}
@@ -683,6 +690,12 @@ func (r *ForgeReconciler) upsertPG(ctx context.Context, gitea *hyperv1.Forge) er
 			existing.Annotations = map[string]string{}
 		}
 		existing.Annotations[postgresResourcesHashKey] = hash
+		changed = true
+	}
+	// The exporter sidecar follows spec.prometheus, a new default image and
+	// --image-registry; the Zalando operator rolls the instances onto it.
+	if !equality.Semantic.DeepEqual(existing.Spec.Sidecars, pg.Spec.Sidecars) {
+		existing.Spec.Sidecars = pg.Spec.Sidecars
 		changed = true
 	}
 	if !changed {

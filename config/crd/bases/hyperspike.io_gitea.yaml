@@ -3074,6 +3074,13 @@ spec:
                   spec.gateway.host or spec.ingress.host.
                 maxLength: 253
                 type: string
+              image:
+                description: |-
+                  image is the forge image the instance runs: spec.image, or the
+                  operator's default on its --image-registry, with the rootless variant
+                  when spec.rootless is set.
+                maxLength: 512
+                type: string
               ready:
                 description: |-
                   ready mirrors the Ready condition.

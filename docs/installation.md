@@ -193,9 +193,12 @@ as given, so point those at the mirror yourself. Older `Forge`s have
 it isn't rewritten, so set it to the mirrored image.
 
 Setting or changing the flag changes the pod templates, so forge, runner and
-Woodpecker pods roll, and CloudNativePG clusters roll onto the mirrored
-image. The operator's own image comes from the chart's
-`manager.image.repository`. Forges pull with their
+Woodpecker pods roll, and CloudNativePG clusters and Zalando clusters with
+the exporter sidecar roll onto the mirrored image. `kubectl get forge -o
+wide` shows the image each forge runs (`status.image`). The manager refuses
+to start if the flag isn't a registry host with an optional port and a
+lowercase path; a tag or digest there would break every image built on it. The
+operator's own image comes from the chart's `manager.image.repository`. Forges pull with their
 [`spec.imagePullSecrets`](gitea/pods.md#private-registries); runner and
 Woodpecker pods have no pull secrets, so their images must be pullable by
 the node (anonymously, or with credentials configured in the container

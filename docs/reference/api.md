@@ -570,6 +570,7 @@ _Appears in:_
 | `ready` _boolean_ | ready mirrors the Ready condition.<br />It is deprecated in favour of the Ready condition: it is still set,<br />and will be removed in a later release. |  | Required: \{\} <br /> |
 | `backup` _[GiteaBackupStatus](#giteabackupstatus)_ | backup reports the instance's backups. |  | Optional: \{\} <br /> |
 | `host` _string_ | host is the external hostname the instance is served at, from<br />spec.gateway.host or spec.ingress.host. |  | MaxLength: 253 <br />Optional: \{\} <br /> |
+| `image` _string_ | image is the forge image the instance runs: spec.image, or the<br />operator's default on its --image-registry, with the rootless variant<br />when spec.rootless is set. |  | MaxLength: 512 <br />Optional: \{\} <br /> |
 
 
 #### GatewaySSHSpec

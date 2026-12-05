@@ -18,6 +18,7 @@ package controller
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	hyperv1 "hyperspike.io/forge-operator/api/v1"
@@ -41,16 +42,24 @@ const (
 // in a spec are used as given. Empty keeps the upstream registries.
 var ImageRegistry = ""
 
+// imageRegistryPattern is a registry host with an optional port, then
+// optional repository path components, as an image reference spells them:
+// the path is lowercase, and a tag, digest or empty component would make
+// every image built on it invalid.
+var imageRegistryPattern = regexp.MustCompile(
+	`^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)*(:[0-9]+)?` +
+		`(/[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*)*$`)
+
 // SetImageRegistry validates and sets ImageRegistry. It takes a registry
-// host with an optional path, such as registry.internal/mirror, without a
-// scheme, tag or digest.
+// host with an optional port and path, such as registry.internal/mirror,
+// without a scheme, tag or digest. Trailing slashes are dropped.
 func SetImageRegistry(registry string) error {
-	registry = strings.TrimSuffix(registry, "/")
+	registry = strings.TrimRight(registry, "/")
 	if strings.Contains(registry, "://") {
 		return fmt.Errorf("image registry %q must not have a scheme", registry)
 	}
-	if strings.ContainsAny(registry, "@ ") {
-		return fmt.Errorf("image registry %q must be a registry host with an optional path", registry)
+	if registry != "" && !imageRegistryPattern.MatchString(registry) {
+		return fmt.Errorf("image registry %q must be a registry host with an optional port and a lowercase path, without a tag or digest", registry)
 	}
 	ImageRegistry = registry
 	return nil

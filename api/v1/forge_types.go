@@ -762,6 +762,13 @@ type ForgeStatus struct {
 	// +kubebuilder:validation:MaxLength=253
 	// +optional
 	Host string `json:"host,omitempty"`
+
+	// image is the forge image the instance runs: spec.image, or the
+	// operator's default on its --image-registry, with the rootless variant
+	// when spec.rootless is set.
+	// +kubebuilder:validation:MaxLength=512
+	// +optional
+	Image string `json:"image,omitempty"`
 }
 
 // GiteaBackupStatus reports a Gitea's backups.
@@ -794,7 +801,7 @@ type GiteaBackupStatus struct {
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp"
 // +kubebuilder:printcolumn:name="Host",type="string",priority=1,JSONPath=".status.host"
 // +kubebuilder:printcolumn:name="Rootless",type="boolean",priority=1,JSONPath=".spec.rootless"
-// +kubebuilder:printcolumn:name="Image",type="string",priority=1,JSONPath=".spec.image"
+// +kubebuilder:printcolumn:name="Image",type="string",priority=1,JSONPath=".status.image"
 type Forge struct {
 	metav1.TypeMeta `json:",inline"`
 	// metadata is the standard object metadata.

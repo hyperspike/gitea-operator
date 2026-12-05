@@ -63,6 +63,21 @@ var _ = Describe("image registry override", func() {
 		Entry("scheme", "https://registry.internal"),
 		Entry("digest", "registry.internal/anvil@sha256:0123"),
 		Entry("space", "registry internal"),
+		Entry("tag", "registry.internal/mirror:v1"),
+		Entry("uppercase path", "registry.internal/Mirror"),
+		Entry("leading slash", "/registry.internal"),
+		Entry("empty path component", "registry.internal//mirror"),
+	)
+
+	DescribeTable("accepts a registry host, port and path",
+		func(r, want string) {
+			setRegistry(r)
+			Expect(ImageRegistry).To(Equal(want))
+		},
+		Entry("host", "registry.internal", "registry.internal"),
+		Entry("port and path", "registry.internal:5000/team/mirror", "registry.internal:5000/team/mirror"),
+		Entry("trailing slashes", "registry.internal/mirror//", "registry.internal/mirror"),
+		Entry("separators", "Registry.internal/a_b/c-d/e.f", "Registry.internal/a_b/c-d/e.f"),
 	)
 
 	Context("forge image", func() {
@@ -93,6 +108,14 @@ var _ = Describe("image registry override", func() {
 			g := forge("")
 			g.Spec.Rootless = true
 			Expect(image(g)).To(Equal("registry.internal/mirror/gitea/gitea:1.27.3-rootless"))
+		})
+
+		It("runs Gitea when the mirror's name says forgejo", func() {
+			setRegistry("forgejo-mirror.corp/hub")
+			g := forge("")
+			Expect(isForgejo(forgeImage(g))).To(BeFalse())
+			Expect(anvilImage(g)).NotTo(HaveSuffix("-forgejo"))
+			Expect(isForgejo(forge("forgejo-mirror.corp/hub/forgejo/forgejo:17.0.2").Spec.Image)).To(BeTrue())
 		})
 
 		It("uses spec.image as given", func() {
