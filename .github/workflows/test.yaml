@@ -1,23 +1,55 @@
 name: Tests
 
+# unit and integration are required checks, so they must report on every
+# pull request: a workflow-level paths filter would leave them pending
+# forever on one that only touches anvil/ or docs. The changes job decides
+# instead, and a job skipped by its if counts as passing.
 on:
   pull_request:
-    paths-ignore:
-      - 'anvil/**'
-      - '**.md'
   push:
     branches:
       - main
-    paths-ignore:
-      - 'anvil/**'
-      - '**.md'
 
 permissions:
   contents: read
 
 jobs:
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    outputs:
+      go: ${{ steps.filter.outputs.go }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      # anvil/ has its own workflow (anvil.yaml), and Markdown is skipped
+      # except the docs tests read: docs/object-storage embeds the cloud
+      # policies (TestCloudPolicyDocs) and docs/reference/api.md is
+      # generated. Anything else, or a base that can't be diffed, runs.
+      - name: Filter changed paths
+        id: filter
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          go=false
+          if files=$(git diff --name-only "$BASE" HEAD); then
+            while IFS= read -r f; do
+              case "$f" in
+                docs/object-storage/*|docs/reference/*) go=true ;;
+                anvil/*|*.md|'') ;;
+                *) go=true ;;
+              esac
+            done <<< "$files"
+          else
+            go=true
+          fi
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+
   unit:
     name: unit
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -37,6 +69,8 @@ jobs:
 
   integration:
     name: integration
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
