@@ -194,7 +194,11 @@ type ForgeSpec struct {
 	// +optional
 	PrometheusLabels map[string]string `json:"prometheusLabels,omitempty"`
 
-	// image is the Gitea or Forgejo image to run.
+	// image is the Gitea or Forgejo image to run. Changing it is guarded
+	// (see upgrade): the pod keeps the image it last ran while the change is
+	// a downgrade, an upgrade path the forge doesn't support, or waiting for
+	// its pre-upgrade backup; the ImageApplied condition says which. Pin a
+	// versioned tag: a tag without a version (latest) can't be checked.
 	// +kubebuilder:default:="gitea/gitea:1.27.3"
 	// +optional
 	Image string `json:"image,omitempty"`
@@ -252,6 +256,29 @@ type ForgeSpec struct {
 	// schedule. Needs objectStorage of type s3, gcs or azure.
 	// +optional
 	Backup *GiteaBackupSpec `json:"backup,omitempty"`
+
+	// upgrade configures how a change to image is applied.
+	// +optional
+	Upgrade *ForgeUpgradeSpec `json:"upgrade,omitempty"`
+}
+
+// ForgeUpgradeSpec configures how a change to a forge's image is applied.
+// Forges migrate their database when they start, and can't migrate it back,
+// so the operator holds the pod on the image it last ran (status.image)
+// when the new image is an older release of the same forge, or a change
+// the forge can't migrate: Forgejo to Gitea, or Gitea to a Forgejo that
+// doesn't read its database. Annotating the forge with
+// hyperspike.io/allow-image set to the new image lets that image through
+// on purpose.
+type ForgeUpgradeSpec struct {
+	// backup takes a Backup, named <name>-pre-upgrade-<version>, of the
+	// forge as it runs before rolling the pod onto a new image, and waits
+	// for it to complete. It is only taken when spec.backup is set, and,
+	// like Backups you create, isn't counted or deleted by
+	// spec.backup.keep. false rolls the pod without one.
+	// +kubebuilder:default:=true
+	// +optional
+	Backup *bool `json:"backup,omitempty"`
 }
 
 // GiteaRestoreSpec names the backup a new Gitea is restored from.
@@ -755,6 +782,16 @@ type ForgeStatus struct {
 	// +optional
 	Backup *GiteaBackupStatus `json:"backup,omitempty"`
 
+	// image is the image the forge's pod last ran ready. Changes to
+	// spec.image are checked against it.
+	// +optional
+	Image string `json:"image,omitempty"`
+
+	// version is the forge release that image is, as the forge's API
+	// reports it, or as its tag names it when the API doesn't say.
+	// +optional
+	Version string `json:"version,omitempty"`
+
 	// host is the external hostname the instance is served at, from
 	// spec.gateway.host or spec.ingress.host.
 	// +kubebuilder:validation:MaxLength=253
@@ -793,6 +830,7 @@ type GiteaBackupStatus struct {
 // +kubebuilder:printcolumn:name="Host",type="string",priority=1,JSONPath=".status.host"
 // +kubebuilder:printcolumn:name="Rootless",type="boolean",priority=1,JSONPath=".spec.rootless"
 // +kubebuilder:printcolumn:name="Image",type="string",priority=1,JSONPath=".spec.image"
+// +kubebuilder:printcolumn:name="Version",type="string",priority=1,JSONPath=".status.version"
 type Forge struct {
 	metav1.TypeMeta `json:",inline"`
 	// metadata is the standard object metadata.

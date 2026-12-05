@@ -36,8 +36,8 @@ import (
 // test-integration-minimum runs the backends against these releases in CI;
 // keep its images in step with these.
 var (
-	minGiteaVersion   = forgeVersion{1, 20}
-	minForgejoVersion = forgeVersion{11, 0}
+	minGiteaVersion   = forgeVersion{1, 20, 0}
+	minForgejoVersion = forgeVersion{11, 0, 0}
 )
 
 // conditionForgeVersionSupported reports whether spec.image is a release
@@ -46,18 +46,48 @@ const conditionForgeVersionSupported = "ForgeVersionSupported"
 
 const reasonUnsupportedVersion = "UnsupportedVersion"
 
-// forgeVersion is a forge release's major and minor version.
-type forgeVersion struct{ major, minor int }
+// forgeVersion is a forge release's major, minor and patch version.
+type forgeVersion struct{ major, minor, patch int }
 
 func (v forgeVersion) less(o forgeVersion) bool {
-	return v.major < o.major || v.major == o.major && v.minor < o.minor
+	if v.major != o.major {
+		return v.major < o.major
+	}
+	if v.minor != o.minor {
+		return v.minor < o.minor
+	}
+	return v.patch < o.patch
 }
 
-func (v forgeVersion) String() string { return fmt.Sprintf("%d.%d", v.major, v.minor) }
+// String returns major.minor, adding .patch when it isn't zero.
+func (v forgeVersion) String() string {
+	if v.patch != 0 {
+		return fmt.Sprintf("%d.%d.%d", v.major, v.minor, v.patch)
+	}
+	return fmt.Sprintf("%d.%d", v.major, v.minor)
+}
 
 // versionTag matches release tags: 1.27.3, 1.27, 17, v1.27.3, and those
-// with a suffix such as -rootless.
-var versionTag = regexp.MustCompile(`^v?(\d+)(?:\.(\d+))?(?:\.\d+)?(?:[-+].*)?$`)
+// with a suffix such as -rootless. It matches the versions the forges' APIs
+// report too: 1.27.3+dev-12-gabc, and Forgejo's 11.0.1+gitea-1.22.0.
+var versionTag = regexp.MustCompile(`^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:[-+].*)?$`)
+
+// parseVersion parses a release version, as an image tag or a forge's API
+// gives it.
+func parseVersion(s string) (v forgeVersion, ok bool) {
+	m := versionTag.FindStringSubmatch(s)
+	if m == nil {
+		return v, false
+	}
+	v.major, _ = strconv.Atoi(m[1])
+	if m[2] != "" {
+		v.minor, _ = strconv.Atoi(m[2])
+	}
+	if m[3] != "" {
+		v.patch, _ = strconv.Atoi(m[3])
+	}
+	return v, true
+}
 
 // imageVersion returns the release an image's tag names. ok is false for an
 // image with no tag, or a tag that isn't a version (latest, nightly).
@@ -69,15 +99,7 @@ func imageVersion(img string) (v forgeVersion, ok bool) {
 	if i <= strings.LastIndex(img, "/") {
 		return v, false
 	}
-	m := versionTag.FindStringSubmatch(img[i+1:])
-	if m == nil {
-		return v, false
-	}
-	v.major, _ = strconv.Atoi(m[1])
-	if m[2] != "" {
-		v.minor, _ = strconv.Atoi(m[2])
-	}
-	return v, true
+	return parseVersion(img[i+1:])
 }
 
 // markForgeVersion records whether spec.image is a supported release, and

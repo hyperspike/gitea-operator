@@ -113,7 +113,12 @@ func (r *BackupReconciler) accept(ctx context.Context, backup *hyperv1.Backup) (
 		}
 	}
 	backup.Status.Phase = hyperv1.BackupPending
+	// The pod runs status.image until it's ready on a new spec.image, and
+	// while an upgrade waits for this backup.
 	backup.Status.Forge = image(gitea)
+	if gitea.Status.Image != "" {
+		backup.Status.Forge = gitea.Status.Image
+	}
 	backup.Status.Message = "waiting for anvil to start the backup"
 	backup.Status.Destination = &hyperv1.BackupDestination{
 		Type:     opts.CloudProvider,

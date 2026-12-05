@@ -539,7 +539,7 @@ _Appears in:_
 | `rootless` _boolean_ | rootless runs Gitea from the rootless image variant (spec.image with a<br />"-rootless" tag suffix) with every container as UID 1000, no added<br />capabilities and a read-only root filesystem, so the pod meets the<br />"restricted" Pod Security Standard. Turning it on or off rolls the<br />Gitea pod; the data volume is already owned by UID 1000 either way. | false | Optional: \{\} <br /> |
 | `prometheus` _boolean_ | prometheus creates ServiceMonitors for Gitea and its database and cache.<br />Gitea's /metrics then requires a bearer token, generated into the<br />Secret <name>-metrics-token, which its ServiceMonitor sends. | false | Optional: \{\} <br /> |
 | `prometheusLabels` _object (keys:string, values:string)_ | prometheusLabels are added to the ServiceMonitors. |  | Optional: \{\} <br /> |
-| `image` _string_ | image is the Gitea or Forgejo image to run. | gitea/gitea:1.27.3 | Optional: \{\} <br /> |
+| `image` _string_ | image is the Gitea or Forgejo image to run. Changing it is guarded<br />(see upgrade): the pod keeps the image it last ran while the change is<br />a downgrade, an upgrade path the forge doesn't support, or waiting for<br />its pre-upgrade backup; the ImageApplied condition says which. Pin a<br />versioned tag: a tag without a version (latest) can't be checked. | gitea/gitea:1.27.3 | Optional: \{\} <br /> |
 | `valkey` _boolean_ | valkey runs a Valkey cache for Gitea. | false | Optional: \{\} <br /> |
 | `tls` _boolean_ | tls serves Gitea over HTTPS with a certificate from cert-manager. | false | Optional: \{\} <br /> |
 | `certIssuer` _string_ | certIssuer is the cert-manager issuer for the TLS certificate. |  | Optional: \{\} <br /> |
@@ -550,6 +550,7 @@ _Appears in:_
 | `postgres` _[PostgresSpec](#postgresspec)_ | postgres configures the Postgres operator that runs the database. |  | Optional: \{\} <br /> |
 | `restore` _[GiteaRestoreSpec](#gitearestorespec)_ | restore creates the instance from a backup, before the forge first<br />starts: its database, data directory (keeping this instance's app.ini<br />but the backup's secret keys), repositories and object storage. It can<br />only be set when the Gitea is created, and the instance's database must<br />be empty. Once restored the Gitea reports the Restored condition, and<br />removing restore has no effect. Needs objectStorage of type s3, gcs or azure,<br />with the backup in the same provider. |  | Optional: \{\} <br /> |
 | `backup` _[GiteaBackupSpec](#giteabackupspec)_ | backup enables backups: the operator creates a backup bucket next to<br />the instance's bucket, lets Gitea write to it, and creates a Backup on<br />schedule. Needs objectStorage of type s3, gcs or azure. |  | Optional: \{\} <br /> |
+| `upgrade` _[ForgeUpgradeSpec](#forgeupgradespec)_ | upgrade configures how a change to image is applied. |  | Optional: \{\} <br /> |
 
 
 #### ForgeStatus
@@ -569,7 +570,32 @@ _Appears in:_
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#condition-v1-meta) array_ | conditions report the instance's state. "Ready" is True once Gitea's<br />API answers; DatabaseReady, CacheReady and InstanceReady report the<br />parts it waits for. |  | Optional: \{\} <br /> |
 | `ready` _boolean_ | ready mirrors the Ready condition.<br />It is deprecated in favour of the Ready condition: it is still set,<br />and will be removed in a later release. |  | Required: \{\} <br /> |
 | `backup` _[GiteaBackupStatus](#giteabackupstatus)_ | backup reports the instance's backups. |  | Optional: \{\} <br /> |
+| `image` _string_ | image is the image the forge's pod last ran ready. Changes to<br />spec.image are checked against it. |  | Optional: \{\} <br /> |
+| `version` _string_ | version is the forge release that image is, as the forge's API<br />reports it, or as its tag names it when the API doesn't say. |  | Optional: \{\} <br /> |
 | `host` _string_ | host is the external hostname the instance is served at, from<br />spec.gateway.host or spec.ingress.host. |  | MaxLength: 253 <br />Optional: \{\} <br /> |
+
+
+#### ForgeUpgradeSpec
+
+
+
+ForgeUpgradeSpec configures how a change to a forge's image is applied.
+Forges migrate their database when they start, and can't migrate it back,
+so the operator holds the pod on the image it last ran (status.image)
+when the new image is an older release of the same forge, or a change
+the forge can't migrate: Forgejo to Gitea, or Gitea to a Forgejo that
+doesn't read its database. Annotating the forge with
+hyperspike.io/allow-image set to the new image lets that image through
+on purpose.
+
+
+
+_Appears in:_
+- [ForgeSpec](#forgespec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `backup` _boolean_ | backup takes a Backup, named <name>-pre-upgrade-<version>, of the<br />forge as it runs before rolling the pod onto a new image, and waits<br />for it to complete. It is only taken when spec.backup is set, and,<br />like Backups you create, isn't counted or deleted by<br />spec.backup.keep. false rolls the pod without one. | true | Optional: \{\} <br /> |
 
 
 #### GatewaySSHSpec

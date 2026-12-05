@@ -239,6 +239,11 @@ func (r *ForgeReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 func (r *ForgeReconciler) reconcileGitea(ctx context.Context, gitea *hyperv1.Forge) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
 	r.markForgeVersion(gitea)
+	// Before anything is built from spec.image, which a held upgrade
+	// replaces with the image the pod runs.
+	if err := r.guardImage(ctx, gitea); err != nil {
+		return ctrl.Result{}, err
+	}
 	gitea.Status.Host = statusHost(gitea)
 	if !r.postgresServed(gitea) {
 		msg := fmt.Sprintf("spec.postgres.provider is %q, but its operator's CRD isn't installed", postgresProvider(gitea))
@@ -469,11 +474,15 @@ func (r *ForgeReconciler) reconcileGitea(ctx context.Context, gitea *hyperv1.For
 	markGitea(gitea, conditionInstanceReady, metav1.ConditionTrue, "PodReady", "pod up")
 	// The pod is up, so its init containers, including the restore, ran.
 	r.markRestored(gitea)
+	if err := r.recordImage(ctx, gitea); err != nil {
+		return ctrl.Result{}, err
+	}
 	if err := r.apiUp(ctx, gitea); err != nil {
 		logger.Info("Gitea's API isn't answering yet", "error", err.Error())
 		markReady(gitea, false, reasonAPIUnavailable, "Gitea's API isn't answering: "+err.Error())
 		return ctrl.Result{RequeueAfter: time.Second * 5}, nil
 	}
+	r.recordAPIVersion(ctx, gitea)
 	if c := meta.FindStatusCondition(gitea.Status.Conditions, conditionConfigReady); c != nil && c.Status == metav1.ConditionFalse {
 		markReady(gitea, false, reasonConfigInvalid, c.Message)
 	} else {
@@ -1790,15 +1799,19 @@ func (r *ForgeReconciler) apiUp(ctx context.Context, gitea *hyperv1.Forge) error
 	if err != nil {
 		return err
 	}
-	url := "http://" + gitea.Name + "." + gitea.Namespace + ".svc"
-	if gitea.Spec.TLS {
-		url = "https://" + gitea.Name + "." + gitea.Namespace + ".svc"
-	}
-	resp, err := httpClient.Get(url)
+	resp, err := httpClient.Get(apiURL(gitea))
 	if err != nil {
 		return err
 	}
 	return resp.Body.Close()
+}
+
+// apiURL is the base URL of the forge's Service.
+func apiURL(gitea *hyperv1.Forge) string {
+	if gitea.Spec.TLS {
+		return "https://" + gitea.Name + "." + gitea.Namespace + ".svc"
+	}
+	return "http://" + gitea.Name + "." + gitea.Namespace + ".svc"
 }
 
 // adminIDKey is the admin Secret's key for the admin account's user ID,
