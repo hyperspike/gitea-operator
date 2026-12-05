@@ -149,17 +149,45 @@ type Backend interface {
 
 	// NewSecrets generates the secrets a new app.ini needs (the internal
 	// token, secret key and JWT secrets), as GITEA__section__KEY settings
-	// in the form EnvironmentToConfig takes.
+	// in the form EnvironmentToConfig takes. They are the GeneratedSecrets.
 	NewSecrets() ([]string, error)
-	// ApplyConfig sets each GITEA__section__KEY=value setting in the app.ini
-	// at path, creating the file when it's missing, the way the forge's own
-	// environment-to-ini does. Later settings win.
+	// ApplyConfig rewrites the app.ini at path from the GITEA__section__KEY=value
+	// settings, the way the forge's own environment-to-ini reads them; later
+	// settings win. Of the existing file only the GeneratedSecrets are kept,
+	// so a setting removed from the Forge's config leaves app.ini too.
 	ApplyConfig(path string, settings []string) error
 	// EnsureAdmin creates the admin account, or finds it, renames it back
 	// if it was renamed, and resets it as ResetAdmin does. It never makes
 	// an account the admin that wasn't the admin already. The database
 	// schema must already be migrated.
 	EnsureAdmin(ctx context.Context, a Admin) error
+}
+
+// IniKey names a key in an app.ini section ("" for the root).
+type IniKey struct {
+	Section string
+	Key     string
+}
+
+// Setting is the key's name as a GITEA__section__KEY setting.
+func (k IniKey) Setting() string {
+	return "GITEA__" + strings.ToUpper(k.Section) + "__" + k.Key
+}
+
+// GeneratedSecrets returns the app.ini keys NewSecrets generates for a new
+// app.ini. Gitea and Forgejo also write them to app.ini themselves when
+// they are missing, and they are the only keys either writes there that
+// the operator doesn't set. ApplyConfig carries them over when it rewrites
+// app.ini: regenerating them would sign every session, token and LFS link
+// out. Each call returns a new slice, so no caller can change the list
+// restore, env-to-ini and ApplyConfig all rely on.
+func GeneratedSecrets() []IniKey {
+	return []IniKey{
+		{Section: "security", Key: "INTERNAL_TOKEN"},
+		{Section: "security", Key: "SECRET_KEY"},
+		{Section: "oauth2", Key: "JWT_SECRET"},
+		{Section: "server", Key: "LFS_JWT_SECRET"},
+	}
 }
 
 // Admin is the operator's admin account, as its Secret <name>-admin

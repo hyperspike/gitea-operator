@@ -45,6 +45,16 @@ CRDs as it starts, and every forge pod rolls once onto the new release's
 anvil sidecar. Resources keep reconciling across the upgrade; nothing in
 your specs needs to change unless the release notes say so.
 
+Since anvil rewrites `app.ini` from the spec every time the pod starts,
+a setting that was only ever edited into `app.ini` by hand, or left there
+by an older release, is gone after the pod rolls, and the forge's default
+applies again. Before upgrading, compare the forge's `app.ini`
+(`kubectl exec <name>-0 -c gitea -- cat /data/gitea/conf/app.ini`) with
+the spec and move anything you want to keep into
+[`spec.config`](configuration.md#any-appini-setting). The secrets the forge
+generated itself (`SECRET_KEY`, `INTERNAL_TOKEN` and the JWT secrets) are
+kept.
+
 `status.ready` (`Forge`) and `status.provisioned`
 (other kinds) are deprecated in favour of the `Ready` condition; move any
 scripts or health checks that read them.
